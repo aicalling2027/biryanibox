@@ -18,18 +18,18 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
     );
   }
 
-  // Not authenticated → login
-  if (!user) return <Navigate to="/login" replace />;
+  // Not authenticated → sign in (the app's auth page is /auth)
+  if (!user) return <Navigate to="/auth" replace />;
 
-  // Delivery role hitting staff dashboard → rider portal
-  if (user.role === 'delivery' && !allowedRoles?.includes('delivery')) {
+  // Rider hitting the staff dashboard → rider portal
+  if (['delivery', 'rider'].includes(user.role) && !allowedRoles?.includes(user.role)) {
     return <Navigate to="/rider" replace />;
   }
 
-  // Role not allowed
+  // Role not allowed. Never bounce back to the page being guarded — that renders
+  // a blank screen because the same guard immediately redirects again.
   if (allowedRoles && !allowedRoles.includes(user.role)) {
-    if (allowedRoles.includes('delivery')) return <Navigate to="/dashboard" replace />;
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={user.role === 'customer' ? '/' : '/auth'} replace />;
   }
 
   return children;

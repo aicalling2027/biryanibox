@@ -13,7 +13,22 @@ const UserSchema = new mongoose.Schema({
   password_hash:     { type: String },
   role:              {
     type: String,
-    enum: ['owner', 'manager', 'waiter', 'chef', 'delivery', 'customer', 'servant', 'helper', 'cleaner', 'security'],
+    enum: [
+      'customer',
+      'staff',
+      'manager',
+      'owner',
+      'captain',
+      'chef',
+      'rider',
+      // Legacy roles kept for backwards compatibility
+      'waiter',
+      'delivery',
+      'servant',
+      'helper',
+      'cleaner',
+      'security'
+    ],
     default: 'customer'
   },
   avatar_url:        { type: String },
@@ -39,8 +54,9 @@ const UserSchema = new mongoose.Schema({
   ifsc_code:         { type: String, maxlength: 20 },
   salary:            { type: Number, default: 0 },
 
-  // Status
+  // Status & Approval
   is_active:         { type: Boolean, default: true },
+  is_approved:       { type: Boolean, default: true }, // Set to false for non-customer roles in controller if admin approval is needed
   is_checked_in:     { type: Boolean, default: false },
   last_checkin_at:   { type: Date },
   last_checkout_at:  { type: Date },
@@ -50,7 +66,7 @@ const UserSchema = new mongoose.Schema({
   // Customer fields
   loyalty_points:    { type: Number, default: 0 },
   order_count:       { type: Number, default: 0 },
-  total_spent:       { type: Number, default: 0 },   // cumulative spend in USD
+  total_spent:       { type: Number, default: 0 },   // cumulative spend
   reward_coupons:    [
     {
       code:        String,
@@ -61,7 +77,7 @@ const UserSchema = new mongoose.Schema({
     }
   ],
 
-  // Delivery fields
+  // Delivery / Rider fields
   vehicle_type:      { type: String },
   driver_rating:     { type: Number, min: 0, max: 5 },
   delivery_count:    { type: Number, default: 0 },
@@ -71,12 +87,18 @@ const UserSchema = new mongoose.Schema({
 }, { timestamps: { createdAt: 'created_at' } });
 
 UserSchema.pre('save', async function (next) {
+  // Auto-build full name from first_name + last_name if name isn't explicitly passed
+  if (!this.name && (this.first_name || this.last_name)) {
+    this.name = `${this.first_name || ''} ${this.last_name || ''}`.trim();
+  }
+
   // Auto-split name into first/last if not set
   if (this.isModified('name') && this.name) {
     const parts = this.name.trim().split(' ');
     if (!this.first_name) this.first_name = parts[0] || '';
     if (!this.last_name)  this.last_name  = parts.slice(1).join(' ') || '';
   }
+
   if (!this.isModified('password_hash') || !this.password_hash) return next();
   const salt = await bcrypt.genSalt(10);
   this.password_hash = await bcrypt.hash(this.password_hash, salt);

@@ -2,11 +2,10 @@ import React from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { useAuth } from './context/useContextHooks';
 import Home              from './pages/Home';
-import Login             from './pages/Login';
+import CustomerAuth      from './pages/CustomerAuth';
 import Dashboard         from './pages/Dashboard';
 import Cart              from './pages/Cart';
 import Checkout          from './pages/Checkout';
-import CustomerAuth      from './pages/CustomerAuth';
 import OrderHistory      from './pages/OrderHistory';
 import DeliveryDashboard from './pages/DeliveryDashboard';
 import GiftCards         from './pages/GiftCards';
@@ -26,7 +25,7 @@ const LoginGuard = ({ children }) => {
 
   if (user) {
     // Already logged in — send to the right place
-    if (user.role === 'delivery') return <Navigate to="/rider"     replace />;
+    if (['delivery', 'rider'].includes(user.role)) return <Navigate to="/rider"     replace />;
     if (['owner','manager','waiter','chef'].includes(user.role))
                                    return <Navigate to="/dashboard" replace />;
     // Customer logged in — send to profile
@@ -53,13 +52,13 @@ function App() {
         <Route path="/profile"      element={<ProfileHub />} />
 
         {/* ── Staff login — hidden from already-logged-in users ── */}
-        <Route path="/login" element={<LoginGuard><Login /></LoginGuard>} />
+        <Route path="/customerAuth" element={<LoginGuard><CustomerAuth /></LoginGuard>} />
 
         {/* ── Rider portal ── */}
         <Route
           path="/rider"
           element={
-            <ProtectedRoute allowedRoles={['delivery']}>
+            <ProtectedRoute allowedRoles={['delivery', 'rider']}>
               <DeliveryDashboard />
             </ProtectedRoute>
           }

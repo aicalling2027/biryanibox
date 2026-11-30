@@ -66,6 +66,9 @@ export const authAPI = {
   register:       (body)         => request('/auth/register',       { method: 'POST', body: JSON.stringify(body) }),
   sendOTP:        (email, name)  => request('/auth/send-otp',       { method: 'POST', body: JSON.stringify({ email, name }) }),
   verifyOTP:      (body)         => request('/auth/verify-otp',     { method: 'POST', body: JSON.stringify(body) }),
+  // Two-step registration: step 1 emails the code, step 2 verifies and signs in
+  sendRegisterOTP:   (body)      => request('/auth/send-otp',       { method: 'POST', body: JSON.stringify(body) }),
+  verifyRegisterOTP: (body)      => request('/auth/verify-otp',     { method: 'POST', body: JSON.stringify(body) }),
   me:             ()             => request('/auth/me'),
   logout:         ()             => request('/auth/logout',         { method: 'POST' }),
   forgotPassword:    (email)         => request('/auth/forgot-password',     { method: 'POST', body: JSON.stringify({ email }) }),
