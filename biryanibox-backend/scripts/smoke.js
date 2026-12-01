@@ -44,6 +44,7 @@ const everyHasId = (rows) => Array.isArray(rows) && rows.length > 0 && rows.ever
   let createdId = null;
   const createdOrders = [];
   let createdIngredientId = null;
+  let createdChefId = null;
 
   try {
     console.log(`\nTarget: ${BASE}\n`);
@@ -379,6 +380,44 @@ const everyHasId = (rows) => Array.isArray(rows) && rows.length > 0 && rows.ever
     check('GET /api/dashboard/inventory-alerts -> 200', alerts.status === 200 && typeof alerts.json?.data?.total_alerts === 'number', `status=${alerts.status}`);
     check('inventory-alerts compares stock against min_stock', (alerts.json?.data?.low_menu_items || []).every(m => m.stock <= m.min_stock) && (alerts.json?.data?.low_ingredients || []).every(i => i.stock <= i.min_stock));
 
+    // ── Staff accounts: every User write must reach Postgres ─────────────────
+    // These routes kept Mongoose `User` handles after the users table moved to
+    // Postgres, so POST /api/chefs wrote the account to Mongo and the chef could
+    // never sign in (auth.js reads Postgres). This pair of assertions is the
+    // regression test for that: create, then actually log in as the new chef.
+    console.log('\nStaff accounts (User writes reach Postgres)');
+    const chefEmail = `chef.${Date.now()}@biryanibox.test`;
+    const chefPassword = 'ChefSmoke123!';
+    const chefCreate = await req('POST', '/api/chefs', {
+      token,
+      body: { name: 'Smoke Chef', email: chefEmail, phone: '5550001111', password: chefPassword },
+    });
+    check('POST /api/chefs -> 201', chefCreate.status === 201, `status=${chefCreate.status} ${chefCreate.json?.message || ''}`);
+    createdChefId = chefCreate.json?.data?.user?._id || null;
+    check('chef response carries _id', typeof createdChefId === 'string');
+    check('chef response hides password_hash', !('password_hash' in (chefCreate.json?.data?.user || {})));
+
+    const chefRow = createdChefId
+      ? await prisma.user.findUnique({ where: { id: createdChefId }, select: { role: true, is_verified: true, password_hash: true } })
+      : null;
+    check('chef row exists in Postgres with role chef', chefRow?.role === 'chef', JSON.stringify(chefRow?.role));
+    check('chef password was hashed, not stored literally',
+      typeof chefRow?.password_hash === 'string'
+        && chefRow.password_hash.startsWith('$2')
+        && chefRow.password_hash !== chefPassword,
+      String(chefRow?.password_hash).slice(0, 7));
+
+    const chefLogin = await req('POST', '/api/auth/login', { body: { email: chefEmail, password: chefPassword } });
+    check('new chef can sign in', chefLogin.status === 200, `status=${chefLogin.status} ${chefLogin.json?.message || ''}`);
+    check('chef session carries role chef', chefLogin.json?.user?.role === 'chef', JSON.stringify(chefLogin.json?.user?.role));
+
+    const chefRemoved = await req('DELETE', `/api/chefs/${createdChefId}`, { token });
+    check('DELETE /api/chefs/:id -> 200', chefRemoved.status === 200, `status=${chefRemoved.status}`);
+    const chefAfterDelete = await prisma.user.findUnique({ where: { id: createdChefId }, select: { is_active: true, role: true } });
+    check('removed chef is deactivated in Postgres',
+      chefAfterDelete?.is_active === false && chefAfterDelete?.role === 'customer',
+      JSON.stringify(chefAfterDelete));
+
     // Reverting the role keeps the account at the shape the other assertions saw.
     await prisma.user.update({ where: { id: createdId }, data: { role: 'customer' } });
   } catch (err) {
@@ -386,6 +425,9 @@ const everyHasId = (rows) => Array.isArray(rows) && rows.length > 0 && rows.ever
     console.error('\nSMOKE CRASHED:', err.message);
   } finally {
     // Remove the account this run created so re-runs stay clean.
+    if (createdChefId) {
+      try { await prisma.user.delete({ where: { id: createdChefId } }); } catch { /* best effort */ }
+    }
     if (createdIngredientId) {
       try { await prisma.ingredient.delete({ where: { id: createdIngredientId } }); } catch { /* best effort */ }
     }
