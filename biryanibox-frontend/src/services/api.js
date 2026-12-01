@@ -56,7 +56,15 @@ const request = async (path, options = {}) => {
   try { data = await res.json(); }
   catch { throw new Error('Invalid response from server'); }
 
-  if (!res.ok) throw new Error(data.message || 'Request failed');
+  if (!res.ok) {
+    const err = new Error(data.message || 'Request failed');
+    // Carry the machine-readable code through so callers can react to a specific
+    // failure (e.g. a cart line that is no longer on the menu) without matching
+    // on message text.
+    err.code = data.code;
+    err.data = data;
+    throw err;
+  }
   return data;
 };
 
