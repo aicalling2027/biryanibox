@@ -2,6 +2,7 @@
 //
 // Phase 1 scope: users + menu_items.
 // Phase 4 scope: orders, order_items, cart_items, addresses.
+// Phase 5a scope: ingredients, menu_recipes, deliveries.
 //
 // Crucially, the original ObjectId hex is kept as the Postgres `id`. That keeps
 // every existing foreign key valid and lets already-issued JWTs
@@ -218,6 +219,84 @@ function mapAddress(doc) {
   };
 }
 
+// ── ingredients ──────────────────────────────────────────────────────────────
+function mapIngredient(doc) {
+  const id = doc._id.toString();
+  return {
+    id,
+    name:      asString(doc.name) || 'Unnamed ingredient',
+    unit:      asString(doc.unit) || 'units',
+    stock:     asNumber(doc.stock, 0),
+    min_stock: asNumber(doc.min_stock, 0),
+    unit_cost: asNumber(doc.unit_cost, 0),
+    category:  asString(doc.category) || 'other',
+
+    date_added:  asDate(doc.date_added) || new Date(),
+    expiry_date: asDate(doc.expiry_date),
+    supplier:    asString(doc.supplier),
+    notes:       asString(doc.notes),
+
+    created_at: asDate(doc.created_at) || new Date(),
+  };
+}
+
+// ── menurecipes ──────────────────────────────────────────────────────────────
+function mapMenuRecipe(doc) {
+  const id = doc._id.toString();
+  return {
+    id,
+    menu_item_id:    asString(doc.menu_item_id),
+    ingredient_id:   asString(doc.ingredient_id),
+    qty_per_serving: asNumber(doc.qty_per_serving, 0),
+  };
+}
+
+// ── deliveries ───────────────────────────────────────────────────────────────
+function mapDelivery(doc) {
+  const id = doc._id.toString();
+  return {
+    id,
+    order_id:    asString(doc.order_id),
+    driver_id:   asString(doc.driver_id),
+    customer_id: asString(doc.customer_id),
+
+    customer_name:  asString(doc.customer_name),
+    customer_email: asString(doc.customer_email),
+    phone:          asString(doc.phone),
+    // NOT NULL in Postgres; Mongoose only enforced `required` on new saves, so a
+    // legacy row can be missing it. Empty string keeps the import lossless.
+    delivery_address: asString(doc.delivery_address) || '',
+    delivery_notes:   asString(doc.delivery_notes),
+    knock_bell:       doc.knock_bell !== false,
+
+    status:      asString(doc.status) || 'pending',
+    rejected_by: Array.isArray(doc.rejected_by) ? doc.rejected_by.map(String) : [],
+
+    distance_km:      asNumber(doc.distance_km),
+    // Int in Prisma vs double in Mongo
+    estimated_mins:   doc.estimated_mins == null ? null : Math.round(asNumber(doc.estimated_mins, 0)),
+    current_location: asString(doc.current_location),
+    rider_lat:        asNumber(doc.rider_lat),
+    rider_lng:        asNumber(doc.rider_lng),
+    last_location_at: asDate(doc.last_location_at),
+    delivery_fee:     asNumber(doc.delivery_fee, 40),
+
+    waiter_dispatched: doc.waiter_dispatched === true,
+    dispatched_at:     asDate(doc.dispatched_at),
+    dispatched_by:     asString(doc.dispatched_by),
+
+    order_placed_at: asDate(doc.order_placed_at) || new Date(),
+    accepted_at:     asDate(doc.accepted_at),
+    assigned_at:     asDate(doc.assigned_at),
+    picked_up_at:    asDate(doc.picked_up_at),
+    in_transit_at:   asDate(doc.in_transit_at),
+    delivered_at:    asDate(doc.delivered_at),
+    paid_at:         asDate(doc.paid_at),
+
+    createdAt: asDate(doc.createdAt) || new Date(),
+  };
+}
+
 // `updatedAt` is Prisma-managed (@updatedAt), so it cannot be written through a
 // normal create. A parameterized raw UPDATE pins it to the Mongo value.
 // Mongoose stored the field under whatever name the schema's `timestamps` option
@@ -307,14 +386,40 @@ async function migrateCollection({ collection, model, mapper, table, updatedAtCo
     table: 'addresses',
   }));
 
+  // ── Phase 5a: inventory + delivery ──
+  // ingredients before menu_recipes (FK), deliveries after orders and users (FK).
+  results.push(await migrateCollection({
+    collection: 'ingredients',
+    model: 'ingredient',
+    mapper: mapIngredient,
+    table: 'ingredients',
+    updatedAtColumn: 'updatedAt',
+  }));
+  results.push(await migrateCollection({
+    collection: 'menurecipes',
+    model: 'menuRecipe',
+    mapper: mapMenuRecipe,
+    table: 'menu_recipes',
+  }));
+  results.push(await migrateCollection({
+    collection: 'deliveries',
+    model: 'delivery',
+    mapper: mapDelivery,
+    table: 'deliveries',
+    updatedAtColumn: 'updatedAt',
+  }));
+
   console.log('\nVerifying Postgres row counts...');
   const counts = {
-    users:       await prisma.user.count(),
-    menu_items:  await prisma.menuItem.count(),
-    orders:      await prisma.order.count(),
-    order_items: await prisma.orderItem.count(),
-    cart_items:  await prisma.cartItem.count(),
-    addresses:   await prisma.address.count(),
+    users:        await prisma.user.count(),
+    menu_items:   await prisma.menuItem.count(),
+    orders:       await prisma.order.count(),
+    order_items:  await prisma.orderItem.count(),
+    cart_items:   await prisma.cartItem.count(),
+    addresses:    await prisma.address.count(),
+    ingredients:  await prisma.ingredient.count(),
+    menu_recipes: await prisma.menuRecipe.count(),
+    deliveries:   await prisma.delivery.count(),
   };
   for (const [table, count] of Object.entries(counts)) {
     console.log(`${table.padEnd(12)} postgres=${count}`);

@@ -105,6 +105,10 @@ model User {
   addresses      Address[]
   cartItems      CartItem[]
 
+  deliveries           Delivery[] @relation("DeliveryDriver")
+  deliveriesAsCustomer Delivery[] @relation("DeliveryCustomer")
+  deliveriesDispatched Delivery[] @relation("DeliveryDispatchedBy")
+
   @@map("users")
 }
 
@@ -130,6 +134,7 @@ model MenuItem {
 
   orderItems OrderItem[]
   cartItems  CartItem[]
+  recipes    MenuRecipe[]
 
   // Replaces the Mongo text index on name+description for sorted menu listings
   @@index([category, name])
@@ -221,6 +226,9 @@ model Order {
 
   items OrderItem[]
 
+  // One delivery per order (unique in Mongo). Cascade because a delivery row
+  // without its order has no meaning, and Mongo left it dangling on delete.
+  delivery Delivery?
   @@index([customer_id])
   @@index([status])
   @@index([created_at])
@@ -285,4 +293,115 @@ model Address {
 
   @@index([user_id])
   @@map("addresses")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Phase 5a — inventory and delivery
+//
+// These three are one batch because a model can only be converted together with
+// every route that touches it. Moving Ingredient/MenuRecipe/Delivery to Postgres
+// while one writer stayed on Mongo would make the reader return an empty list
+// without any error — the worst failure mode of a parallel run. The route set for
+// this batch is ingredients.js, recipes.js, deliveries.js and dashboard.js, plus
+// the Delivery/Ingredient/MenuRecipe access already inside orders.js and
+// checkout.js.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Ingredient {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  name String @db.VarChar(100)
+  // enum in Mongoose -> String, same reasoning as User.role
+  unit      String
+  stock     Float  @default(0)
+  min_stock Float  @default(0)
+  unit_cost Float  @default(0)
+  category  String @default("other")
+
+  date_added  DateTime @default(now())
+  expiry_date DateTime?
+  supplier    String?  @db.VarChar(100)
+  notes       String?  @db.VarChar(500)
+
+  // Mongoose timestamps: { createdAt: 'created_at' }
+  created_at DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  recipes MenuRecipe[]
+
+  @@map("ingredients")
+}
+
+model MenuRecipe {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  menu_item_id  String
+  ingredient_id String
+  qty_per_serving Float
+
+  menuItem   MenuItem   @relation(fields: [menu_item_id], references: [id], onDelete: Cascade)
+  ingredient Ingredient @relation(fields: [ingredient_id], references: [id], onDelete: Cascade)
+
+  // Mirrors MenuRecipeSchema.index({ menu_item_id, ingredient_id }, { unique: true })
+  @@unique([menu_item_id, ingredient_id])
+  @@map("menu_recipes")
+}
+
+model Delivery {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  // unique in Mongo -> one delivery per order
+  order_id    String  @unique
+  driver_id   String?
+  customer_id String?
+
+  customer_name    String?
+  customer_email   String?
+  phone            String?
+  delivery_address String
+  delivery_notes   String?
+  knock_bell       Boolean @default(true)
+
+  // pending | assigned | picked_up | in_transit | delivered | paid | failed
+  status String @default("pending")
+
+  // Mongo ObjectId array -> text[]. Prisma filters it with `has`, which is all the
+  // routes need ($nin becomes NOT + has). Dangling ids after a user delete are
+  // tolerated, exactly as Mongo tolerated them.
+  rejected_by String[] @default([])
+
+  distance_km      Float?
+  estimated_mins   Int?
+  current_location String?
+  rider_lat        Float?
+  rider_lng        Float?
+  last_location_at DateTime?
+  delivery_fee     Float @default(40)
+
+  // Dispatch gate: a rider may not pick up until a waiter/manager dispatches
+  waiter_dispatched Boolean   @default(false)
+  dispatched_at     DateTime?
+  dispatched_by     String?
+
+  order_placed_at DateTime  @default(now())
+  accepted_at     DateTime?
+  assigned_at     DateTime?
+  picked_up_at    DateTime?
+  in_transit_at   DateTime?
+  delivered_at    DateTime?
+  paid_at         DateTime?
+
+  // Mongoose timestamps: true -> createdAt/updatedAt, NOT snake_case.
+  // deliveries.js sorts on updatedAt, so the names must survive.
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  order        Order @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  driver       User? @relation("DeliveryDriver", fields: [driver_id], references: [id], onDelete: SetNull)
+  customer     User? @relation("DeliveryCustomer", fields: [customer_id], references: [id], onDelete: SetNull)
+  dispatchedBy User? @relation("DeliveryDispatchedBy", fields: [dispatched_by], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([driver_id])
+  @@map("deliveries")
 }
