@@ -7,6 +7,10 @@ const errorHandler = require('./middleware/errorHandler');
 dotenv.config();
 connectDB();
 
+// Postgres (Supabase) via Prisma — runs alongside MongoDB during the migration.
+// Converted domains use this; unconverted routes still use Mongoose.
+require('./config/prisma');
+
 const app = express();
 
 // ── CORS ──────────────────────────────────────────────────────────────────────
