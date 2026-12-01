@@ -542,17 +542,41 @@ const createOrder = async (req, res, next) => {
         message: 'Please scan the QR code on your table to place an order, or sign in to order online.',
       });
 
-    // Validate items
-    for (const item of items) {
-      const menuItem = await prisma.menuItem.findUnique({ where: { id: String(item.menu_item_id || '') } });
-      if (!menuItem) return res.status(404).json({ success: false, message: `Menu item not found` });
-      if (!menuItem.is_available) return res.status(400).json({ success: false, message: `${menuItem.name} is unavailable` });
+    // Validate items. One query instead of one per line, and the response names
+    // the stale ids. A cart persisted in localStorage outlives a menu change, so
+    // a generic 404 left the same dead line blocking checkout on every retry.
+    const requestedIds = [...new Set(items.map((item) => String(item.menu_item_id || '')))];
+    const foundItems = await prisma.menuItem.findMany({
+      where: { id: { in: requestedIds } },
+      select: { id: true, name: true, price: true, is_available: true },
+    });
+    const menuById = new Map(foundItems.map((menuItem) => [menuItem.id, menuItem]));
+
+    const staleItemIds = requestedIds.filter((id) => !menuById.has(id));
+    if (staleItemIds.length) {
+      return res.status(404).json({
+        success: false,
+        code: 'MENU_ITEM_NOT_FOUND',
+        message: staleItemIds.length === 1
+          ? 'An item in your cart is no longer on the menu'
+          : `${staleItemIds.length} items in your cart are no longer on the menu`,
+        stale_item_ids: staleItemIds,
+      });
+    }
+
+    const unavailableItem = foundItems.find((menuItem) => !menuItem.is_available);
+    if (unavailableItem) {
+      return res.status(400).json({
+        success: false,
+        code: 'MENU_ITEM_UNAVAILABLE',
+        message: `${unavailableItem.name} is unavailable`,
+      });
     }
 
     let subtotal = 0;
     const orderItems = [];
     for (const item of items) {
-      const menuItem = await prisma.menuItem.findUnique({ where: { id: String(item.menu_item_id || '') } });
+      const menuItem = menuById.get(String(item.menu_item_id || ''));
       subtotal += menuItem.price * item.quantity;
       orderItems.push({ menu_item_id: menuItem.id, name: menuItem.name, quantity: Number(item.quantity) || 1, unit_price: menuItem.price });
     }
