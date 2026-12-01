@@ -140,10 +140,11 @@ router.post('/', async (req, res, next) => {
     if (authHeader && authHeader.startsWith('Bearer ')) {
       try {
         const jwt  = require('jsonwebtoken');
-        const User = require('../models/User');
+        const prisma = require('../config/prisma');
         const decoded = jwt.verify(authHeader.split(' ')[1], process.env.JWT_SECRET);
-        const u = await User.findById(decoded.id).select('_id role');
-        if (u) sent_by_user_id = u._id;
+        // users moved to Postgres in Phase 1; this used to read the Mongo copy.
+        const u = await prisma.user.findUnique({ where: { id: decoded.id }, select: { id: true } });
+        if (u) sent_by_user_id = u.id;
       } catch (_) { /* optional */ }
     }
 

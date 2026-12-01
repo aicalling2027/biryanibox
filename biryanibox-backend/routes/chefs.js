@@ -1,6 +1,12 @@
 const express = require('express');
 const router = express.Router();
-const User = require('../models/User');
+const prisma = require('../config/prisma');
+const { publicUser } = require('../utils/serialize');
+const { hashPassword, resolveNameFields } = require('../services/userService');
+// ChefProfile, ChefOrderAssignment and ChefShift are still Mongoose until their
+// own phase. User is not: `users` moved to Postgres in Phase 1, so every write
+// here has to land in Postgres or the account cannot sign in — auth.js reads
+// the Postgres row.
 const ChefProfile = require('../models/ChefProfile');
 const ChefOrderAssignment = require('../models/ChefOrderAssignment');
 const ChefShift = require('../models/ChefShift');
@@ -34,17 +40,50 @@ router.get('/:id', protect, async (req, res, next) => {
 router.post('/', protect, authorize('owner','manager'), async (req, res, next) => {
   try {
     const { name, email, phone, password, specialization, experience_years, station_id } = req.body;
-    const user = await User.create({ name, email, phone, password_hash: password || 'Chef@123', role: 'chef' });
-    const profile = await ChefProfile.create({ user_id: user._id, specialization, experience_years, station_id });
-    res.status(201).json({ success: true, data: { user, profile } });
-  } catch (err) { next(err); }
+    // models/User.js hashed password_hash in a pre('save') hook. Prisma has no
+    // hooks, so the hash is explicit here — otherwise the literal password would
+    // be stored and compare() would reject every login attempt.
+    // is_verified is set because an owner is creating the account on the chef's
+    // behalf; leaving it false would park the account in the OTP-pending state.
+    const nameFields = resolveNameFields({ name });
+    const user = await prisma.user.create({
+      data: {
+        name: nameFields.name || String(name || '').trim() || 'Chef',
+        first_name: nameFields.first_name,
+        last_name: nameFields.last_name,
+        // Mongoose declared `lowercase: true` on email; Prisma does not apply it.
+        email: email ? String(email).toLowerCase().trim() : null,
+        phone: phone || null,
+        password_hash: await hashPassword(password || 'Chef@123'),
+        role: 'chef',
+        is_verified: true,
+      },
+    });
+    const profile = await ChefProfile.create({ user_id: user.id, specialization, experience_years, station_id });
+    // publicUser adds the `_id` alias and, unlike the old Mongoose document,
+    // does not leak password_hash into the response.
+    res.status(201).json({ success: true, data: { user: publicUser(user), profile } });
+  } catch (err) {
+    if (err.code === 'P2002') {
+      return res.status(409).json({ success: false, message: 'A user with that email already exists' });
+    }
+    next(err);
+  }
 });
 
 // PUT /api/chefs/:id
 router.put('/:id', protect, authorize('owner','manager'), async (req, res, next) => {
   try {
     const { name, email, phone, specialization, experience_years, station_id } = req.body;
-    if (name || email || phone) await User.findByIdAndUpdate(req.params.id, { name, email, phone });
+    if (name || email || phone) {
+      const data = {};
+      if (name) Object.assign(data, resolveNameFields({ name }));
+      if (email) data.email = String(email).toLowerCase().trim();
+      if (phone) data.phone = phone;
+      // updateMany instead of update: the old findByIdAndUpdate silently did
+      // nothing when the id did not exist, while update would throw P2025.
+      await prisma.user.updateMany({ where: { id: req.params.id }, data });
+    }
     const profile = await ChefProfile.findOneAndUpdate(
       { user_id: req.params.id },
       { specialization, experience_years, station_id },
@@ -71,7 +110,12 @@ router.patch('/:id/status', protect, authorize('owner','manager'), async (req, r
 router.delete('/:id', protect, authorize('owner'), async (req, res, next) => {
   try {
     await ChefProfile.findOneAndDelete({ user_id: req.params.id });
-    await User.findByIdAndUpdate(req.params.id, { is_active: false, role: 'customer' });
+    // Same reasoning: a chef whose user row is already gone should still be
+    // removable rather than 500 on P2025.
+    await prisma.user.updateMany({
+      where: { id: req.params.id },
+      data: { is_active: false, role: 'customer' },
+    });
     res.json({ success: true, message: 'Chef removed' });
   } catch (err) { next(err); }
 });

@@ -1,7 +1,9 @@
 const express = require('express');
 const router  = express.Router();
 const RestaurantTable = require('../models/RestaurantTable');
-const User            = require('../models/User');
+const prisma = require('../config/prisma');
+// RestaurantTable is still Mongoose until its own phase. User is not: the waiter
+// validation below used to query the stale Mongo copy of `users`.
 const { protect, authorize } = require('../middleware/auth');
 
 // ── Seed 9 tables on startup ───────────────────────────────────────────────
@@ -109,7 +111,7 @@ router.post('/', protect, authorize('owner', 'manager'), async (req, res, next) 
 
     // Validate waiter if provided
     if (waiter_id) {
-      const waiter = await User.findOne({ _id: waiter_id, role: 'waiter' });
+      const waiter = await prisma.user.findFirst({ where: { id: waiter_id, role: 'waiter' }, select: { id: true } });
       if (!waiter) return res.status(400).json({ success: false, message: 'User is not a waiter' });
     }
 
@@ -155,7 +157,7 @@ router.patch('/:id/assign-waiter', protect, authorize('owner', 'manager'), async
   try {
     const { waiter_id } = req.body;
     if (waiter_id) {
-      const waiter = await User.findOne({ _id: waiter_id, role: 'waiter' });
+      const waiter = await prisma.user.findFirst({ where: { id: waiter_id, role: 'waiter' }, select: { id: true } });
       if (!waiter) return res.status(400).json({ success: false, message: 'User is not a waiter' });
     }
     const table = await RestaurantTable.findByIdAndUpdate(
@@ -188,7 +190,7 @@ router.post('/assign-waiters-bulk', protect, authorize('owner', 'manager'), asyn
       const tableNums = zoneMap[zone];
       if (!tableNums) return res.status(400).json({ success: false, message: 'Zone must be 1, 2, or 3' });
       if (waiter_id) {
-        const waiter = await User.findOne({ _id: waiter_id, role: 'waiter' });
+        const waiter = await prisma.user.findFirst({ where: { id: waiter_id, role: 'waiter' }, select: { id: true } });
         if (!waiter) return res.status(400).json({ success: false, message: 'User is not a waiter' });
       }
       const results = [];
@@ -229,7 +231,7 @@ router.patch('/assign-waiter-tables', protect, authorize('owner', 'manager'), as
       return res.status(400).json({ success: false, message: 'table_ids array required' });
     }
     if (waiter_id) {
-      const waiter = await User.findOne({ _id: waiter_id, role: 'waiter' });
+      const waiter = await prisma.user.findFirst({ where: { id: waiter_id, role: 'waiter' }, select: { id: true } });
       if (!waiter) return res.status(400).json({ success: false, message: 'User is not a waiter' });
     }
     const results = [];
@@ -265,7 +267,7 @@ router.put('/:id', protect, authorize('owner', 'manager'), async (req, res, next
 
     if (waiter_id !== undefined) {
       if (waiter_id) {
-        const waiter = await User.findOne({ _id: waiter_id, role: 'waiter' });
+        const waiter = await prisma.user.findFirst({ where: { id: waiter_id, role: 'waiter' }, select: { id: true } });
         if (!waiter) return res.status(400).json({ success: false, message: 'User is not a waiter' });
         table.waiter_id = waiter_id;
       } else {

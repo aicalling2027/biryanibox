@@ -1,8 +1,11 @@
 const express = require('express');
 const router  = express.Router();
+const prisma = require('../config/prisma');
+// LoyaltyTier and LoyaltyTransaction are still Mongoose until their own phase.
+// User is not: loyalty_points lives in Postgres now, and these routes used to
+// increment the Mongo copy — so points were awarded to a row nothing reads.
 const LoyaltyTier        = require('../models/LoyaltyTier');
 const LoyaltyTransaction = require('../models/LoyaltyTransaction');
-const User               = require('../models/User');
 const { protect, authorize } = require('../middleware/auth');
 
 // ── Points config (matches screenshot criteria) ───────────────────────────
@@ -29,7 +32,10 @@ router.get('/tiers', async (req, res, next) => {
 // ── GET /api/loyalty/:userId ──────────────────────────────────────────────
 router.get('/:userId', protect, async (req, res, next) => {
   try {
-    const user = await User.findById(req.params.userId).select('name loyalty_points email');
+    const user = await prisma.user.findUnique({
+      where: { id: req.params.userId },
+      select: { id: true, name: true, loyalty_points: true, email: true },
+    });
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
     const tiers = await LoyaltyTier.find().sort({ min_points: 1 });
     const currentTier = [...tiers].reverse().find(t => user.loyalty_points >= t.min_points) || tiers[0];
@@ -37,7 +43,7 @@ router.get('/:userId', protect, async (req, res, next) => {
     res.json({
       success: true,
       data: {
-        user_id: user._id,
+        user_id: user.id,
         name: user.name,
         points: user.loyalty_points,
         current_tier: currentTier,
@@ -78,7 +84,12 @@ router.post('/earn', protect, async (req, res, next) => {
     }
 
     const totalPts = pts + extraPts;
-    await User.findByIdAndUpdate(user_id, { $inc: { loyalty_points: totalPts } });
+    // updateMany, not update: the old findByIdAndUpdate silently did nothing for
+    // an unknown id, while update would turn that into a P2025 500.
+    await prisma.user.updateMany({
+      where: { id: user_id },
+      data: { loyalty_points: { increment: totalPts } },
+    });
 
     const txns = [];
     const txn = await LoyaltyTransaction.create({
@@ -103,11 +114,14 @@ router.post('/earn', protect, async (req, res, next) => {
 router.post('/redeem', protect, async (req, res, next) => {
   try {
     const { user_id, order_id, points, description } = req.body;
-    const user = await User.findById(user_id);
+    const user = await prisma.user.findUnique({ where: { id: user_id } });
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
     if (user.loyalty_points < points)
       return res.status(400).json({ success: false, message: 'Insufficient loyalty points' });
-    await User.findByIdAndUpdate(user_id, { $inc: { loyalty_points: -points } });
+    await prisma.user.update({
+      where: { id: user_id },
+      data: { loyalty_points: { decrement: points } },
+    });
     const txn = await LoyaltyTransaction.create({
       user_id, order_id, type: 'redeem', points: -points,
       description: description || 'Points redeemed',
@@ -120,10 +134,16 @@ router.post('/redeem', protect, async (req, res, next) => {
 router.post('/referral', protect, async (req, res, next) => {
   try {
     const { referrer_id, referred_email } = req.body;
-    const referred = await User.findOne({ email: referred_email, role: 'customer' });
+    // Mongoose ran its `lowercase` setter on query values too, so the lookup was
+    // case-insensitive in practice; do that explicitly now.
+    const email = String(referred_email || '').toLowerCase().trim();
+    const referred = await prisma.user.findFirst({ where: { email, role: 'customer' } });
     if (!referred) return res.status(404).json({ success: false, message: 'Referred user not found' });
     const pts = POINTS_RULES.referral;
-    await User.findByIdAndUpdate(referrer_id, { $inc: { loyalty_points: pts } });
+    await prisma.user.updateMany({
+      where: { id: referrer_id },
+      data: { loyalty_points: { increment: pts } },
+    });
     const txn = await LoyaltyTransaction.create({
       user_id: referrer_id, type: 'earn', points: pts,
       description: `Referral bonus — referred ${referred_email}`,

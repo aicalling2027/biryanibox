@@ -4,10 +4,12 @@ const Announcement = require('../models/Announcement');
 const { protect, authorize } = require('../middleware/auth');
 const Notification = require('../models/Notification');
 const jwt = require('jsonwebtoken');
-const User = require('../models/User');
 const { Resend } = require('resend');
-
-const MenuItem = require('../models/MenuItem');
+const prisma = require('../config/prisma');
+const { publicUser } = require('../utils/serialize');
+// Announcement and Notification are still Mongoose until their own phase.
+// User and MenuItem are not: both moved to Postgres in Phase 1, so the staff
+// fan-out and the offer-item name lookup were reading stale collections.
 
 /* ── Email (Resend) ─────────────────────────────────────────────────────── */
 const resend = new Resend(process.env.RESEND_API_KEY);
@@ -24,7 +26,8 @@ const optionalAuth = async (req, res, next) => {
     if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
       const token = req.headers.authorization.split(' ')[1];
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
-      req.user = await User.findById(decoded.id).select('-password_hash');
+      const found = await prisma.user.findUnique({ where: { id: decoded.id } });
+      if (found) req.user = publicUser(found);
     }
   } catch (_) { /* token invalid or missing — that's OK */ }
   next();
@@ -41,9 +44,12 @@ const resolveOfferItems = async (announcements) => {
   if (allIds.length === 0) return announcements;
 
   // Fetch all relevant menu items in one query
-  const items = await MenuItem.find({ _id: { $in: allIds } }).select('_id name');
+  const items = await prisma.menuItem.findMany({
+    where: { id: { in: allIds } },
+    select: { id: true, name: true },
+  });
   const idToName = {};
-  items.forEach(it => { idToName[String(it._id)] = it.name; });
+  items.forEach(it => { idToName[String(it.id)] = it.name; });
 
   // Return announcements with offer_items replaced by { id, name } objects
   return announcements.map(a => {
@@ -131,19 +137,25 @@ router.post('/', protect, authorize('owner', 'manager'), async (req, res, next) 
 
       // Notify targeted staff roles
       if (staffRoles.length > 0) {
-        const staffTargets = await User.find({ role: { $in: staffRoles }, is_active: true });
+        const staffTargets = await prisma.user.findMany({
+          where: { role: { in: staffRoles }, is_active: true },
+          select: { id: true },
+        });
         if (staffTargets.length > 0) {
           await Notification.insertMany(staffTargets.map(u => ({
-            user_id: u._id, type: 'announcement', title: notifTitle, message: notifMsg,
+            user_id: u.id, type: 'announcement', title: notifTitle, message: notifMsg,
           })));
         }
       }
       // Owner/manager always gets a ping when a customer announcement is posted
       if (roles.includes('customer')) {
-        const admins = await User.find({ role: { $in: ['owner', 'manager'] }, is_active: true });
+        const admins = await prisma.user.findMany({
+          where: { role: { in: ['owner', 'manager'] }, is_active: true },
+          select: { id: true },
+        });
         if (admins.length > 0) {
           await Notification.insertMany(admins.map(u => ({
-            user_id: u._id, type: 'announcement',
+            user_id: u.id, type: 'announcement',
             title: `📢 Customer Announcement: ${title}`,
             message: `Posted to customers: "${message.slice(0, 80)}${message.length > 80 ? '…' : ''}"`,
           })));
@@ -152,11 +164,10 @@ router.post('/', protect, authorize('owner', 'manager'), async (req, res, next) 
 
       // ── Bulk email to all registered customers ───────────────────────────
       if (roles.includes('customer')) {
-        const customers = await User.find({
-          role: 'customer',
-          is_active: true,
-          email: { $exists: true, $nin: ['', null] },
-        }).select('name email');
+        const customers = await prisma.user.findMany({
+          where: { role: 'customer', is_active: true, email: { not: null, notIn: [''] } },
+          select: { name: true, email: true },
+        });
 
         if (customers.length > 0) {
           const emoji      = is_festival ? '🎉' : has_offer ? '🎁' : priority === 'urgent' ? '🚨' : '📢';

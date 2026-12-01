@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const Leave = require('../models/Leave');
-const User = require('../models/User');
+// The User import here was unused, and `users` is a Prisma table now anyway.
 const { protect, authorize } = require('../middleware/auth');
 
 // Apply for leave (waiter, chef, manager, owner can apply)

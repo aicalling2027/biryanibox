@@ -1,7 +1,10 @@
 const express  = require('express');
 const router   = express.Router();
 const CateringOrder = require('../models/CateringOrder');
-const User          = require('../models/User');
+const prisma        = require('../config/prisma');
+// CateringOrder and Notification are still Mongoose until their own phase.
+// User is not: staff and chef lookups below used to read the stale Mongo copy, so
+// anyone hired after the migration was never notified or emailed.
 const Notification  = require('../models/Notification');
 const { Resend } = require('resend');
 const { protect, authorize } = require('../middleware/auth');
@@ -42,9 +45,12 @@ router.post('/', async (req, res, next) => {
     const item = await CateringOrder.create({ ...req.body, status: 'pending' });
 
     // Notify owners and managers
-    const managers = await User.find({ role: { $in: ['owner','manager'] }, is_active: true });
+    const managers = await prisma.user.findMany({
+      where: { role: { in: ['owner', 'manager'] }, is_active: true },
+      select: { id: true },
+    });
     await Notification.insertMany(managers.map(u => ({
-      user_id: u._id, type: 'catering', title: '🍽️ New Catering Request',
+      user_id: u.id, type: 'catering', title: '🍽️ New Catering Request',
       message: `${item.contact_name || item.customer_name} requests catering for ${item.guests || item.guest_count} guests on ${item.event_date}. Review and send quotation.`,
     })));
 
@@ -269,14 +275,20 @@ router.get('/send-reminders', protect, authorize('owner', 'manager'), async (req
     let sentCount = 0;
     for (const event of events) {
       // Notify owner, manager AND chefs
-      const staff = await User.find({ role: { $in: ['owner', 'manager', 'chef'] }, is_active: true });
+      const staff = await prisma.user.findMany({
+        where: { role: { in: ['owner', 'manager', 'chef'] }, is_active: true },
+        select: { id: true },
+      });
       await Notification.insertMany(staff.map(u => ({
-        user_id: u._id, type: 'catering_reminder',
+        user_id: u.id, type: 'catering_reminder',
         title: '📅 Catering Event Tomorrow!',
         message: `Reminder: "${event.event_type || 'Catering event'}" for ${event.guest_count || event.guests} guests is scheduled for tomorrow (${tomorrowStr}). Contact: ${event.customer_name || event.contact_name} — ${event.email || event.contact_email}.`,
       })));
       // Email chefs about tomorrow's catering event
-      const chefs = await User.find({ role: 'chef', is_active: true, email: { $exists: true, $ne: '' } });
+      const chefs = await prisma.user.findMany({
+        where: { role: 'chef', is_active: true, email: { not: null, notIn: [''] } },
+        select: { email: true },
+      });
       for (const chef of chefs) {
         await sendEmail({
           to: chef.email,
@@ -301,7 +313,10 @@ router.get('/send-reminders', protect, authorize('owner', 'manager'), async (req
         });
       }
       // Also email owner + manager
-      const managers = await User.find({ role: { $in: ['owner', 'manager'] }, is_active: true, email: { $exists: true, $ne: '' } });
+      const managers = await prisma.user.findMany({
+        where: { role: { in: ['owner', 'manager'] }, is_active: true, email: { not: null, notIn: [''] } },
+        select: { email: true },
+      });
       for (const mgr of managers) {
         await sendEmail({
           to: mgr.email,

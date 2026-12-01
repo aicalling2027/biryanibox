@@ -1,7 +1,12 @@
 const express = require('express');
 const router = express.Router();
+const prisma = require('../config/prisma');
+// ShiftLog is still Mongoose until its own phase. User is not — and that
+// mismatch was a live bug here: the check-in flag was written to the Mongo copy
+// while middleware/auth.js reads it from Postgres, so requireCheckIn only ever
+// passed thanks to its ShiftLog fallback. Every write below now targets the row
+// that auth actually reads.
 const ShiftLog = require('../models/ShiftLog');
-const User = require('../models/User');
 const { protect, authorize } = require('../middleware/auth');
 
 // GET /api/shifts — list shifts (owner/manager see all, others see own)
@@ -57,7 +62,7 @@ router.post('/checkin', protect, async (req, res, next) => {
     // Idempotent: an active shift already exists → just re-sync the user flag
     const existing = await ShiftLog.findOne({ user_id: req.user._id, status: 'active' });
     if (existing) {
-      await User.findByIdAndUpdate(req.user._id, { is_checked_in: true });
+      await prisma.user.update({ where: { id: req.user.id }, data: { is_checked_in: true } });
       return res.json({ success: true, data: existing, message: 'Already checked in' });
     }
 
@@ -70,7 +75,10 @@ router.post('/checkin', protect, async (req, res, next) => {
       notes: req.body?.notes || '',
     });
     // requireCheckIn middleware reads this flag — keep it in sync with the shift log
-    await User.findByIdAndUpdate(req.user._id, { is_checked_in: true, last_checkin_at: shift.check_in });
+    await prisma.user.update({
+      where: { id: req.user.id },
+      data: { is_checked_in: true, last_checkin_at: shift.check_in },
+    });
     res.status(201).json({ success: true, data: shift });
   } catch (err) { next(err); }
 });
@@ -96,10 +104,14 @@ router.patch('/:id/checkout', protect, async (req, res, next) => {
       notes: req.body.notes || shift.notes,
     }, { new: true }).populate('user_id', 'name role');
 
-    // Keep the check-in flag of the shift owner in sync
-    await User.findByIdAndUpdate(shift.user_id, {
-      is_checked_in: false,
-      last_checkout_at: checkOut,
+    // Keep the check-in flag of the shift owner in sync. updateMany because the
+    // id comes from a ShiftLog document, which may outlive its user row.
+    await prisma.user.updateMany({
+      where: { id: String(shift.user_id) },
+      data: {
+        is_checked_in: false,
+        last_checkout_at: checkOut,
+      },
     });
 
     res.json({ success: true, data: updated });
@@ -135,7 +147,7 @@ router.post('/checkout', protect, async (req, res, next) => {
   try {
     const shift = await ShiftLog.findOne({ user_id: req.user._id, status: 'active' });
     if (!shift) {
-      await User.findByIdAndUpdate(req.user._id, { is_checked_in: false });
+      await prisma.user.update({ where: { id: req.user.id }, data: { is_checked_in: false } });
       return res.status(400).json({ success: false, message: 'Not checked in' });
     }
 
@@ -146,9 +158,12 @@ router.post('/checkout', protect, async (req, res, next) => {
     if (req.body?.notes) shift.notes = req.body.notes;
     await shift.save();
 
-    await User.findByIdAndUpdate(req.user._id, {
-      is_checked_in: false,
-      last_checkout_at: checkOut,
+    await prisma.user.update({
+      where: { id: req.user.id },
+      data: {
+        is_checked_in: false,
+        last_checkout_at: checkOut,
+      },
     });
 
     res.json({ success: true, data: shift, message: 'Checked out successfully' });

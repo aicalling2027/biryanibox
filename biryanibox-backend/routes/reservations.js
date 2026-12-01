@@ -1,7 +1,10 @@
 const express   = require('express');
 const router    = express.Router();
 const Reservation = require('../models/Reservation');
-const User        = require('../models/User');
+const prisma      = require('../config/prisma');
+// Reservation, Notification and RestaurantTable are still Mongoose until their
+// own phase. User is not: the staff fan-out below used to read the stale Mongo
+// copy of `users`, so a manager added after the migration got no notifications.
 const Notification = require('../models/Notification');
 const { Resend } = require('resend');
 const { protect, authorize } = require('../middleware/auth');
@@ -126,9 +129,12 @@ router.get('/:id', protect, async (req, res, next) => {
 router.post('/', async (req, res, next) => {
   try {
     const item = await Reservation.create({ ...req.body, status: 'pending' });
-    const managers = await User.find({ role: { $in: ['owner','manager'] }, is_active: true });
+    const managers = await prisma.user.findMany({
+      where: { role: { in: ['owner', 'manager'] }, is_active: true },
+      select: { id: true },
+    });
     await Notification.insertMany(managers.map(u => ({
-      user_id: u._id, type: 'reservation', title: '📅 New Reservation Request',
+      user_id: u.id, type: 'reservation', title: '📅 New Reservation Request',
       message: `${item.customer_name} wants to book for ${item.guests} guests on ${item.date} at ${item.time}. Review & confirm.`,
     })));
     if (item.email) {

@@ -2,7 +2,9 @@ const express = require('express');
 const router = express.Router();
 const ContactMessage = require('../models/ContactMessage');
 const Notification = require('../models/Notification');
-const User = require('../models/User');
+const prisma = require('../config/prisma');
+// ContactMessage and Notification are still Mongoose until their own phase.
+// User is not: the staff list is read from Postgres, where accounts now live.
 const { protect, authorize } = require('../middleware/auth');
 
 // POST /api/contact
@@ -12,10 +14,13 @@ router.post('/', async (req, res, next) => {
 
     // Alert owners/managers in-app — there is no dedicated inbox screen yet,
     // so the notification bell is how staff learn about a new enquiry.
-    const staff = await User.find({ role: { $in: ['owner', 'manager'] }, is_active: true }).select('_id');
+    const staff = await prisma.user.findMany({
+      where: { role: { in: ['owner', 'manager'] }, is_active: true },
+      select: { id: true },
+    });
     if (staff.length) {
       await Notification.insertMany(staff.map(u => ({
-        user_id: u._id,
+        user_id: u.id,
         type: 'contact',
         title: '✉️ New Contact Message',
         message: `${msg.name} (${msg.email})${msg.guest_count ? ` — ${msg.guest_count} guests` : ''}: ${(msg.message || '').slice(0, 140)}`,

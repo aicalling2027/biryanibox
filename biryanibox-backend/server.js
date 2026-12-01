@@ -91,7 +91,9 @@ app.listen(PORT, () => {
 // ── Background job: 24-hour catering event reminder ───────────────────────────
 function startCateringReminderJob() {
   const CateringOrder = require('./models/CateringOrder');
-  const User          = require('./models/User');
+  // users lives in Postgres since Phase 1; querying the Mongo copy here meant
+  // staff hired after the migration never received a reminder.
+  const prisma        = require('./config/prisma');
   const Notification  = require('./models/Notification');
   const { Resend }    = require('resend');
 
@@ -167,10 +169,13 @@ function startCateringReminderJob() {
         `;
 
         // Notify owners, managers and chefs via in-app notification
-        const staff = await User.find({ role: { $in: ['owner', 'manager', 'chef'] }, is_active: true });
+        const staff = await prisma.user.findMany({
+          where: { role: { in: ['owner', 'manager', 'chef'] }, is_active: true },
+          select: { id: true },
+        });
         if (staff.length > 0) {
           await Notification.insertMany(staff.map(u => ({
-            user_id: u._id,
+            user_id: u.id,
             type: 'catering_reminder',
             title: `⚠️ Catering Tomorrow — ${eventType} (${guestCount} guests)`,
             message: `Catering event for ${clientName} is scheduled for tomorrow (${dateLabel}). ${guestCount} guests. Venue: ${venue}. Please ensure all preparations are in order.`,
@@ -178,13 +183,19 @@ function startCateringReminderJob() {
         }
 
         // Email owners + managers
-        const managers = await User.find({ role: { $in: ['owner', 'manager'] }, is_active: true, email: { $exists: true, $nin: ['', null] } });
+        const managers = await prisma.user.findMany({
+          where: { role: { in: ['owner', 'manager'] }, is_active: true, email: { not: null, notIn: [''] } },
+          select: { email: true },
+        });
         for (const mgr of managers) {
           await sendEmail({ to: mgr.email, subject: `⚠️ Catering Tomorrow: ${eventType} for ${guestCount} Guests — Biryani Box`, html: staffHtml });
         }
 
         // Email chefs
-        const chefs = await User.find({ role: 'chef', is_active: true, email: { $exists: true, $nin: ['', null] } });
+        const chefs = await prisma.user.findMany({
+          where: { role: 'chef', is_active: true, email: { not: null, notIn: [''] } },
+          select: { email: true },
+        });
         for (const chef of chefs) {
           await sendEmail({ to: chef.email, subject: `👨‍🍳 Prep Alert: Catering Tomorrow — ${eventType} (${guestCount} guests)`, html: staffHtml });
         }
@@ -209,7 +220,7 @@ function startReservationJob() {
   const Reservation     = require('./models/Reservation');
   const RestaurantTable = require('./models/RestaurantTable');
   const Notification    = require('./models/Notification');
-  const User            = require('./models/User');
+  const prisma          = require('./config/prisma');
 
   const THIRTY_MIN = 30 * 60 * 1000;
 
@@ -262,9 +273,12 @@ function startReservationJob() {
                 });
               }
               // Also notify managers/owner
-              const managers = await User.find({ role: { $in: ['owner', 'manager'] }, is_active: true });
+              const managers = await prisma.user.findMany({
+                where: { role: { in: ['owner', 'manager'] }, is_active: true },
+                select: { id: true },
+              });
               await Notification.insertMany(managers.map(u => ({
-                user_id: u._id,
+                user_id: u.id,
                 type: 'reservation',
                 title: '📅 Upcoming Reservation',
                 message: `Table ${res.table_assigned} reserved for ${res.customer_name} at ${res.time} — 30 min alert.`,
