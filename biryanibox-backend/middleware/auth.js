@@ -1,18 +1,33 @@
-const jwt  = require('jsonwebtoken');
-const User = require('../models/User');
+const jwt = require('jsonwebtoken');
+const prisma = require('../config/prisma');
+const { publicUser } = require('../utils/serialize');
+// shift_logs is not migrated yet (Phase 5) — this remains a Mongoose model.
 const ShiftLog = require('../models/ShiftLog');
+
+// Resolve the JWT subject against Postgres and shape it like the old Mongoose
+// document: `publicUser` drops password_hash (replacing `.select('-password_hash')`)
+// and adds the `_id` alias, so req.user._id keeps working across all routes.
+const resolveUser = async (token) => {
+  const decoded = jwt.verify(token, process.env.JWT_SECRET);
+  const user = await prisma.user.findUnique({ where: { id: decoded.id } });
+  return user ? publicUser(user) : null;
+};
+
+const extractToken = (req) => {
+  if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
+    return req.headers.authorization.split(' ')[1];
+  }
+  return undefined;
+};
 
 // ── protect: verify JWT ────────────────────────────────────────────────────
 exports.protect = async (req, res, next) => {
-  let token;
-  if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
-    token = req.headers.authorization.split(' ')[1];
-  }
+  const token = extractToken(req);
   if (!token) return res.status(401).json({ success: false, message: 'Not authorized' });
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = await User.findById(decoded.id).select('-password_hash');
-    if (!req.user) return res.status(401).json({ success: false, message: 'User not found' });
+    const user = await resolveUser(token);
+    if (!user) return res.status(401).json({ success: false, message: 'User not found' });
+    req.user = user;
     next();
   } catch (err) {
     return res.status(401).json({ success: false, message: 'Token invalid' });
@@ -23,14 +38,11 @@ exports.protect = async (req, res, next) => {
 // Used by public endpoints that guests may call (e.g. table-QR ordering).
 // A missing or invalid token is NOT an error — the request continues as a guest.
 exports.optionalProtect = async (req, res, next) => {
-  let token;
-  if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
-    token = req.headers.authorization.split(' ')[1];
-  }
+  const token = extractToken(req);
   if (!token) return next();
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = await User.findById(decoded.id).select('-password_hash');
+    const user = await resolveUser(token);
+    if (user) req.user = user;
   } catch (_) { /* invalid/expired token → treat as guest */ }
   next();
 };
@@ -65,7 +77,10 @@ exports.requireCheckIn = async (req, res, next) => {
   try {
     const active = await ShiftLog.findOne({ user_id: req.user._id, status: 'active' }).select('_id').lean();
     if (active) {
-      await User.findByIdAndUpdate(req.user._id, { is_checked_in: true }); // self-heal
+      await prisma.user.update({
+        where: { id: req.user.id },
+        data: { is_checked_in: true },
+      }); // self-heal
       return next();
     }
   } catch (_) { /* fall through to the 403 below */ }

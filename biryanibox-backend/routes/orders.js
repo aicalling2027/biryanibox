@@ -1,11 +1,11 @@
 const express = require('express');
 const router  = express.Router();
-const Order              = require('../models/Order');
-const OrderItem          = require('../models/OrderItem');
-const MenuItem           = require('../models/MenuItem');
+const prisma = require('../config/prisma');
+const { withId, withIds, foldRelations } = require('../utils/serialize');
+// Converted to Prisma in Phase 4: Order, OrderItem, MenuItem, User.
+// Still on Mongoose until Phase 5:
 const MenuRecipe         = require('../models/MenuRecipe');
 const Ingredient         = require('../models/Ingredient');
-const User               = require('../models/User');
 const RestaurantTable    = require('../models/RestaurantTable');
 const LoyaltyTransaction = require('../models/LoyaltyTransaction');
 const Notification       = require('../models/Notification');
@@ -24,33 +24,46 @@ const sendEmail = async ({ to, subject, html }) => {
   } catch (err) { console.error('[Email]', err.message); }
 };
 
+// Projections replacing the Mongoose `.populate('field', 'name ...')` calls.
+const STAFF_NAME = { select: { id: true, name: true } };
+const ORDER_STAFF_RELATIONS = { waiter_id: 'waiter', chef_id: 'chef', served_by: 'servedBy' };
+
+// models/Order.js generated this in a pre('save') hook; Prisma has no hooks.
+const nextOrderNumber = () => 'BOX-' + Date.now();
+
 // ── Helper: notify users by role ───────────────────────────────────────────
 const notifyRoles = async (roles, { type, title, message }) => {
-  const users = await User.find({ role: { $in: roles }, is_active: true });
-  await Notification.insertMany(users.map(u => ({ user_id: u._id, type, title, message })));
+  const users = await prisma.user.findMany({
+    where: { role: { in: roles }, is_active: true },
+    select: { id: true },
+  });
+  await Notification.insertMany(users.map(u => ({ user_id: u.id, type, title, message })));
 };
 
 // ── Helper: get waiter for a table number ────────────────────────────────
 // Tables 1-3 → waiter 1, 4-6 → waiter 2, 7-9 → waiter 3 (dynamic, based on DB assignments)
 // Takeaway/Delivery → waiter with role 'waiter' who handles delivery (4th waiter)
 const getWaiterForTable = async (tableNumber) => {
+  const findWaiter = (waiterId) =>
+    waiterId ? prisma.user.findUnique({ where: { id: String(waiterId) } }) : null;
+
   if (!tableNumber || tableNumber === 'Takeaway') {
     // Waiter 4: delivery/pickup waiter — no tables assigned
-    const allWaiters = await User.find({ role: 'waiter', is_active: true });
+    const allWaiters = await prisma.user.findMany({ where: { role: 'waiter', is_active: true } });
     for (const waiter of allWaiters) {
-      const hasTables = await RestaurantTable.findOne({ waiter_id: waiter._id, is_active: true });
+      const hasTables = await RestaurantTable.findOne({ waiter_id: waiter.id, is_active: true });
       if (!hasTables) return waiter; // waiter with no tables = delivery waiter
     }
     return null;
   }
   // Try label match first (e.g. "Table 7", "Table 2")
-  const byLabel = await RestaurantTable.findOne({ label: tableNumber }).populate('waiter_id');
-  if (byLabel) return byLabel.waiter_id || null;
+  const byLabel = await RestaurantTable.findOne({ label: tableNumber });
+  if (byLabel) return findWaiter(byLabel.waiter_id);
   // Fallback: numeric match
   const tNum = parseInt(tableNumber);
   if (!isNaN(tNum)) {
-    const byNum = await RestaurantTable.findOne({ table_number: tNum }).populate('waiter_id');
-    return byNum?.waiter_id || null;
+    const byNum = await RestaurantTable.findOne({ table_number: tNum });
+    return findWaiter(byNum?.waiter_id);
   }
   return null;
 };
@@ -81,11 +94,11 @@ const VALID_TRANSITIONS = {
 // ── GET /api/orders/financials ────────────────────────────────────────────
 router.get('/financials', protect, authorize('owner', 'manager'), async (req, res, next) => {
   try {
-    const paidOrders = await Order.find({ status: 'paid' });
+    const paidOrders = await prisma.order.findMany({ where: { status: 'paid' } });
     let revenue = 0, costOfGoods = 0;
     for (const order of paidOrders) {
       revenue += order.total;
-      const items = await OrderItem.find({ order_id: order._id });
+      const items = await prisma.orderItem.findMany({ where: { order_id: order.id } });
       for (const item of items) {
         const recipes = await MenuRecipe.find({ menu_item_id: item.menu_item_id }).populate('ingredient_id');
         for (const r of recipes) {
@@ -132,11 +145,13 @@ router.get('/history/:customerId', protect, async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'Access denied' });
     }
     // Sort: paid/delivered orders first (most recently completed), then active orders by date
-    const orders = await Order.find({ customer_id: req.params.customerId })
-      .sort({ updated_at: -1, created_at: -1 });
+    const orders = await prisma.order.findMany({
+      where: { customer_id: req.params.customerId },
+      orderBy: [{ updated_at: 'desc' }, { created_at: 'desc' }],
+    });
 
     // Batch-fetch delivery records for all delivery orders in one query
-    const deliveryOrderIds = orders.filter(o => o.order_type === 'delivery').map(o => o._id);
+    const deliveryOrderIds = orders.filter(o => o.order_type === 'delivery').map(o => o.id);
     const deliveries = deliveryOrderIds.length
       ? await Delivery.find({ order_id: { $in: deliveryOrderIds } })
           .select('order_id status waiter_dispatched picked_up_at in_transit_at delivered_at')
@@ -147,16 +162,19 @@ router.get('/history/:customerId', protect, async (req, res, next) => {
 
     const result = [];
     for (const o of orders) {
-      const items = await OrderItem.find({ order_id: o._id }).populate('menu_item_id', 'name image_url category price');
+      const items = await prisma.orderItem.findMany({
+        where: { order_id: o.id },
+        include: { menuItem: { select: { id: true, name: true, image_url: true, category: true, price: true } } },
+      });
       result.push({
-        ...o.toObject(),
-        delivery: deliveryByOrderId[o._id.toString()] || null,
+        ...withId(o),
+        delivery: deliveryByOrderId[o.id] || null,
         items: items.map(item => ({
-          _id: item._id,
-          menu_item_id: item.menu_item_id?._id || item.menu_item_id,
-          name: item.name || item.menu_item_id?.name || 'Item',
-          category: item.menu_item_id?.category || '',
-          image_url: item.menu_item_id?.image_url || '',
+          _id: item.id,
+          menu_item_id: item.menuItem?.id || item.menu_item_id,
+          name: item.name || item.menuItem?.name || 'Item',
+          category: item.menuItem?.category || '',
+          image_url: item.menuItem?.image_url || '',
           quantity: item.quantity,
           unit_price: item.unit_price,
           price: item.unit_price,
@@ -176,28 +194,34 @@ router.get('/live/:customerId', protect, async (req, res, next) => {
     }
     // Include 'delivered' and 'paid' so the customer sees the final completed step
     // Only show truly active orders — paid/delivered/cancelled go to Order History
-    const orders = await Order.find({
-      customer_id: req.params.customerId,
-      status: { $nin: ['paid', 'cancelled', 'delivered'] },
-    })
-      .populate('waiter_id', 'name')
-      .populate('chef_id', 'name')
-      .populate('served_by', 'name')
-      .sort({ created_at: -1 });
+    const orders = await prisma.order.findMany({
+      where: {
+        customer_id: req.params.customerId,
+        status: { notIn: ['paid', 'cancelled', 'delivered'] },
+      },
+      include: { waiter: STAFF_NAME, chef: STAFF_NAME, servedBy: STAFF_NAME },
+      orderBy: { created_at: 'desc' },
+    });
     if (!orders.length) return res.json({ success: true, data: null, all: [] });
     // Return first as 'data' for backward compat, plus full array as 'all'
     const all = [];
     for (const order of orders) {
-      const items = await OrderItem.find({ order_id: order._id }).populate('menu_item_id', 'name');
+      const items = foldRelations(
+        await prisma.orderItem.findMany({
+          where: { order_id: order.id },
+          include: { menuItem: { select: { id: true, name: true } } },
+        }),
+        { menu_item_id: 'menuItem' },
+      );
       // For delivery orders, include delivery record with live rider location
       let delivery = null;
       if (order.order_type === 'delivery') {
-        delivery = await Delivery.findOne({ order_id: order._id })
+        delivery = await Delivery.findOne({ order_id: order.id })
           .select('status waiter_dispatched driver_id rider_lat rider_lng current_location assigned_at dispatched_at picked_up_at in_transit_at delivered_at')
           .populate('driver_id', 'name phone vehicle_type')
           .lean();
       }
-      all.push({ ...order.toObject(), items, delivery });
+      all.push({ ...foldRelations(order, ORDER_STAFF_RELATIONS), items, delivery });
     }
     res.json({ success: true, data: all[0], all });
   } catch (err) { next(err); }
@@ -209,15 +233,28 @@ router.get('/my-waiter-orders/:waiterId', protect, async (req, res, next) => {
     const { period } = req.query;
     let dateFilter = {};
     const now = new Date();
-    if (period === 'today') dateFilter = { created_at: { $gte: new Date(now.setHours(0,0,0,0)) } };
-    else if (period === 'weekly') { const w = new Date(); w.setDate(w.getDate()-7); dateFilter = { created_at: { $gte: w } }; }
-    else if (period === 'monthly') { const m = new Date(); m.setMonth(m.getMonth()-1); dateFilter = { created_at: { $gte: m } }; }
-    const orders = await Order.find({ waiter_id: req.params.waiterId, status: { $in: ['served','paid'] }, ...dateFilter })
-      .populate('customer_id', 'name phone').sort({ created_at: -1 });
+    if (period === 'today') dateFilter = { created_at: { gte: new Date(now.setHours(0,0,0,0)) } };
+    else if (period === 'weekly') { const w = new Date(); w.setDate(w.getDate()-7); dateFilter = { created_at: { gte: w } }; }
+    else if (period === 'monthly') { const m = new Date(); m.setMonth(m.getMonth()-1); dateFilter = { created_at: { gte: m } }; }
+    const orders = await prisma.order.findMany({
+      where: {
+        waiter_id: req.params.waiterId,
+        status: { in: ['served', 'paid'] },
+        ...dateFilter,
+      },
+      include: { customer: { select: { id: true, name: true, phone: true } } },
+      orderBy: { created_at: 'desc' },
+    });
     const result = [];
     for (const o of orders) {
-      const items = await OrderItem.find({ order_id: o._id }).populate('menu_item_id', 'name');
-      result.push({ ...o.toObject(), items: items.map(i => ({ _id: i._id, name: i.name || i.menu_item_id?.name || 'Unknown', quantity: i.quantity, unit_price: i.unit_price })) });
+      const items = await prisma.orderItem.findMany({
+        where: { order_id: o.id },
+        include: { menuItem: { select: { id: true, name: true } } },
+      });
+      result.push({
+        ...foldRelations(o, { customer_id: 'customer' }),
+        items: items.map(i => ({ _id: i.id, name: i.name || i.menuItem?.name || 'Unknown', quantity: i.quantity, unit_price: i.unit_price })),
+      });
     }
     res.json({ success: true, data: result });
   } catch (err) { next(err); }
@@ -228,15 +265,28 @@ router.get('/my-chef-orders/:chefId', protect, async (req, res, next) => {
   try {
     const { period } = req.query;
     let dateFilter = {};
-    if (period === 'today') { const t = new Date(); t.setHours(0,0,0,0); dateFilter = { created_at: { $gte: t } }; }
-    else if (period === 'weekly') { const w = new Date(); w.setDate(w.getDate()-7); dateFilter = { created_at: { $gte: w } }; }
-    else if (period === 'monthly') { const m = new Date(); m.setMonth(m.getMonth()-1); dateFilter = { created_at: { $gte: m } }; }
-    const orders = await Order.find({ chef_id: req.params.chefId, status: { $in: ['completed_cooking','served','paid'] }, ...dateFilter })
-      .populate('customer_id', 'name phone').sort({ created_at: -1 });
+    if (period === 'today') { const t = new Date(); t.setHours(0,0,0,0); dateFilter = { created_at: { gte: t } }; }
+    else if (period === 'weekly') { const w = new Date(); w.setDate(w.getDate()-7); dateFilter = { created_at: { gte: w } }; }
+    else if (period === 'monthly') { const m = new Date(); m.setMonth(m.getMonth()-1); dateFilter = { created_at: { gte: m } }; }
+    const orders = await prisma.order.findMany({
+      where: {
+        chef_id: req.params.chefId,
+        status: { in: ['completed_cooking', 'served', 'paid'] },
+        ...dateFilter,
+      },
+      include: { customer: { select: { id: true, name: true, phone: true } } },
+      orderBy: { created_at: 'desc' },
+    });
     const result = [];
     for (const o of orders) {
-      const items = await OrderItem.find({ order_id: o._id }).populate('menu_item_id', 'name category');
-      result.push({ ...o.toObject(), items: items.map(i => ({ _id: i._id, name: i.name || i.menu_item_id?.name || 'Unknown', category: i.menu_item_id?.category || '', quantity: i.quantity, unit_price: i.unit_price })) });
+      const items = await prisma.orderItem.findMany({
+        where: { order_id: o.id },
+        include: { menuItem: { select: { id: true, name: true, category: true } } },
+      });
+      result.push({
+        ...foldRelations(o, { customer_id: 'customer' }),
+        items: items.map(i => ({ _id: i.id, name: i.name || i.menuItem?.name || 'Unknown', category: i.menuItem?.category || '', quantity: i.quantity, unit_price: i.unit_price })),
+      });
     }
     res.json({ success: true, data: result });
   } catch (err) { next(err); }
@@ -250,19 +300,25 @@ router.get('/', protect, async (req, res, next) => {
 
     // ── CUSTOMER: only see their own orders ───────────────────────────────────
     if (req.user.role === 'customer') {
-      filter.customer_id = req.user._id;
+      filter.customer_id = req.user.id;
       if (status) filter.status = status;
-      const orders = await Order.find(filter).sort({ created_at: -1 }).limit(50);
-      const orderIds = orders.map(o => o._id);
-      const allItems = await OrderItem.find({ order_id: { $in: orderIds } })
-        .populate('menu_item_id', 'name category image_url');
+      const orders = await prisma.order.findMany({
+        where: filter,
+        orderBy: { created_at: 'desc' },
+        take: 50,
+      });
+      const orderIds = orders.map(o => o.id);
+      const allItems = await prisma.orderItem.findMany({
+        where: { order_id: { in: orderIds } },
+        include: { menuItem: { select: { id: true, name: true, category: true, image_url: true } } },
+      });
       const itemsByOrder = {};
       allItems.forEach(item => {
-        const key = item.order_id.toString();
+        const key = item.order_id;
         if (!itemsByOrder[key]) itemsByOrder[key] = [];
-        itemsByOrder[key].push({ _id: item._id, name: item.name || item.menu_item_id?.name || 'Item', category: item.menu_item_id?.category || '', quantity: item.quantity, unit_price: item.unit_price, price: item.unit_price });
+        itemsByOrder[key].push({ _id: item.id, name: item.name || item.menuItem?.name || 'Item', category: item.menuItem?.category || '', quantity: item.quantity, unit_price: item.unit_price, price: item.unit_price });
       });
-      const data = orders.map(o => ({ ...o.toObject(), items: itemsByOrder[o._id.toString()] || [] }));
+      const data = orders.map(o => ({ ...withId(o), items: itemsByOrder[o.id] || [] }));
       return res.json({ success: true, count: data.length, data });
     }
 
@@ -274,49 +330,55 @@ router.get('/', protect, async (req, res, next) => {
     if (order_type) filter.order_type = order_type;
     if (customer_id) filter.customer_id = customer_id;
     if (period) {
-      if (period === 'today') filter.created_at = { $gte: new Date(new Date().setHours(0,0,0,0)) };
-      else if (period === 'weekly') { const w = new Date(); w.setDate(w.getDate()-7); filter.created_at = { $gte: w }; }
-      else if (period === 'monthly') { const m = new Date(); m.setMonth(m.getMonth()-1); filter.created_at = { $gte: m }; }
+      if (period === 'today') filter.created_at = { gte: new Date(new Date().setHours(0,0,0,0)) };
+      else if (period === 'weekly') { const w = new Date(); w.setDate(w.getDate()-7); filter.created_at = { gte: w }; }
+      else if (period === 'monthly') { const m = new Date(); m.setMonth(m.getMonth()-1); filter.created_at = { gte: m }; }
     }
     if (req.user.role === 'chef') {
-      filter.$or = [{ status: 'pending' }, { chef_id: req.user._id }];
+      filter.OR = [{ status: 'pending' }, { chef_id: req.user.id }];
       delete filter.chef_id;
     }
 
     // ── WAITER: only see orders in their zone ────────────────────────────────
     if (req.user.role === 'waiter') {
-      const waiterTables = await RestaurantTable.find({ waiter_id: req.user._id, is_active: true });
+      const waiterTables = await RestaurantTable.find({ waiter_id: req.user.id, is_active: true });
       const waiterTableNums = waiterTables.map(t => t.table_number);
       const isDeliveryWaiter = waiterTableNums.length === 0;
       if (isDeliveryWaiter) {
         // Delivery waiter sees only delivery/pickup/takeaway orders
-        filter.order_type = { $in: ['delivery', 'pickup', 'takeaway'] };
+        filter.order_type = { in: ['delivery', 'pickup', 'takeaway'] };
       } else {
         // Dine-in waiter sees only orders for their tables
         // table_number stored as "1", "2", "Table 1", "Table 2" — match both formats
         const tablePatterns = waiterTableNums.flatMap(n => [String(n), `Table ${n}`]);
-        filter.table_number = { $in: tablePatterns };
+        filter.table_number = { in: tablePatterns };
       }
     }
-    const orders = await Order.find(filter)
-      .populate('customer_id', 'name email phone')
-      .populate('waiter_id', 'name')
-      .populate('chef_id', 'name')
-      .populate('served_by', 'name')
-      .sort({ created_at: -1 });
-    const orderIds = orders.map(o => o._id);
-    const allItems = await OrderItem.find({ order_id: { $in: orderIds } })
-      .populate('menu_item_id', 'name category image_url');
+    const orders = await prisma.order.findMany({
+      where: filter,
+      include: {
+        customer: { select: { id: true, name: true, email: true, phone: true } },
+        waiter:   STAFF_NAME,
+        chef:     STAFF_NAME,
+        servedBy: STAFF_NAME,
+      },
+      orderBy: { created_at: 'desc' },
+    });
+    const orderIds = orders.map(o => o.id);
+    const allItems = await prisma.orderItem.findMany({
+      where: { order_id: { in: orderIds } },
+      include: { menuItem: { select: { id: true, name: true, category: true, image_url: true } } },
+    });
     const itemsByOrder = {};
     allItems.forEach(item => {
-      const key = item.order_id.toString();
+      const key = item.order_id;
       if (!itemsByOrder[key]) itemsByOrder[key] = [];
-      itemsByOrder[key].push({ _id: item._id, menu_item_id: item.menu_item_id?._id || item.menu_item_id, name: item.name || item.menu_item_id?.name || 'Unknown Item', category: item.menu_item_id?.category || '', image_url: item.menu_item_id?.image_url || '', quantity: item.quantity, unit_price: item.unit_price, price: item.unit_price });
+      itemsByOrder[key].push({ _id: item.id, menu_item_id: item.menuItem?.id || item.menu_item_id, name: item.name || item.menuItem?.name || 'Unknown Item', category: item.menuItem?.category || '', image_url: item.menuItem?.image_url || '', quantity: item.quantity, unit_price: item.unit_price, price: item.unit_price });
     });
     // Include delivery record for delivery AND pickup orders (for waiter name + dispatch gating)
     const deliveryOrderIds = orders
       .filter(o => ['delivery','pickup','takeaway'].includes(o.order_type))
-      .map(o => o._id);
+      .map(o => o.id);
     const deliveryRecords = deliveryOrderIds.length
       ? await Delivery.find({ order_id: { $in: deliveryOrderIds } })
           .select('order_id status driver_id waiter_dispatched rider_lat rider_lng dispatched_by')
@@ -328,10 +390,10 @@ router.get('/', protect, async (req, res, next) => {
     deliveryRecords.forEach(d => { deliveryByOrder[d.order_id.toString()] = d; });
 
     const data = orders.map(o => ({
-      ...o.toObject(),
-      items:    itemsByOrder[o._id.toString()] || [],
+      ...foldRelations(o, { customer_id: 'customer', ...ORDER_STAFF_RELATIONS }),
+      items:    itemsByOrder[o.id] || [],
       delivery: ['delivery','pickup','takeaway'].includes(o.order_type)
-        ? (deliveryByOrder[o._id.toString()] || null)
+        ? (deliveryByOrder[o.id] || null)
         : null,
     }));
     res.json({ success: true, count: data.length, data });
@@ -340,19 +402,21 @@ router.get('/', protect, async (req, res, next) => {
 
 // ── GET /api/orders/track/:id — public tracker for guest (table QR) orders ──
 // Returns only the fields the customer tracker needs — never prices breakdown
-// or staff data. Order ids are random ObjectIds, so they are not guessable.
+// or staff data. Order ids are random tokens, so they are not guessable.
 router.get('/track/:id', optionalProtect, async (req, res, next) => {
   try {
-    if (!/^[a-f0-9]{24}$/i.test(req.params.id))
-      return res.status(404).json({ success: false, message: 'Order not found' });
-    const order = await Order.findById(req.params.id).lean();
+    // No format guard: ids are either preserved ObjectIds or Prisma cuids, and
+    // an unknown id simply misses below, so nothing is enumerable either way.
+    const order = await prisma.order.findUnique({ where: { id: req.params.id } });
     if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
-    const items = await OrderItem.find({ order_id: order._id })
-      .select('name quantity unit_price').lean();
+    const items = await prisma.orderItem.findMany({
+      where: { order_id: order.id },
+      select: { name: true, quantity: true, unit_price: true },
+    });
     res.json({
       success: true,
       data: {
-        _id:          order._id,
+        _id:          order.id,
         order_number: order.order_number,
         status:       order.status,
         order_type:   order.order_type,
@@ -369,21 +433,31 @@ router.get('/track/:id', optionalProtect, async (req, res, next) => {
 
 router.get('/:id', protect, async (req, res, next) => {
   try {
-    const order = await Order.findById(req.params.id)
-      .populate('customer_id', 'name email phone')
-      .populate('waiter_id', 'name')
-      .populate('chef_id', 'name');
+    const order = await prisma.order.findUnique({
+      where: { id: req.params.id },
+      include: {
+        customer: { select: { id: true, name: true, email: true, phone: true } },
+        waiter:   STAFF_NAME,
+        chef:     STAFF_NAME,
+      },
+    });
     if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
-    const items = await OrderItem.find({ order_id: order._id }).populate('menu_item_id', 'name image_url category');
+    const items = foldRelations(
+      await prisma.orderItem.findMany({
+        where: { order_id: order.id },
+        include: { menuItem: { select: { id: true, name: true, image_url: true, category: true } } },
+      }),
+      { menu_item_id: 'menuItem' },
+    );
     // For delivery orders, bundle delivery status so the customer tracker can show
     // Dispatched / Delivering / Delivered steps accurately.
     let delivery = null;
     if (order.order_type === 'delivery') {
-      delivery = await Delivery.findOne({ order_id: order._id })
+      delivery = await Delivery.findOne({ order_id: order.id })
         .select('status waiter_dispatched driver_id assigned_at dispatched_at picked_up_at in_transit_at delivered_at')
         .lean();
     }
-    res.json({ success: true, data: { ...order.toObject(), items, delivery } });
+    res.json({ success: true, data: { ...foldRelations(order, { customer_id: 'customer', ...ORDER_STAFF_RELATIONS }), items, delivery } });
   } catch (err) { next(err); }
 });
 
@@ -448,7 +522,7 @@ const createOrder = async (req, res, next) => {
 
     // Validate items
     for (const item of items) {
-      const menuItem = await MenuItem.findById(item.menu_item_id);
+      const menuItem = await prisma.menuItem.findUnique({ where: { id: String(item.menu_item_id || '') } });
       if (!menuItem) return res.status(404).json({ success: false, message: `Menu item not found` });
       if (!menuItem.is_available) return res.status(400).json({ success: false, message: `${menuItem.name} is unavailable` });
     }
@@ -456,9 +530,9 @@ const createOrder = async (req, res, next) => {
     let subtotal = 0;
     const orderItems = [];
     for (const item of items) {
-      const menuItem = await MenuItem.findById(item.menu_item_id);
+      const menuItem = await prisma.menuItem.findUnique({ where: { id: String(item.menu_item_id || '') } });
       subtotal += menuItem.price * item.quantity;
-      orderItems.push({ menu_item_id: item.menu_item_id, name: menuItem.name, quantity: item.quantity, unit_price: menuItem.price });
+      orderItems.push({ menu_item_id: menuItem.id, name: menuItem.name, quantity: Number(item.quantity) || 1, unit_price: menuItem.price });
     }
     subtotal = +subtotal.toFixed(2);
 
@@ -517,11 +591,11 @@ const createOrder = async (req, res, next) => {
     let assignedWaiterId = waiter_id;
     if (!assignedWaiterId && resolvedTableNum) {
       const tableRec = await RestaurantTable.findOne({ table_number: resolvedTableNum });
-      if (tableRec?.waiter_id) assignedWaiterId = tableRec.waiter_id;
+      if (tableRec?.waiter_id) assignedWaiterId = String(tableRec.waiter_id);
     }
     // If still no waiter and the staff member placing the order IS a waiter, assign them
     if (!assignedWaiterId && actor?.role === 'waiter') {
-      assignedWaiterId = actor._id;
+      assignedWaiterId = actor.id;
     }
 
     const finalOrderType = isDelivery ? 'delivery' : isTakeaway ? 'pickup' : (order_type || 'dine-in');
@@ -532,35 +606,45 @@ const createOrder = async (req, res, next) => {
     const isDineIn = finalOrderType === 'dine-in';
     const initialStatus = 'pending';
 
-    const order = await Order.create({
-      customer_id, waiter_id: assignedWaiterId, table_number,
-      subtotal,                                          // original item total before discounts
-      coupon_discount:    couponDiscount,                // reward coupon deduction
-      gift_card_discount: giftDiscount,                  // gift card deduction
-      coupon_code:        couponDiscount > 0 ? (coupon_code || null) : null,
-      total,                                             // FINAL amount paid
-      order_type: finalOrderType,
-      payment_method: (couponDiscount > 0 && giftDiscount > 0) ? 'mixed'
-                      : giftDiscount > 0 ? 'gift_card'
-                      : (payment_method || 'cash'),
-      status: initialStatus,
-      spiceness: spiceness || 'medium',
-      // Contact details for this order
-      customer_name:  contactName  || undefined,
-      customer_phone: contactPhone || undefined,
-      customer_email: contactEmail || undefined,
-      delivery_customer_name:  needsAddress ? (contactName  || undefined) : undefined,
-      delivery_customer_email: needsAddress ? (contactEmail || undefined) : undefined,
-      delivery_customer_phone: needsAddress ? (contactPhone || undefined) : undefined,
-      delivery_address: needsAddress ? delivery_address.trim() : undefined,
-      delivery_notes:   needsAddress ? (delivery_notes || '') : undefined,
-      knock_bell:       needsAddress ? (knock_bell !== false) : undefined,
-      distance_km:      needsAddress ? dist : undefined,
-      delivery_fee:     deliveryFee,
-      pickup_extra_items: finalOrderType === 'pickup' ? (pickup_extra_items || undefined) : undefined,
+    const order = await prisma.order.create({
+      data: {
+        // models/Order.js set this in a pre('save') hook.
+        order_number: nextOrderNumber(),
+        customer_id:  customer_id || null,
+        waiter_id:    assignedWaiterId || null,
+        table_number,
+        subtotal,                                          // original item total before discounts
+        coupon_discount:    couponDiscount,                // reward coupon deduction
+        gift_card_discount: giftDiscount,                  // gift card deduction
+        coupon_code:        couponDiscount > 0 ? (coupon_code || null) : null,
+        total,                                             // FINAL amount paid
+        order_type: finalOrderType,
+        payment_method: (couponDiscount > 0 && giftDiscount > 0) ? 'mixed'
+                        : giftDiscount > 0 ? 'gift_card'
+                        : (payment_method || 'cash'),
+        status: initialStatus,
+        spiceness: spiceness || 'medium',
+        // Contact details for this order
+        customer_name:  contactName  || undefined,
+        customer_phone: contactPhone || undefined,
+        customer_email: contactEmail || undefined,
+        delivery_customer_name:  needsAddress ? (contactName  || undefined) : undefined,
+        delivery_customer_email: needsAddress ? (contactEmail || undefined) : undefined,
+        delivery_customer_phone: needsAddress ? (contactPhone || undefined) : undefined,
+        delivery_address: needsAddress ? delivery_address.trim() : undefined,
+        delivery_notes:   needsAddress ? (delivery_notes || '') : undefined,
+        knock_bell:       needsAddress ? (knock_bell !== false) : undefined,
+        distance_km:      needsAddress ? dist : undefined,
+        delivery_fee:     deliveryFee,
+        pickup_extra_items: finalOrderType === 'pickup' ? (pickup_extra_items || undefined) : undefined,
+      },
     });
 
-    const createdItems = await OrderItem.insertMany(orderItems.map(i => ({ ...i, order_id: order._id })));
+    // createMany does not return rows, so re-read them for the response.
+    await prisma.orderItem.createMany({
+      data: orderItems.map(i => ({ ...i, order_id: order.id })),
+    });
+    const createdItems = await prisma.orderItem.findMany({ where: { order_id: order.id } });
 
     // Deduct ingredients
     for (const item of items) {
@@ -570,7 +654,12 @@ const createOrder = async (req, res, next) => {
       }
     }
 
-    if (customer_id) await User.findByIdAndUpdate(customer_id, { $inc: { order_count: 1 } });
+    if (customer_id) {
+      await prisma.user.update({
+        where: { id: customer_id },
+        data: { order_count: { increment: 1 } },
+      });
+    }
 
     // ── Kitchen first: the chef is notified the moment the order is placed ───
     const tableLabel = (() => {
@@ -579,22 +668,22 @@ const createOrder = async (req, res, next) => {
       if (!isNaN(n) && String(n) === raw) return `Table ${n}`;
       return raw;
     })();
-    const chefs = await User.find({ role: 'chef', is_active: true });
+    const chefs = await prisma.user.findMany({ where: { role: 'chef', is_active: true }, select: { id: true } });
     if (chefs.length) {
       await Notification.insertMany(chefs.map(u => ({
-        user_id: u._id, type: 'new_order', title: '👨‍🍳 New Order in Kitchen',
+        user_id: u.id, type: 'new_order', title: '👨‍🍳 New Order in Kitchen',
         message: `Order #${order.order_number}${isDineIn && tableLabel ? ` — ${tableLabel}` : ` — ${finalOrderType}`}. ${orderItems.map(i => `${i.name} ×${i.quantity}`).join(', ')}`,
-        order_id: order._id,
+        order_id: order.id,
       })));
     }
 
     // ── Owner / manager: informational copy only (no approval step) ──────────
-    const managersAndOwners = await User.find({ role: { $in: ['owner', 'manager'] }, is_active: true });
+    const managersAndOwners = await prisma.user.findMany({ where: { role: { in: ['owner', 'manager'] }, is_active: true }, select: { id: true } });
     if (managersAndOwners.length) {
       await Notification.insertMany(managersAndOwners.map(u => ({
-        user_id: u._id, type: 'new_order', title: '🛒 New Order Placed',
+        user_id: u.id, type: 'new_order', title: '🛒 New Order Placed',
         message: `Order #${order.order_number} — ${isDineIn && tableLabel ? tableLabel : finalOrderType}. Total: ₹${order.total}`,
-        order_id: order._id,
+        order_id: order.id,
       })));
     }
 
@@ -605,12 +694,12 @@ const createOrder = async (req, res, next) => {
 
     // ── For delivery/pickup: notify ONLY waiter4 (no-table waiter) ─────────
     if (finalOrderType === 'delivery' || isTakeaway) {
-      const allWaiters = await User.find({ role: 'waiter', is_active: true });
+      const allWaiters = await prisma.user.findMany({ where: { role: 'waiter', is_active: true }, select: { id: true } });
       for (const waiter of allWaiters) {
-        const hasTables = await RestaurantTable.findOne({ waiter_id: waiter._id, is_active: true });
+        const hasTables = await RestaurantTable.findOne({ waiter_id: waiter.id, is_active: true });
         if (!hasTables) {
           await Notification.create({
-            user_id: waiter._id, type: 'new_order',
+            user_id: waiter.id, type: 'new_order',
             title: finalOrderType === 'delivery' ? '🚗 New Delivery Order' : '📦 New Pickup Order',
             message: `Order #${order.order_number} — ${finalOrderType}. Total: ₹${order.total}`,
           });
@@ -618,15 +707,15 @@ const createOrder = async (req, res, next) => {
       }
       // Also notify all riders for delivery orders
       if (finalOrderType === 'delivery') {
-        const riders = await User.find({ role: 'delivery', is_active: true });
+        const riders = await prisma.user.findMany({ where: { role: 'delivery', is_active: true }, select: { id: true } });
         await Notification.insertMany(riders.map(u => ({
-          user_id: u._id, type: 'delivery', title: '🚴 New Delivery Order',
+          user_id: u.id, type: 'delivery', title: '🚴 New Delivery Order',
           message: `Order #${order.order_number} — ${order.delivery_address || 'Address not set'}. Fee: $${order.delivery_fee || 0}`,
         })));
       }
     }
 
-    res.status(201).json({ success: true, data: { ...order.toObject(), items: createdItems } });
+    res.status(201).json({ success: true, data: { ...withId(order), items: withIds(createdItems) } });
   } catch (err) { next(err); }
 };
 
@@ -642,22 +731,22 @@ router.patch('/:id/confirm', protect, requireCheckIn, authorize('owner', 'manage
     if (!['accept', 'reject'].includes(action))
       return res.status(400).json({ success: false, message: 'action must be accept or reject' });
 
-    const order = await Order.findById(req.params.id);
+    const order = await prisma.order.findUnique({ where: { id: req.params.id } });
     if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
     if (order.status !== 'pending_confirmation')
       return res.status(400).json({ success: false, message: 'Order is not awaiting confirmation' });
 
     // Check if expired
     if (order.confirmation_expires_at && order.confirmation_expires_at < new Date()) {
-      order.status = 'cancelled';
-      await order.save();
+      await prisma.order.update({ where: { id: order.id }, data: { status: 'cancelled' } });
       return res.status(400).json({ success: false, message: 'Confirmation window expired — order auto-cancelled' });
     }
 
     if (action === 'reject') {
-      order.status = 'cancelled';
-      order.confirmation_expires_at = undefined;
-      await order.save();
+      const rejected = await prisma.order.update({
+        where: { id: order.id },
+        data: { status: 'cancelled', confirmation_expires_at: null },
+      });
 
       // Notify customer
       if (order.customer_id) {
@@ -667,13 +756,14 @@ router.patch('/:id/confirm', protect, requireCheckIn, authorize('owner', 'manage
           message: `Sorry, Order #${order.order_number} has been rejected. Please contact the restaurant or try a different table.`,
         });
       }
-      return res.json({ success: true, message: 'Order rejected', data: order });
+      return res.json({ success: true, message: 'Order rejected', data: withId(rejected) });
     }
 
     // Accept: move to pending, mark table occupied, notify chefs
-    order.status = 'pending';
-    order.confirmation_expires_at = undefined;
-    await order.save();
+    const accepted = await prisma.order.update({
+      where: { id: order.id },
+      data: { status: 'pending', confirmation_expires_at: null },
+    });
 
     // Mark table occupied
     if (order.table_number) {
@@ -683,10 +773,10 @@ router.patch('/:id/confirm', protect, requireCheckIn, authorize('owner', 'manage
     }
 
     // Notify chefs
-    const chefs = await User.find({ role: 'chef', is_active: true });
-    const orderItems = await OrderItem.find({ order_id: order._id });
+    const chefs = await prisma.user.findMany({ where: { role: 'chef', is_active: true }, select: { id: true } });
+    const orderItems = await prisma.orderItem.findMany({ where: { order_id: order.id } });
     await Notification.insertMany(chefs.map(u => ({
-      user_id: u._id, type: 'new_order', title: '👨‍🍳 New Order in Kitchen',
+      user_id: u.id, type: 'new_order', title: '👨‍🍳 New Order in Kitchen',
       message: `Order #${order.order_number} confirmed. ${orderItems.map(i => `${i.name} ×${i.quantity}`).join(', ')}`,
     })));
 
@@ -699,7 +789,7 @@ router.patch('/:id/confirm', protect, requireCheckIn, authorize('owner', 'manage
       });
     }
 
-    res.json({ success: true, message: 'Order accepted', data: order });
+    res.json({ success: true, message: 'Order accepted', data: withId(accepted) });
   } catch (err) { next(err); }
 });
 
@@ -714,7 +804,7 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
     if (!allowedRoles.includes(userRole))
       return res.status(403).json({ success: false, message: `Role '${userRole}' cannot set status to '${status}'` });
 
-    const order = await Order.findById(req.params.id);
+    const order = await prisma.order.findUnique({ where: { id: req.params.id } });
     if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
 
     const validNext = VALID_TRANSITIONS[order.status] || [];
@@ -723,14 +813,14 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
 
     // ── Chef constraint: if another chef already accepted this order, block ──
     if (status === 'start_cooking') {
-      if (order.chef_id && order.chef_id.toString() !== req.user._id.toString()) {
+      if (order.chef_id && order.chef_id !== req.user.id) {
         return res.status(409).json({ success: false, message: 'This order has already been accepted by another chef.' });
       }
     }
 
     // ── Waiter zone constraint: waiter can only serve/pay their own tables ──
     if (userRole === 'waiter' && ['served', 'paid', 'start_cooking', 'completed_cooking'].includes(status)) {
-      const waiterTables = await RestaurantTable.find({ waiter_id: req.user._id, is_active: true });
+      const waiterTables = await RestaurantTable.find({ waiter_id: req.user.id, is_active: true });
       const waiterTableNums = waiterTables.map(t => t.table_number);
       const isDeliveryWaiter = waiterTableNums.length === 0;
       if (isDeliveryWaiter) {
@@ -768,15 +858,15 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
         return res.status(403).json({ success: false, message: 'Riders can only mark delivery/pickup orders.' });
       }
       // Verify the rider was assigned this order
-      const dlv = await Delivery.findOne({ order_id: order._id });
-      if (!dlv || dlv.driver_id?.toString() !== req.user._id.toString()) {
+      const dlv = await Delivery.findOne({ order_id: order.id });
+      if (!dlv || dlv.driver_id?.toString() !== String(req.user.id)) {
         return res.status(403).json({ success: false, message: 'You are not assigned to this order.' });
       }
     }
 
     const updateData = { status, ...timeUpdate };
     if ((status === 'start_cooking' || status === 'completed_cooking') && userRole === 'chef') {
-      updateData.chef_id = req.user._id;
+      updateData.chef_id = req.user.id;
     }
 
     // ── Chef cook-time: advertise an ETA on start, stamp the real time on done ──
@@ -795,11 +885,11 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
 
     // ── Create/update ChefOrderAssignment when chef starts or completes cooking ──
     if (status === 'start_cooking' && userRole === 'chef') {
-      const existing = await ChefOrderAssignment.findOne({ order_id: order._id, chef_id: req.user._id });
+      const existing = await ChefOrderAssignment.findOne({ order_id: order.id, chef_id: req.user.id });
       if (!existing) {
         await ChefOrderAssignment.create({
-          order_id:   order._id,
-          chef_id:    req.user._id,
+          order_id:   order.id,
+          chef_id:    req.user.id,
           status:     'cooking',
           started_at: new Date(),
         });
@@ -809,47 +899,53 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
     }
     if (status === 'completed_cooking' && userRole === 'chef') {
       await ChefOrderAssignment.findOneAndUpdate(
-        { order_id: order._id },
+        { order_id: order.id },
         { status: 'done', completed_at: new Date() }
       );
     }
     if (status === 'served' && ['waiter','manager','owner'].includes(userRole)) {
-      updateData.waiter_id = req.user._id;
-      updateData.served_by  = req.user._id; // track who served for dine-in
+      updateData.waiter_id = req.user.id;
+      updateData.served_by  = req.user.id; // track who served for dine-in
     }
 
     // Track who dispatched for pickup and delivery orders
     if (status === 'dispatched' && ['waiter','manager','owner'].includes(userRole)) {
-      updateData.served_by = req.user._id;
+      updateData.served_by = req.user.id;
     }
 
-    const updated = await Order.findByIdAndUpdate(req.params.id, updateData, { new: true })
-      .populate('waiter_id', 'name')
-      .populate('chef_id', 'name')
-      .populate('served_by', 'name');
+    const updated = await prisma.order.update({
+      where: { id: req.params.id },
+      data: updateData,
+      include: { waiter: STAFF_NAME, chef: STAFF_NAME, servedBy: STAFF_NAME },
+    });
 
     // ── Loyalty points on paid ─────────────────────────────────────────────
     if (status === 'paid' && updated.customer_id) {
       const pts = 10; // base points per order
       const bonusPts = updated.total > 500 ? 25 : 0;
       const totalPts = pts + bonusPts;
-      await User.findByIdAndUpdate(updated.customer_id, { $inc: { loyalty_points: totalPts } });
-      await LoyaltyTransaction.create({ user_id: updated.customer_id, order_id: updated._id, type: 'earn', points: totalPts, description: `Points for order #${updated.order_number}` });
+      await prisma.user.update({
+        where: { id: updated.customer_id },
+        data: { loyalty_points: { increment: totalPts } },
+      });
+      await LoyaltyTransaction.create({ user_id: updated.customer_id, order_id: updated.id, type: 'earn', points: totalPts, description: `Points for order #${updated.order_number}` });
     }
 
     // ── Create Delivery record when chef starts COOKING (new flow) ──────────
     // Delivery appears in rider dashboard as soon as cooking starts.
     // Riders can ACCEPT it, but cannot PICKUP until waiter dispatches.
     if (status === 'start_cooking' && updated.order_type === 'delivery') {
-      const alreadyExists = await Delivery.findOne({ order_id: updated._id });
+      const alreadyExists = await Delivery.findOne({ order_id: updated.id });
       if (!alreadyExists) {
-        const customer = updated.customer_id ? await User.findById(updated.customer_id).select('name phone email') : null;
+        const customer = updated.customer_id
+          ? await prisma.user.findUnique({ where: { id: updated.customer_id }, select: { name: true, phone: true, email: true } })
+          : null;
         // Prefer delivery_customer_* fields (set from POS form) over linked user profile
         const deliveryName  = updated.delivery_customer_name  || customer?.name  || 'Walk-in';
         const deliveryEmail = updated.delivery_customer_email || customer?.email || '';
         const deliveryPhone = updated.delivery_customer_phone || customer?.phone || '';
         await Delivery.create({
-          order_id:         updated._id,
+          order_id:         updated.id,
           customer_id:      updated.customer_id || null,
           customer_name:    deliveryName,
           customer_email:   deliveryEmail,
@@ -863,9 +959,9 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
           waiter_dispatched: false,
         });
         // Notify ALL riders immediately
-        const riders = await User.find({ role: 'delivery', is_active: true });
+        const riders = await prisma.user.findMany({ where: { role: 'delivery', is_active: true }, select: { id: true } });
         await Notification.insertMany(riders.map(u => ({
-          user_id: u._id, type: 'delivery', title: '🍳 New Order Being Prepared',
+          user_id: u.id, type: 'delivery', title: '🍳 New Order Being Prepared',
           message: `Order #${updated.order_number} is now cooking — accept it now to claim delivery. You can pick up once waiter dispatches.`,
         })));
       }
@@ -874,19 +970,19 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
     // ── Notify when cooking starts ─────────────────────────────────────────
     if (status === 'start_cooking') {
       // Notify owner/manager
-      const managers = await User.find({ role: { $in: ['owner','manager'] }, is_active: true });
+      const managers = await prisma.user.findMany({ where: { role: { in: ['owner','manager'] }, is_active: true }, select: { id: true } });
       await Notification.insertMany(managers.map(u => ({
-        user_id: u._id, type: 'cooking', title: '🔥 Cooking Started',
+        user_id: u.id, type: 'cooking', title: '🔥 Cooking Started',
         message: `Order #${updated.order_number} — chef started cooking`,
       })));
       // For delivery/pickup: also notify waiter4 that cooking has started
       if (['delivery','pickup','takeaway'].includes(updated.order_type)) {
-        const allWaiters = await User.find({ role: 'waiter', is_active: true });
+        const allWaiters = await prisma.user.findMany({ where: { role: 'waiter', is_active: true }, select: { id: true } });
         for (const waiter of allWaiters) {
-          const hasTables = await RestaurantTable.findOne({ waiter_id: waiter._id, is_active: true });
+          const hasTables = await RestaurantTable.findOne({ waiter_id: waiter.id, is_active: true });
           if (!hasTables) {
             await Notification.create({
-              user_id: waiter._id, type: 'cooking',
+              user_id: waiter.id, type: 'cooking',
               title: '🍳 Cooking Started — Pickup/Delivery',
               message: `Order #${updated.order_number} is now cooking. Type: ${updated.order_type}. Prepare for dispatch.`,
             });
@@ -898,9 +994,9 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
     // ── Notify when cooking done — ONLY relevant waiter ────────────────────
     if (status === 'completed_cooking') {
       // Always notify owner + manager
-      const managers = await User.find({ role: { $in: ['owner', 'manager'] }, is_active: true });
+      const managers = await prisma.user.findMany({ where: { role: { in: ['owner', 'manager'] }, is_active: true }, select: { id: true } });
       await Notification.insertMany(managers.map(c => ({
-        user_id: c._id, type: 'order_ready', title: '✅ Order Ready to Serve',
+        user_id: c.id, type: 'order_ready', title: '✅ Order Ready to Serve',
         message: `Order #${updated.order_number} cooking done${cookTimeMins ? ` in ${cookTimeMins} min` : ''} — ${tableLabel || updated.order_type}`,
       })));
 
@@ -913,21 +1009,21 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
         });
       } else if (['delivery','pickup','takeaway'].includes(updated.order_type)) {
         // Notify waiter4 (no-table waiter) for pickup/delivery
-        const allWaiters4 = await User.find({ role: 'waiter', is_active: true });
+        const allWaiters4 = await prisma.user.findMany({ where: { role: 'waiter', is_active: true }, select: { id: true } });
         for (const waiter of allWaiters4) {
-          const hasTables = await RestaurantTable.findOne({ waiter_id: waiter._id, is_active: true });
+          const hasTables = await RestaurantTable.findOne({ waiter_id: waiter.id, is_active: true });
           if (!hasTables) {
             await Notification.create({
-              user_id: waiter._id, type: 'order_ready',
+              user_id: waiter.id, type: 'order_ready',
               title: '✅ Order Ready — Dispatch Now',
               message: `Order #${updated.order_number} cooking complete. Type: ${updated.order_type}. Ready for dispatch to rider.${cookTimeLabel}`,
             });
           }
         }
         // Also notify all riders — delivery is now ready for pickup
-        const riders = await User.find({ role: 'delivery', is_active: true });
+        const riders = await prisma.user.findMany({ where: { role: 'delivery', is_active: true }, select: { id: true } });
         await Notification.insertMany(riders.map(u => ({
-          user_id: u._id, type: 'order_ready', title: '🟢 Order Ready for Pickup',
+          user_id: u.id, type: 'order_ready', title: '🟢 Order Ready for Pickup',
           message: `Order #${updated.order_number} is cooked and ready. You can now accept this delivery.`,
         })));
       }
@@ -941,10 +1037,12 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
         if (m) tNum = parseInt(m[0]);
       }
       if (!isNaN(tNum)) {
-        const activeOnTable = await Order.findOne({
-          table_number: updated.table_number,
-          status: { $nin: ['paid', 'cancelled', 'served'] },
-          _id: { $ne: updated._id }
+        const activeOnTable = await prisma.order.findFirst({
+          where: {
+            table_number: updated.table_number,
+            status: { notIn: ['paid', 'cancelled', 'served'] },
+            id: { not: updated.id },
+          },
         });
         if (!activeOnTable) {
           await RestaurantTable.findOneAndUpdate({ table_number: tNum }, { status: 'available' });
@@ -952,7 +1050,7 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
       }
     }
 
-    res.json({ success: true, data: updated });
+    res.json({ success: true, data: foldRelations(updated, ORDER_STAFF_RELATIONS) });
   } catch (err) { next(err); }
 });
 
@@ -965,14 +1063,14 @@ router.patch('/:id/estimate', protect, requireCheckIn, async (req, res, next) =>
     if (!['chef', 'owner', 'manager'].includes(userRole))
       return res.status(403).json({ success: false, message: 'Only a chef, owner or manager can adjust the prep time' });
 
-    const order = await Order.findById(req.params.id);
+    const order = await prisma.order.findUnique({ where: { id: req.params.id } });
     if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
 
     if (order.status !== 'start_cooking')
       return res.status(400).json({ success: false, message: 'Prep time can only be adjusted while the order is cooking' });
 
     // Chef may only adjust the order they accepted
-    if (userRole === 'chef' && order.chef_id && order.chef_id.toString() !== req.user._id.toString())
+    if (userRole === 'chef' && order.chef_id && order.chef_id !== req.user.id)
       return res.status(403).json({ success: false, message: 'This order is being cooked by another chef' });
 
     const current = order.estimated_cooking_minutes || 20;
@@ -991,11 +1089,11 @@ router.patch('/:id/estimate', protect, requireCheckIn, async (req, res, next) =>
     // Clamp to a sane 5–240 minute window
     estimate = Math.min(240, Math.max(5, Math.round(estimate)));
 
-    const updated = await Order.findByIdAndUpdate(
-      order._id,
-      { estimated_cooking_minutes: estimate },
-      { new: true }
-    ).populate('waiter_id', 'name').populate('chef_id', 'name').populate('served_by', 'name');
+    const updated = await prisma.order.update({
+      where: { id: order.id },
+      data: { estimated_cooking_minutes: estimate },
+      include: { waiter: STAFF_NAME, chef: STAFF_NAME, servedBy: STAFF_NAME },
+    });
 
     // Tell the serving waiter the ETA moved
     if (updated.waiter_id) {
@@ -1008,7 +1106,7 @@ router.patch('/:id/estimate', protect, requireCheckIn, async (req, res, next) =>
       });
     }
 
-    res.json({ success: true, message: `Prep time set to ${estimate} min`, data: updated });
+    res.json({ success: true, message: `Prep time set to ${estimate} min`, data: foldRelations(updated, ORDER_STAFF_RELATIONS) });
   } catch (err) { next(err); }
 });
 
@@ -1016,23 +1114,36 @@ router.patch('/:id/estimate', protect, requireCheckIn, async (req, res, next) =>
 router.patch('/:id/rating', protect, async (req, res, next) => {
   try {
     const { rating, feedback } = req.body;
-    const order = await Order.findByIdAndUpdate(req.params.id, { rating, feedback }, { new: true });
-    if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+    const data = {};
+    if (rating !== undefined) {
+      const parsed = Number(rating);
+      if (!Number.isFinite(parsed)) return res.status(400).json({ success: false, message: 'rating must be a number' });
+      data.rating = Math.min(5, Math.max(1, Math.round(parsed)));
+    }
+    if (feedback !== undefined) data.feedback = feedback;
+
+    const existing = await prisma.order.findUnique({ where: { id: req.params.id }, select: { id: true } });
+    if (!existing) return res.status(404).json({ success: false, message: 'Order not found' });
+    const order = await prisma.order.update({ where: { id: existing.id }, data });
     // Award loyalty points for feedback
     if (order.customer_id) {
-      await User.findByIdAndUpdate(order.customer_id, { $inc: { loyalty_points: 5 } });
-      await LoyaltyTransaction.create({ user_id: order.customer_id, order_id: order._id, type: 'earn', points: 5, description: 'Rating submitted' });
+      await prisma.user.update({
+        where: { id: order.customer_id },
+        data: { loyalty_points: { increment: 5 } },
+      });
+      await LoyaltyTransaction.create({ user_id: order.customer_id, order_id: order.id, type: 'earn', points: 5, description: 'Rating submitted' });
     }
-    res.json({ success: true, data: order });
+    res.json({ success: true, data: withId(order) });
   } catch (err) { next(err); }
 });
 
 // ── DELETE /api/orders/:id ────────────────────────────────────────────────
 router.delete('/:id', protect, authorize('owner'), async (req, res, next) => {
   try {
-    await OrderItem.deleteMany({ order_id: req.params.id });
-    const order = await Order.findByIdAndDelete(req.params.id);
+    const order = await prisma.order.findUnique({ where: { id: req.params.id }, select: { id: true } });
     if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+    // OrderItem has onDelete: Cascade, so the line items go with the order.
+    await prisma.order.delete({ where: { id: order.id } });
     res.json({ success: true, message: 'Order deleted' });
   } catch (err) { next(err); }
 });
