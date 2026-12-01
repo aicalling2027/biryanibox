@@ -3,13 +3,11 @@ const router  = express.Router();
 const prisma = require('../config/prisma');
 const { withId, foldRelations } = require('../utils/serialize');
 // Converted to Prisma in Phase 4: CartItem, Order, OrderItem, User.
-// Still on Mongoose until Phase 5:
-const MenuRecipe          = require('../models/MenuRecipe');
-const Ingredient          = require('../models/Ingredient');
+// Phase 5a: MenuRecipe, Ingredient, Delivery.
+// Still on Mongoose until their own phase:
 const GiftCard            = require('../models/GiftCard');
 const GiftCardTransaction = require('../models/GiftCardTransaction');
 const LoyaltyTransaction  = require('../models/LoyaltyTransaction');
-const Delivery            = require('../models/Delivery');
 const { protect } = require('../middleware/auth');
 
 // models/Order.js generated this in a pre('save') hook; Prisma has no hooks.
@@ -38,10 +36,13 @@ router.post('/validate', protect, async (req, res, next) => {
         issues.push(`${ci.menuItem.name} is no longer available`);
         continue;
       }
-      const recipes = await MenuRecipe.find({ menu_item_id: ci.menuItem.id }).populate('ingredient_id');
+      const recipes = await prisma.menuRecipe.findMany({
+        where: { menu_item_id: ci.menuItem.id },
+        include: { ingredient: true },
+      });
       for (const r of recipes) {
-        if (r.ingredient_id && r.ingredient_id.stock < r.qty_per_serving * ci.quantity) {
-          issues.push(`Insufficient stock for ${r.ingredient_id.name}`);
+        if (r.ingredient && r.ingredient.stock < r.qty_per_serving * ci.quantity) {
+          issues.push(`Insufficient stock for ${r.ingredient.name}`);
         }
       }
     }
@@ -161,10 +162,13 @@ router.post('/', protect, async (req, res, next) => {
 
     // ── 6. Stock check ─────────────────────────────────────────────────────
     for (const ci of cartItems) {
-      const recipes = await MenuRecipe.find({ menu_item_id: ci.menuItem.id }).populate('ingredient_id');
+      const recipes = await prisma.menuRecipe.findMany({
+        where: { menu_item_id: ci.menuItem.id },
+        include: { ingredient: true },
+      });
       for (const r of recipes) {
-        if (r.ingredient_id && r.ingredient_id.stock < r.qty_per_serving * ci.quantity) {
-          return res.status(400).json({ success: false, message: `Insufficient stock: ${r.ingredient_id.name}` });
+        if (r.ingredient && r.ingredient.stock < r.qty_per_serving * ci.quantity) {
+          return res.status(400).json({ success: false, message: `Insufficient stock: ${r.ingredient.name}` });
         }
       }
     }
@@ -174,11 +178,12 @@ router.post('/', protect, async (req, res, next) => {
     if (giftCardUsed > 0 && couponDiscount > 0) finalPaymentMethod = 'mixed';
     else if (giftCardUsed > 0) finalPaymentMethod = 'gift_card';
 
-    // ── 8. Create order + items, award loyalty, clear cart atomically ──────
+    // ── 8. Create order + items, deduct stock, award loyalty, clear cart ────
     // Mongo could not do this as one unit: a failure mid-way left an order with
-    // no items and a cart still populated. The Prisma models are grouped in a
-    // single transaction; writes to still-Mongoose models (ingredients, gift
-    // cards) stay outside it because they cannot join a Prisma transaction.
+    // no items, stock undeducted, and a cart still populated. Order, items, cart
+    // and ingredients are all Prisma models now, so they share one transaction.
+    // Gift cards and loyalty transactions stay outside it because they are still
+    // Mongoose and cannot enlist.
     const points = Math.floor(finalTotal);
 
     let order;
@@ -229,6 +234,19 @@ router.post('/', protect, async (req, res, next) => {
           })),
         });
 
+        // ── Deduct ingredient stock ─────────────────────────────────────────
+        // Inside the transaction: Mongo used a separate $inc, so a failure could
+        // save the order without ever touching stock.
+        for (const ci of cartItems) {
+          const recipes = await tx.menuRecipe.findMany({ where: { menu_item_id: ci.menuItem.id } });
+          for (const r of recipes) {
+            await tx.ingredient.update({
+              where: { id: r.ingredient_id },
+              data: { stock: { decrement: r.qty_per_serving * ci.quantity } },
+            });
+          }
+        }
+
         // ── 11. Award loyalty points (based on final amount paid, not subtotal) ─
         await tx.user.update({
           where: { id: req.user.id },
@@ -248,17 +266,7 @@ router.post('/', protect, async (req, res, next) => {
       throw err;
     }
 
-    // ── 9. Deduct ingredients ──────────────────────────────────────────────
-    for (const ci of cartItems) {
-      const recipes = await MenuRecipe.find({ menu_item_id: ci.menuItem.id });
-      for (const r of recipes) {
-        await Ingredient.findByIdAndUpdate(r.ingredient_id, {
-          $inc: { stock: -(r.qty_per_serving * ci.quantity) },
-        });
-      }
-    }
-
-    // ── 10. Commit gift card deduction ─────────────────────────────────────
+    // ── 9. Commit gift card deduction ─────────────────────────────────────
     if (giftCard && giftCardUsed > 0) {
       giftCard.balance = +(giftCard.balance - giftCardUsed).toFixed(2);
       if (giftCard.balance <= 0) {
@@ -289,19 +297,22 @@ router.post('/', protect, async (req, res, next) => {
         where: { id: req.user.id },
         select: { name: true, phone: true },
       });
-      deliveryRecord = await Delivery.create({
-        order_id:         order.id,
-        customer_id:      req.user.id,
-        customer_name:    customer?.name || '',
-        phone:            customer?.phone || '',
-        delivery_address,
-        delivery_notes:   delivery_notes || '',
-        knock_bell:       knock_bell !== false,
-        delivery_fee:     deliveryFee,
-        distance_km:      deliveryDistanceKm || undefined,
-        status:           'pending',
-        order_placed_at:  new Date(),
+      deliveryRecord = await prisma.delivery.create({
+        data: {
+          order_id:         order.id,
+          customer_id:      req.user.id,
+          customer_name:    customer?.name || '',
+          phone:            customer?.phone || '',
+          delivery_address,
+          delivery_notes:   delivery_notes || '',
+          knock_bell:       knock_bell !== false,
+          delivery_fee:     deliveryFee,
+          distance_km:      deliveryDistanceKm || null,
+          status:           'pending',
+          order_placed_at:  new Date(),
+        },
       });
+      deliveryRecord = withId(deliveryRecord);
     }
 
     res.status(201).json({

@@ -3,13 +3,11 @@ const router  = express.Router();
 const prisma = require('../config/prisma');
 const { withId, withIds, foldRelations } = require('../utils/serialize');
 // Converted to Prisma in Phase 4: Order, OrderItem, MenuItem, User.
-// Still on Mongoose until Phase 5:
-const MenuRecipe         = require('../models/MenuRecipe');
-const Ingredient         = require('../models/Ingredient');
+// Phase 5a: MenuRecipe, Ingredient, Delivery.
+// Still on Mongoose until their own phase:
 const RestaurantTable    = require('../models/RestaurantTable');
 const LoyaltyTransaction = require('../models/LoyaltyTransaction');
 const Notification       = require('../models/Notification');
-const Delivery           = require('../models/Delivery');
 const ChefOrderAssignment = require('../models/ChefOrderAssignment');
 const { Resend } = require('resend');
 const { protect, optionalProtect, authorize, requireCheckIn } = require('../middleware/auth');
@@ -100,9 +98,12 @@ router.get('/financials', protect, authorize('owner', 'manager'), async (req, re
       revenue += order.total;
       const items = await prisma.orderItem.findMany({ where: { order_id: order.id } });
       for (const item of items) {
-        const recipes = await MenuRecipe.find({ menu_item_id: item.menu_item_id }).populate('ingredient_id');
+        const recipes = await prisma.menuRecipe.findMany({
+          where: { menu_item_id: item.menu_item_id },
+          include: { ingredient: true },
+        });
         for (const r of recipes) {
-          if (r.ingredient_id) costOfGoods += r.qty_per_serving * item.quantity * (r.ingredient_id.unit_cost || 0);
+          if (r.ingredient) costOfGoods += r.qty_per_serving * item.quantity * (r.ingredient.unit_cost || 0);
         }
       }
     }
@@ -153,12 +154,16 @@ router.get('/history/:customerId', protect, async (req, res, next) => {
     // Batch-fetch delivery records for all delivery orders in one query
     const deliveryOrderIds = orders.filter(o => o.order_type === 'delivery').map(o => o.id);
     const deliveries = deliveryOrderIds.length
-      ? await Delivery.find({ order_id: { $in: deliveryOrderIds } })
-          .select('order_id status waiter_dispatched picked_up_at in_transit_at delivered_at')
-          .lean()
+      ? await prisma.delivery.findMany({
+          where: { order_id: { in: deliveryOrderIds } },
+          select: {
+            order_id: true, status: true, waiter_dispatched: true,
+            picked_up_at: true, in_transit_at: true, delivered_at: true,
+          },
+        })
       : [];
     const deliveryByOrderId = {};
-    deliveries.forEach(d => { deliveryByOrderId[d.order_id.toString()] = d; });
+    deliveries.forEach(d => { deliveryByOrderId[d.order_id] = withId(d); });
 
     const result = [];
     for (const o of orders) {
@@ -216,10 +221,17 @@ router.get('/live/:customerId', protect, async (req, res, next) => {
       // For delivery orders, include delivery record with live rider location
       let delivery = null;
       if (order.order_type === 'delivery') {
-        delivery = await Delivery.findOne({ order_id: order.id })
-          .select('status waiter_dispatched driver_id rider_lat rider_lng current_location assigned_at dispatched_at picked_up_at in_transit_at delivered_at')
-          .populate('driver_id', 'name phone vehicle_type')
-          .lean();
+        delivery = await prisma.delivery.findFirst({
+          where: { order_id: order.id },
+          select: {
+            status: true, waiter_dispatched: true, driver_id: true,
+            rider_lat: true, rider_lng: true, current_location: true,
+            assigned_at: true, dispatched_at: true, picked_up_at: true,
+            in_transit_at: true, delivered_at: true,
+            driver: { select: { id: true, name: true, phone: true, vehicle_type: true } },
+          },
+        });
+        if (delivery) delivery = foldRelations(delivery, { driver_id: 'driver' });
       }
       all.push({ ...foldRelations(order, ORDER_STAFF_RELATIONS), items, delivery });
     }
@@ -380,14 +392,18 @@ router.get('/', protect, async (req, res, next) => {
       .filter(o => ['delivery','pickup','takeaway'].includes(o.order_type))
       .map(o => o.id);
     const deliveryRecords = deliveryOrderIds.length
-      ? await Delivery.find({ order_id: { $in: deliveryOrderIds } })
-          .select('order_id status driver_id waiter_dispatched rider_lat rider_lng dispatched_by')
-          .populate('dispatched_by', 'name')   // waiter who dispatched — for SERVED BY column
-          .populate('driver_id', 'name')
-          .lean()
+      ? (await prisma.delivery.findMany({
+          where: { order_id: { in: deliveryOrderIds } },
+          select: {
+            order_id: true, status: true, driver_id: true, waiter_dispatched: true,
+            rider_lat: true, rider_lng: true, dispatched_by: true,
+            dispatchedBy: { select: { id: true, name: true } },
+            driver: { select: { id: true, name: true } },
+          },
+        })).map(d => foldRelations(d, { driver_id: 'driver', dispatched_by: 'dispatchedBy' }))
       : [];
     const deliveryByOrder = {};
-    deliveryRecords.forEach(d => { deliveryByOrder[d.order_id.toString()] = d; });
+    deliveryRecords.forEach(d => { deliveryByOrder[d.order_id] = d; });
 
     const data = orders.map(o => ({
       ...foldRelations(o, { customer_id: 'customer', ...ORDER_STAFF_RELATIONS }),
@@ -453,9 +469,15 @@ router.get('/:id', protect, async (req, res, next) => {
     // Dispatched / Delivering / Delivered steps accurately.
     let delivery = null;
     if (order.order_type === 'delivery') {
-      delivery = await Delivery.findOne({ order_id: order.id })
-        .select('status waiter_dispatched driver_id assigned_at dispatched_at picked_up_at in_transit_at delivered_at')
-        .lean();
+      delivery = await prisma.delivery.findFirst({
+        where: { order_id: order.id },
+        select: {
+          status: true, waiter_dispatched: true, driver_id: true,
+          assigned_at: true, dispatched_at: true, picked_up_at: true,
+          in_transit_at: true, delivered_at: true,
+        },
+      });
+      if (delivery) delivery = withId(delivery);
     }
     res.json({ success: true, data: { ...foldRelations(order, { customer_id: 'customer', ...ORDER_STAFF_RELATIONS }), items, delivery } });
   } catch (err) { next(err); }
@@ -647,10 +669,15 @@ const createOrder = async (req, res, next) => {
     const createdItems = await prisma.orderItem.findMany({ where: { order_id: order.id } });
 
     // Deduct ingredients
+    // Was a separate Mongoose $inc per ingredient; Prisma models let these run
+    // against the same tables checkout.js now writes to.
     for (const item of items) {
-      const recipes = await MenuRecipe.find({ menu_item_id: item.menu_item_id });
+      const recipes = await prisma.menuRecipe.findMany({ where: { menu_item_id: item.menu_item_id } });
       for (const r of recipes) {
-        await Ingredient.findByIdAndUpdate(r.ingredient_id, { $inc: { stock: -(r.qty_per_serving * item.quantity) } });
+        await prisma.ingredient.update({
+          where: { id: r.ingredient_id },
+          data: { stock: { decrement: r.qty_per_serving * item.quantity } },
+        });
       }
     }
 
@@ -858,8 +885,8 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
         return res.status(403).json({ success: false, message: 'Riders can only mark delivery/pickup orders.' });
       }
       // Verify the rider was assigned this order
-      const dlv = await Delivery.findOne({ order_id: order.id });
-      if (!dlv || dlv.driver_id?.toString() !== String(req.user.id)) {
+      const dlv = await prisma.delivery.findFirst({ where: { order_id: order.id } });
+      if (!dlv || dlv.driver_id !== String(req.user.id)) {
         return res.status(403).json({ success: false, message: 'You are not assigned to this order.' });
       }
     }
@@ -935,7 +962,7 @@ router.patch('/:id/status', protect, requireCheckIn, async (req, res, next) => {
     // Delivery appears in rider dashboard as soon as cooking starts.
     // Riders can ACCEPT it, but cannot PICKUP until waiter dispatches.
     if (status === 'start_cooking' && updated.order_type === 'delivery') {
-      const alreadyExists = await Delivery.findOne({ order_id: updated.id });
+      const alreadyExists = await prisma.delivery.findFirst({ where: { order_id: updated.id } });
       if (!alreadyExists) {
         const customer = updated.customer_id
           ? await prisma.user.findUnique({ where: { id: updated.customer_id }, select: { name: true, phone: true, email: true } })

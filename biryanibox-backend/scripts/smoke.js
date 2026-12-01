@@ -43,6 +43,7 @@ const everyHasId = (rows) => Array.isArray(rows) && rows.length > 0 && rows.ever
   const password = 'SmokeTest123!';
   let createdId = null;
   const createdOrders = [];
+  let createdIngredientId = null;
 
   try {
     console.log(`\nTarget: ${BASE}\n`);
@@ -235,11 +236,159 @@ const everyHasId = (rows) => Array.isArray(rows) && rows.length > 0 && rows.ever
     }
     const ordersAfter = await prisma.order.count({ where: { customer_id: createdId } });
     check('concurrent checkout creates one order, not two', ordersAfter === ordersBefore + 2, `before=${ordersBefore} after=${ordersAfter}`);
+
+    // ── Phase 5a: ingredients / recipes / deliveries / dashboard ─────────────
+    // These routes are role-gated. protect() re-reads the role from Postgres on
+    // every request, so promoting this throwaway account is enough — the token
+    // issued at login stays valid and no second login is needed.
+    await prisma.user.update({ where: { id: createdId }, data: { role: 'owner' } });
+
+    console.log('\nIngredients (Phase 5a)');
+    const ingCreate = await req('POST', '/api/ingredients', {
+      token,
+      body: { name: `Smoke Spice ${Date.now()}`, unit: 'kg', stock: 10, min_stock: 5, unit_cost: 2.5, category: 'spice' },
+    });
+    check('POST /api/ingredients -> 201', ingCreate.status === 201, `status=${ingCreate.status} ${ingCreate.json?.message || ''}`);
+    const ingId = ingCreate.json?.data?._id;
+    check('ingredient has _id', typeof ingId === 'string');
+    createdIngredientId = ingId || null;
+    check('ingredient keeps the numeric stock', ingCreate.json?.data?.stock === 10, `stock=${ingCreate.json?.data?.stock}`);
+
+    const ingList = await req('GET', '/api/ingredients', { token });
+    check('GET /api/ingredients -> 200', ingList.status === 200 && ingList.json?.count > 0, `status=${ingList.status} count=${ingList.json?.count}`);
+    check('ingredients rows all carry _id', everyHasId(ingList.json?.data));
+    check('ingredients list includes the new row', (ingList.json?.data || []).some(i => i._id === ingId));
+
+    const ingGet = await req('GET', `/api/ingredients/${ingId}`, { token });
+    check('GET /api/ingredients/:id -> 200', ingGet.status === 200 && ingGet.json?.data?._id === ingId, `status=${ingGet.status}`);
+
+    const ingMissing = await req('GET', '/api/ingredients/does-not-exist', { token });
+    check('unknown ingredient -> 404 (P2025 mapped)', ingMissing.status === 404, `status=${ingMissing.status}`);
+
+    const ingPatch = await req('PATCH', `/api/ingredients/${ingId}/stock`, { token, body: { stock: 3 } });
+    check('PATCH /api/ingredients/:id/stock -> 200', ingPatch.status === 200 && ingPatch.json?.data?.stock === 3, `status=${ingPatch.status} stock=${ingPatch.json?.data?.stock}`);
+
+    const forecast = await req('GET', '/api/ingredients/reorder-forecast', { token });
+    const forecastRow = (forecast.json?.data || []).find(i => i._id === ingId);
+    check('reorder-forecast flags stock below min_stock', forecastRow?.needsReorder === true, JSON.stringify(forecastRow)?.slice(0, 90));
+
+    // reorder_lead_days never existed on the model; the whitelist must drop it
+    // rather than let Prisma reject the unknown key.
+    const ingPut = await req('PUT', `/api/ingredients/${ingId}`, { token, body: { stock: 20, reorder_lead_days: 5 } });
+    check('PUT /api/ingredients/:id -> 200', ingPut.status === 200 && ingPut.json?.data?.stock === 20, `status=${ingPut.status} stock=${ingPut.json?.data?.stock}`);
+    check('PUT drops unknown fields instead of throwing', !('reorder_lead_days' in (ingPut.json?.data || {})));
+
+    console.log('\nRecipes (Phase 5a)');
+    const recipePost = await req('POST', `/api/recipes/${firstId}`, { token, body: { ingredients: [{ ingredient_id: ingId, qty_per_serving: 0.25 }] } });
+    check('POST /api/recipes/:menuItemId -> 201', recipePost.status === 201, `status=${recipePost.status} ${recipePost.json?.message || ''}`);
+    check('recipe folds ingredient_id into an object', recipePost.json?.data?.[0]?.ingredient_id?._id === ingId, JSON.stringify(recipePost.json?.data?.[0]?.ingredient_id)?.slice(0, 80));
+    check('recipe folds menu_item_id into an object', recipePost.json?.data?.[0]?.menu_item_id?._id === firstId, JSON.stringify(recipePost.json?.data?.[0]?.menu_item_id)?.slice(0, 80));
+    check('recipe row carries _id', typeof recipePost.json?.data?.[0]?._id === 'string');
+
+    const recipePut = await req('PUT', `/api/recipes/${firstId}`, { token, body: { ingredients: [{ ingredient_id: ingId, qty_per_serving: 0.5 }] } });
+    check('PUT /api/recipes/:menuItemId replaces atomically', recipePut.status === 200 && recipePut.json?.data?.length === 1 && recipePut.json.data[0].qty_per_serving === 0.5, `status=${recipePut.status} len=${recipePut.json?.data?.length} qty=${recipePut.json?.data?.[0]?.qty_per_serving}`);
+
+    const recipeGet = await req('GET', `/api/recipes/${firstId}`, { token });
+    check('GET /api/recipes/:menuItemId -> 200', recipeGet.status === 200 && recipeGet.json?.data?.length === 1, `status=${recipeGet.status} len=${recipeGet.json?.data?.length}`);
+
+    const recipeDel = await req('DELETE', `/api/recipes/${firstId}`, { token });
+    check('DELETE /api/recipes/:menuItemId -> 200', recipeDel.status === 200, `status=${recipeDel.status}`);
+    const recipeAfter = await req('GET', `/api/recipes/${firstId}`, { token });
+    check('recipe rows are gone after delete', recipeAfter.json?.data?.length === 0, `len=${recipeAfter.json?.data?.length}`);
+
+    const ingDel = await req('DELETE', `/api/ingredients/${ingId}`, { token });
+    check('DELETE /api/ingredients/:id -> 200', ingDel.status === 200, `status=${ingDel.status}`);
+    createdIngredientId = null;
+    const ingGone = await req('GET', `/api/ingredients/${ingId}`, { token });
+    check('deleted ingredient -> 404', ingGone.status === 404, `status=${ingGone.status}`);
+
+    console.log('\nDeliveries (Phase 5a)');
+    const deliveryCreate = await req('POST', '/api/deliveries', {
+      token,
+      body: { order_id: placedOrder?._id, delivery_address: '1 Test St, Chennai', customer_name: 'Smoke Test', customer_id: createdId, delivery_fee: 40 },
+    });
+    check('POST /api/deliveries -> 201', deliveryCreate.status === 201, `status=${deliveryCreate.status} ${deliveryCreate.json?.message || ''}`);
+    const deliveryId = deliveryCreate.json?.data?._id;
+    check('delivery has _id', typeof deliveryId === 'string');
+
+    const deliveryDup = await req('POST', '/api/deliveries', { token, body: { order_id: placedOrder?._id, delivery_address: '1 Test St, Chennai' } });
+    check('second delivery for the same order -> 409 (P2002 mapped)', deliveryDup.status === 409, `status=${deliveryDup.status}`);
+
+    const deliveryGet = await req('GET', `/api/deliveries/${deliveryId}`, { token });
+    check('GET /api/deliveries/:id -> 200', deliveryGet.status === 200 && deliveryGet.json?.data?._id === deliveryId, `status=${deliveryGet.status}`);
+    check('delivery folds order_id into the order', deliveryGet.json?.data?.order_id?._id === placedOrder?._id, JSON.stringify(deliveryGet.json?.data?.order_id)?.slice(0, 80));
+
+    const dispatchEarly = await req('PATCH', `/api/deliveries/${deliveryId}/dispatch`, { token });
+    check('dispatch before a rider accepts -> 400', dispatchEarly.status === 400, `status=${dispatchEarly.status} ${dispatchEarly.json?.message || ''}`);
+
+    const deliveryList = await req('GET', '/api/deliveries', { token });
+    check('GET /api/deliveries -> 200', deliveryList.status === 200 && deliveryList.json?.success === true, `status=${deliveryList.status}`);
+    check('delivery rows all carry _id', everyHasId(deliveryList.json?.data));
+    check('deliveries list includes the new row', (deliveryList.json?.data || []).some(d => d._id === deliveryId));
+
+    const deliveryStats = await req('GET', '/api/deliveries/stats', { token });
+    check('GET /api/deliveries/stats -> 200', deliveryStats.status === 200 && typeof deliveryStats.json?.data?.total_deliveries === 'number', `status=${deliveryStats.status}`);
+
+    console.log('\nDashboard (Phase 5a: raw SQL reports)');
+    const hub = await req('GET', '/api/dashboard/command-hub?period=all', { token });
+    const hubData = hub.json?.data;
+    check('GET /api/dashboard/command-hub -> 200', hub.status === 200 && hub.json?.success === true, `status=${hub.status} ${hub.json?.message || ''}`);
+    check('command-hub reports numeric revenue', typeof hubData?.revenue === 'number' && typeof hubData?.avg_order_value === 'number');
+    check('command-hub returns a revenue chart array', Array.isArray(hubData?.revenue_chart));
+    check('revenue chart points keep the _id shape', (hubData?.revenue_chart || []).every(p => p && typeof p._id === 'object' && typeof p.revenue === 'number' && typeof p.orders === 'number'));
+    check('command-hub returns a numeric status pipeline', ['pending', 'pending_confirmation', 'start_cooking', 'completed_cooking', 'served', 'paid', 'cancelled', 'dispatched', 'delivered'].every(k => typeof hubData?.pipeline?.[k] === 'number'), JSON.stringify(hubData?.pipeline));
+    check('command-hub returns top dishes', (hubData?.top_dishes_all || []).every(d => typeof d.total_qty === 'number' && typeof d.total_revenue === 'number'));
+    check('command-hub reports a cancelled count', typeof hubData?.cancelled_count === 'number');
+
+    // The split-brain check: the dashboard must see the orders this run created
+    // through the Prisma checkout, not only the rows the ETL copied from Mongo.
+    // A dashboard still reading Mongo would report the pre-run total.
+    const dbOrderCount = await prisma.order.count();
+    check('dashboard counts every order in Postgres', hubData?.total_all_orders === dbOrderCount, `dashboard=${hubData?.total_all_orders} db=${dbOrderCount}`);
+    check('dashboard pipeline accounts for this run\'s pending orders', hubData?.pipeline?.pending >= 2, `pending=${hubData?.pipeline?.pending}`);
+
+    const hubDay = await req('GET', '/api/dashboard/command-hub?period=day', { token });
+    check('command-hub?period=day buckets by hour', (hubDay.json?.data?.revenue_chart || []).every(p => typeof p._id?.hour === 'number'), JSON.stringify(hubDay.json?.data?.revenue_chart?.[0]));
+
+    const calDay = new Date().toISOString().slice(0, 10);
+    const cal = await req('GET', `/api/dashboard/command-hub?period=all&calendar_date=${calDay}`, { token });
+    check('command-hub calendar lists today\'s orders', (cal.json?.data?.calendar_orders || []).length >= 1, `len=${cal.json?.data?.calendar_orders?.length}`);
+    check('calendar orders keep the _id alias', (cal.json?.data?.calendar_orders || []).every(o => typeof o._id === 'string'));
+
+    const overview = await req('GET', '/api/dashboard/overview', { token });
+    check('GET /api/dashboard/overview -> 200', overview.status === 200 && typeof overview.json?.data?.total_orders === 'number', `status=${overview.status}`);
+    check('overview total_orders matches Postgres', overview.json?.data?.total_orders === dbOrderCount, `${overview.json?.data?.total_orders} vs ${dbOrderCount}`);
+    check('overview counts customers', typeof overview.json?.data?.total_customers === 'number');
+
+    const fin = await req('GET', '/api/dashboard/financials', { token });
+    check('GET /api/dashboard/financials -> 200', fin.status === 200, `status=${fin.status} ${fin.json?.message || ''}`);
+    check('financials returns revenue, cost and profit', typeof fin.json?.data?.revenue === 'number' && typeof fin.json?.data?.cost_of_goods === 'number' && typeof fin.json?.data?.gross_profit === 'number', JSON.stringify(fin.json?.data));
+    check('financials counts the paid orders it summed', typeof fin.json?.data?.total_paid_orders === 'number');
+
+    const revDaily = await req('GET', '/api/dashboard/revenue?period=daily', { token });
+    check('GET /api/dashboard/revenue?period=daily -> 200', revDaily.status === 200 && Array.isArray(revDaily.json?.data), `status=${revDaily.status}`);
+    check('revenue points keep the _id shape', (revDaily.json?.data || []).every(p => typeof p._id?.year === 'number' && typeof p.revenue === 'number'));
+
+    const topItems = await req('GET', '/api/dashboard/top-items', { token });
+    check('GET /api/dashboard/top-items -> 200', topItems.status === 200 && Array.isArray(topItems.json?.data), `status=${topItems.status}`);
+
+    const staff = await req('GET', '/api/dashboard/staff-performance', { token });
+    check('GET /api/dashboard/staff-performance -> 200', staff.status === 200 && Array.isArray(staff.json?.data?.waiters) && Array.isArray(staff.json?.data?.drivers), `status=${staff.status}`);
+
+    const alerts = await req('GET', '/api/dashboard/inventory-alerts', { token });
+    check('GET /api/dashboard/inventory-alerts -> 200', alerts.status === 200 && typeof alerts.json?.data?.total_alerts === 'number', `status=${alerts.status}`);
+    check('inventory-alerts compares stock against min_stock', (alerts.json?.data?.low_menu_items || []).every(m => m.stock <= m.min_stock) && (alerts.json?.data?.low_ingredients || []).every(i => i.stock <= i.min_stock));
+
+    // Reverting the role keeps the account at the shape the other assertions saw.
+    await prisma.user.update({ where: { id: createdId }, data: { role: 'customer' } });
   } catch (err) {
     failed++;
     console.error('\nSMOKE CRASHED:', err.message);
   } finally {
     // Remove the account this run created so re-runs stay clean.
+    if (createdIngredientId) {
+      try { await prisma.ingredient.delete({ where: { id: createdIngredientId } }); } catch { /* best effort */ }
+    }
     for (const orderId of createdOrders) {
       try { await prisma.orderItem.deleteMany({ where: { order_id: orderId } }); } catch { /* best effort */ }
       try { await prisma.order.delete({ where: { id: orderId } }); } catch { /* best effort */ }
