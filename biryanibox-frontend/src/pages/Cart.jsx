@@ -11,45 +11,9 @@ import {
   User, Phone, Mail, X,
 } from 'lucide-react';
 
-import heroImg         from '../assets/hero.png';
-import heroBiryaniImg   from '../assets/hero-biryani.png';
-import chickenTikkaImg  from '../assets/chicken-tikka.png';
-import rasmalaiImg      from '../assets/rasmalai.png';
-import muttonBiryaniImg from '../assets/muttonbiryani.png';
-import gulabjamunImg    from '../assets/gulabjamum.png';
-import mangolassiImg    from '../assets/mangolassi.png';
+import { resolveMenuImage, getLocalMenuImage } from '../utils/menuImage';
 
-const heroBiryani   = heroBiryaniImg;
-const muttonBiryani = muttonBiryaniImg;
-const chickenTikka  = chickenTikkaImg;
-const rasmalai      = rasmalaiImg;
-
-const API_BASE_URL = import.meta.env.VITE_API_URL?.replace('/api', '') || 'http://localhost:5000';
-
-const IMAGE_MAP = { heroBiryani, muttonBiryani, chickenTikka, rasmalai, hero: heroImg };
-const getItemImage = (item) => {
-  // Helper to resolve possibly-relative image URLs from the server
-  const resolve = (url) => {
-    if (!url || typeof url !== 'string') return null;
-    if (url.startsWith('http://') || url.startsWith('https://')) return url;
-    if (url.startsWith('/')) return `${API_BASE_URL}${url}`;
-    return null;
-  };
-  const resolved = resolve(item.image_url) || resolve(item.image);
-  if (resolved) return resolved;
-  if (item.image && IMAGE_MAP[item.image]) return IMAGE_MAP[item.image];
-  // Category-based fallback using actual distinct assets
-  const cat = (item.category || '').toLowerCase();
-  if (cat === 'biryani' || cat.includes('biryani'))   return heroBiryaniImg;
-  if (cat === 'pulao'   || cat.includes('pulao'))     return muttonBiryaniImg;
-  if (cat === 'appetizers' || cat === 'starters')     return chickenTikkaImg;
-  if (cat === 'breads'  || cat === 'bread')           return chickenTikkaImg;
-  if (cat === 'curries' || cat === 'curry')           return chickenTikkaImg;
-  if (cat === 'desserts'|| cat === 'dessert')         return gulabjamunImg;
-  if (cat === 'drinks'  || cat === 'beverages')       return mangolassiImg;
-  if (cat === 'combos'  || cat === 'combo')           return muttonBiryaniImg;
-  return heroBiryaniImg;
-};
+const getItemImage = (item) => resolveMenuImage(item);
 
 const genCode = (userId, cycle) => {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -1022,15 +986,15 @@ const Cart = () => {
                   {cart.map(item => (
                     <motion.div key={item._id || item.id} layout initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }}
                       className="flex items-center gap-5 bg-secondary/30 border border-white/5 rounded-2xl p-5 hover:border-white/10 transition-all">
-                      <img src={getItemImage(item)} alt={item.name} className="w-20 h-20 rounded-xl object-cover shrink-0" onError={e => { e.currentTarget.onerror = null; e.currentTarget.src = heroBiryani; }} />
+                      <img src={getItemImage(item)} alt={item.name} className="w-20 h-20 rounded-xl object-cover shrink-0" onError={e => { e.currentTarget.onerror = null; e.currentTarget.src = getLocalMenuImage(item); }} />
                       <div className="flex-1 min-w-0">
                         <h3 className="font-black text-white text-base truncate">{item.name}</h3>
                         <p className="text-text-muted text-xs font-bold uppercase tracking-widest">{item.category}</p>
-                        <p className="text-text-muted text-xs mt-1">${item.price?.toFixed(2)} each</p>
+                        <p className="text-text-muted text-xs mt-1">₹{Number(item.price || 0).toFixed(2)} each</p>
                       </div>
                       <div className="flex items-center gap-3 shrink-0">
                         <div className="text-right mr-2">
-                          <p className="text-primary font-black">${(item.price * item.quantity).toFixed(2)}</p>
+                          <p className="text-primary font-black">₹{(item.price * item.quantity).toFixed(2)}</p>
                         </div>
                         <div className="flex items-center gap-2 bg-white/5 border border-white/10 rounded-xl p-1">
                           <button onClick={() => removeFromCart(item._id || item.id)} className="w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center transition-all text-text-muted hover:text-white">
@@ -1055,21 +1019,21 @@ const Cart = () => {
               <h2 className="text-xl font-black">Order Summary</h2>
 
               <div className="bg-secondary/30 border border-white/10 rounded-2xl p-5 space-y-3">
-                <div className="flex justify-between text-sm"><span className="text-text-muted">Subtotal</span><span className="font-bold">${total.toFixed(2)}</span></div>
-                <div className="flex justify-between text-sm"><span className="text-text-muted">Service Fee</span><span className="font-bold">${SERVICE_FEE.toFixed(2)}</span></div>
+                <div className="flex justify-between text-sm"><span className="text-text-muted">Subtotal</span><span className="font-bold">₹{total.toFixed(2)}</span></div>
+                <div className="flex justify-between text-sm"><span className="text-text-muted">Service Fee</span><span className="font-bold">₹{SERVICE_FEE.toFixed(2)}</span></div>
                 {orderMode === 'delivery' && (
                   <div className="flex justify-between text-sm text-primary">
                     <span className="flex items-center gap-1"><Truck size={12} /> Delivery Fee{pricingData ? ` (${pricingData.distance})` : ''}</span>
                     <span className="font-bold">
-                      {pricingLoading ? '…' : pricingData?.freeDelivery ? '🎉 Free' : pricingData ? `+$${pricingData.deliveryFee}` : '—'}
+                      {pricingLoading ? '…' : pricingData?.freeDelivery ? '🎉 Free' : pricingData ? `+₹${pricingData.deliveryFee}` : '—'}
                     </span>
                   </div>
                 )}
-                {appliedCoupon && <div className="flex justify-between text-sm text-green-400"><span>🎟 Reward Code ({appliedCoupon.code.slice(-8)})</span><span>-${couponDiscAmt.toFixed(2)}</span></div>}
-                {appliedGift && <div className="flex justify-between text-sm text-blue-400"><span>🎁 Gift Card ({appliedGift.code}) — using ${appliedGift.applied.toFixed(2)}</span><span>-${giftDiscAmt.toFixed(2)}</span></div>}
-                {tierDiscAmt > 0 && <div className="flex justify-between text-sm text-amber-400"><span>⭐ {loyaltyTier} Discount ({tierPct}%)</span><span>-${tierDiscAmt.toFixed(2)}</span></div>}
+                {appliedCoupon && <div className="flex justify-between text-sm text-green-400"><span>🎟 Reward Code ({appliedCoupon.code.slice(-8)})</span><span>-₹{couponDiscAmt.toFixed(2)}</span></div>}
+                {appliedGift && <div className="flex justify-between text-sm text-blue-400"><span>🎁 Gift Card ({appliedGift.code}) — using ₹{appliedGift.applied.toFixed(2)}</span><span>-₹{giftDiscAmt.toFixed(2)}</span></div>}
+                {tierDiscAmt > 0 && <div className="flex justify-between text-sm text-amber-400"><span>⭐ {loyaltyTier} Discount ({tierPct}%)</span><span>-₹{tierDiscAmt.toFixed(2)}</span></div>}
                 <div className="border-t border-white/10 pt-3 flex justify-between font-black text-lg">
-                  <span>Total</span><span className="text-primary">${grandTotal.toFixed(2)}</span>
+                  <span>Total</span><span className="text-primary">₹{grandTotal.toFixed(2)}</span>
                 </div>
               </div>
 
@@ -1541,7 +1505,7 @@ const Cart = () => {
               <div className="flex items-end justify-between gap-3 border-t border-white/10 pt-4">
                 <div>
                   <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Amount Payable</p>
-                  <p className="text-xl font-black text-primary">${grandTotal.toFixed(2)}</p>
+                  <p className="text-xl font-black text-primary">₹{grandTotal.toFixed(2)}</p>
                 </div>
                 <div className="flex gap-2">
                   <button type="button" onClick={() => { setShowContact(false); setContactError(''); }}

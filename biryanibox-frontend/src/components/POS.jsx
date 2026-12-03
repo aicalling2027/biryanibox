@@ -10,11 +10,7 @@ import {
   CreditCard, Banknote, Smartphone, ChevronRight,
 } from 'lucide-react';
 
-import heroImg       from '../assets/hero.png';
-const heroBiryani   = heroImg;
-const muttonBiryani = heroImg;
-const chickenTikka  = heroImg;
-const rasmalai      = heroImg;
+import { resolveMenuImage, getLocalMenuImage } from '../utils/menuImage';
 
 /* ─── Customer Notification Toast ────────────────────────────────────────── */
 const CustomerNotificationToast = ({ notification, onDismiss }) => {
@@ -178,19 +174,7 @@ const POS = ({ user, onBack }) => {
     }
   }, [orderMode]);
 
-  const getCategoryImage = (item) => {
-    if (item.image_url && item.image_url.startsWith('http')) return item.image_url;
-    if (item.image && item.image.startsWith('http')) return item.image;
-    const imageMap = { heroBiryani, muttonBiryani, chickenTikka, rasmalai };
-    if (item.image && imageMap[item.image]) return imageMap[item.image];
-    if (item.category === 'Biryani')    return heroBiryani;
-    if (item.category === 'Appetizers') return chickenTikka;
-    if (item.category === 'Breads')     return chickenTikka;
-    if (item.category === 'Curries')    return chickenTikka;
-    if (item.category === 'Dessert' || item.category === 'Desserts') return rasmalai;
-    if (item.category === 'Combos')     return muttonBiryani;
-    return heroBiryani;
-  };
+  const getCategoryImage = (item) => resolveMenuImage(item);
 
   // ALL tab shows entire menu; otherwise filter by category
   const filteredMenu = activeTab === 'ALL'
@@ -717,7 +701,7 @@ const POS = ({ user, onBack }) => {
                     )}
                     <div className="flex-1">
                       <div className="aspect-video bg-bg-main rounded-2xl mb-4 overflow-hidden relative border border-white/5">
-                        <img src={getCategoryImage(item)} alt={item.name} className={`w-full h-full object-cover transition-transform duration-500 ${available ? 'group-hover:scale-110' : 'grayscale'}`} />
+                        <img src={getCategoryImage(item)} alt={item.name} onError={e => { e.currentTarget.onerror = null; e.currentTarget.src = getLocalMenuImage(item); }} className={`w-full h-full object-cover transition-transform duration-500 ${available ? 'group-hover:scale-110' : 'grayscale'}`} />
                         <div className="absolute bottom-2 right-2 bg-primary/20 backdrop-blur-md text-primary text-[10px] font-bold px-3 py-1 rounded-full border border-primary/20">{item.category}</div>
                       </div>
                       <div className="flex justify-between items-start mb-2">
@@ -775,7 +759,7 @@ const POS = ({ user, onBack }) => {
                 <MotionDiv key={item.id} initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }}
                   className="flex items-center gap-3 bg-white/5 p-3 rounded-2xl border border-white/10 group hover:border-primary/20 transition-all">
                   <div className="w-10 h-10 rounded-xl bg-bg-main overflow-hidden border border-white/10 shrink-0">
-                    <img src={getCategoryImage(item)} className="w-full h-full object-cover" alt={item.name} />
+                    <img src={getCategoryImage(item)} onError={e => { e.currentTarget.onerror = null; e.currentTarget.src = getLocalMenuImage(item); }} className="w-full h-full object-cover" alt={item.name} />
                   </div>
                   <div className="flex-1 min-w-0">
                     <h4 className="text-xs font-bold text-white truncate">{item.name}</h4>
