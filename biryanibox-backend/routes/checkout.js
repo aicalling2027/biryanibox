@@ -4,13 +4,10 @@ const prisma = require('../config/prisma');
 const { withId, foldRelations } = require('../utils/serialize');
 // Converted to Prisma in Phase 4: CartItem, Order, OrderItem, User.
 // Phase 5a: MenuRecipe, Ingredient, Delivery.
-// Still on Mongoose until their own phase:
-const GiftCard            = require('../models/GiftCard');
-const GiftCardTransaction = require('../models/GiftCardTransaction');
-const LoyaltyTransaction  = require('../models/LoyaltyTransaction');
+// Phase 6.3 Batch B: GiftCard, GiftCardTransaction, LoyaltyTransaction.
 const { protect } = require('../middleware/auth');
 
-// models/Order.js generated this in a pre('save') hook; Prisma has no hooks.
+// The old Mongoose Order schema generated this in a pre('save') hook; Prisma has no hooks.
 const nextOrderNumber = () => 'BOX-' + Date.now();
 
 // Cart rows with their menu item, resolved by FK. `menuItem` is null only if the
@@ -118,11 +115,10 @@ router.post('/', protect, async (req, res, next) => {
     let giftCard     = null;
     let giftCardUsed = 0;
     if (gift_card_code) {
-      giftCard = await GiftCard.findOne({ code: gift_card_code.toUpperCase().trim(), status: 'active' });
+      giftCard = await prisma.giftCard.findFirst({ where: { code: gift_card_code.toUpperCase().trim(), status: 'active' } });
       if (!giftCard) return res.status(400).json({ success: false, message: 'Invalid or expired gift card' });
       if (giftCard.expiry_date && giftCard.expiry_date < new Date()) {
-        giftCard.status = 'expired';
-        await giftCard.save();
+        await prisma.giftCard.update({ where: { id: giftCard.id }, data: { status: 'expired' } });
         return res.status(400).json({ success: false, message: 'Gift card has expired' });
       }
       // Deduct gift card BEFORE coupon so coupon applies to the already-reduced price
@@ -268,26 +264,33 @@ router.post('/', protect, async (req, res, next) => {
 
     // ── 9. Commit gift card deduction ─────────────────────────────────────
     if (giftCard && giftCardUsed > 0) {
-      giftCard.balance = +(giftCard.balance - giftCardUsed).toFixed(2);
-      if (giftCard.balance <= 0) {
-        giftCard.status = 'used';
-        giftCard.redeemed_by_order_id = order.id;
-        giftCard.redeemed_at = new Date();
-      }
-      await giftCard.save();
-      await GiftCardTransaction.create({
-        gift_card_id: giftCard._id,
-        order_id:     order.id,
-        amount_used:  giftCardUsed,
+      const remaining = +(giftCard.balance - giftCardUsed).toFixed(2);
+      await prisma.giftCard.update({
+        where: { id: giftCard.id },
+        data: {
+          balance: remaining,
+          ...(remaining <= 0
+            ? { status: 'used', redeemed_by_order_id: order.id, redeemed_at: new Date() }
+            : {}),
+        },
+      });
+      await prisma.giftCardTransaction.create({
+        data: {
+          gift_card_id: giftCard.id,
+          order_id:     order.id,
+          amount_used:  giftCardUsed,
+        },
       });
     }
 
-    await LoyaltyTransaction.create({
-      user_id:     req.user.id,
-      order_id:    order.id,
-      type:        'earn',
-      points,
-      description: `Points for order #${order.order_number}`,
+    await prisma.loyaltyTransaction.create({
+      data: {
+        user_id:     req.user.id,
+        order_id:    order.id,
+        type:        'earn',
+        points,
+        description: `Points for order #${order.order_number}`,
+      },
     });
 
     // ── 12. Auto-create delivery record ────────────────────────────────────

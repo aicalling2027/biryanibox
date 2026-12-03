@@ -2,8 +2,7 @@ const express  = require('express');
 const router   = express.Router();
 const prisma = require('../config/prisma');
 const { withId, withIds, foldRelations } = require('../utils/serialize');
-// Notification is still Mongoose until its own phase; it is append-only here.
-const Notification = require('../models/Notification');
+const { notify, notifyMany } = require('../utils/notify');
 const { protect, authorize } = require('../middleware/auth');
 
 // Replaces the `.populate(...)` calls that used to decorate every delivery row.
@@ -42,7 +41,7 @@ const notifyRoles = async (roles, payload) => {
     select: { id: true },
   });
   if (!users.length) return;
-  await Notification.insertMany(users.map((u) => ({ user_id: u.id, ...payload })));
+  await notifyMany(users.map((u) => ({ user_id: u.id, ...payload })));
 };
 
 // GET /api/deliveries/geocode?q=ADDRESS — server-side Nominatim proxy
@@ -283,7 +282,7 @@ router.patch('/:id/dispatch', protect, authorize('waiter', 'manager', 'owner'), 
       });
     }
     if (delivery.driver_id) {
-      await Notification.create({
+      await notify({
         user_id: delivery.driver_id, type: 'delivery',
         title: '✅ Order Dispatched — Go Pickup!',
         message: `Order #${delivery.order?.order_number || ''} dispatched by ${req.user.name}. Head to restaurant now!`,

@@ -1,16 +1,38 @@
 const express = require('express');
 const router = express.Router();
-const ContactMessage = require('../models/ContactMessage');
-const Notification = require('../models/Notification');
+// Phase 6.3 Batch C: ContactMessage is a Postgres row now. User already was.
+// The public POST accepts a raw browser payload, so fields are picked explicitly —
+// Prisma throws on unknown keys where Mongoose silently dropped them.
 const prisma = require('../config/prisma');
-// ContactMessage and Notification are still Mongoose until their own phase.
-// User is not: the staff list is read from Postgres, where accounts now live.
+const { withId, withIds } = require('../utils/serialize');
+const { notifyMany } = require('../utils/notify');
 const { protect, authorize } = require('../middleware/auth');
+
+const isNotFound = (err) => err && err.code === 'P2025';
 
 // POST /api/contact
 router.post('/', async (req, res, next) => {
   try {
-    const msg = await ContactMessage.create(req.body);
+    const { name, email, date_requested, guest_count, message, status } = req.body;
+    if (!name || !email)
+      return res.status(400).json({ success: false, message: 'name and email are required' });
+
+    // Mongoose cast these string inputs for us; Prisma needs the real types.
+    const requested = date_requested ? new Date(date_requested) : null;
+    const guests = guest_count === undefined || guest_count === null || guest_count === ''
+      ? null
+      : Number(guest_count);
+
+    const msg = await prisma.contactMessage.create({
+      data: {
+        name,
+        email,
+        date_requested: requested && !Number.isNaN(requested.getTime()) ? requested : null,
+        guest_count: Number.isFinite(guests) ? Math.trunc(guests) : null,
+        message: message ?? null,
+        status: status || 'new',
+      },
+    });
 
     // Alert owners/managers in-app — there is no dedicated inbox screen yet,
     // so the notification bell is how staff learn about a new enquiry.
@@ -19,7 +41,7 @@ router.post('/', async (req, res, next) => {
       select: { id: true },
     });
     if (staff.length) {
-      await Notification.insertMany(staff.map(u => ({
+      await notifyMany(staff.map(u => ({
         user_id: u.id,
         type: 'contact',
         title: '✉️ New Contact Message',
@@ -27,7 +49,7 @@ router.post('/', async (req, res, next) => {
       })));
     }
 
-    res.status(201).json({ success: true, data: msg, message: 'Message received! We will contact you shortly.' });
+    res.status(201).json({ success: true, data: withId(msg), message: 'Message received! We will contact you shortly.' });
   } catch (err) { next(err); }
 });
 
@@ -35,27 +57,37 @@ router.post('/', async (req, res, next) => {
 router.get('/', protect, authorize('owner','manager'), async (req, res, next) => {
   try {
     const { status } = req.query;
-    const filter = status ? { status } : {};
-    const msgs = await ContactMessage.find(filter).sort({ created_at: -1 });
-    res.json({ success: true, count: msgs.length, data: msgs });
+    const msgs = await prisma.contactMessage.findMany({
+      where: status ? { status } : {},
+      orderBy: { created_at: 'desc' },
+    });
+    res.json({ success: true, count: msgs.length, data: withIds(msgs) });
   } catch (err) { next(err); }
 });
 
 // PATCH /api/contact/:id/status
 router.patch('/:id/status', protect, authorize('owner','manager'), async (req, res, next) => {
   try {
-    const msg = await ContactMessage.findByIdAndUpdate(
-      req.params.id, { status: req.body.status }, { new: true }
-    );
-    if (!msg) return res.status(404).json({ success: false, message: 'Message not found' });
-    res.json({ success: true, data: msg });
+    // findByIdAndUpdate() resolved to null when the id was gone; update() throws P2025.
+    let msg;
+    try {
+      msg = await prisma.contactMessage.update({
+        where: { id: req.params.id },
+        data: { status: req.body.status },
+      });
+    } catch (err) {
+      if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Message not found' });
+      throw err;
+    }
+    res.json({ success: true, data: withId(msg) });
   } catch (err) { next(err); }
 });
 
 // DELETE /api/contact/:id
 router.delete('/:id', protect, authorize('owner'), async (req, res, next) => {
   try {
-    await ContactMessage.findByIdAndDelete(req.params.id);
+    // findByIdAndDelete() never threw on a missing id, so deleteMany keeps that contract.
+    await prisma.contactMessage.deleteMany({ where: { id: req.params.id } });
     res.json({ success: true, message: 'Message deleted' });
   } catch (err) { next(err); }
 });

@@ -16,7 +16,7 @@ const pickAddressFields = (body = {}) => {
   return data;
 };
 
-// Ports the models/Address.js pre-save hook: address_line is denormalised from
+// Ports the old Mongoose Address schema pre-save hook: address_line is denormalised from
 // the structured fields, falling back to the client value then 'N/A'.
 const buildLine = (body) => {
   const parts = [body.street, body.city, body.state, body.pincode].filter(Boolean);

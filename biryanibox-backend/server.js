@@ -1,14 +1,12 @@
 const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
-const connectDB = require('./config/db');
 const errorHandler = require('./middleware/errorHandler');
 
 dotenv.config();
-connectDB();
 
-// Postgres (Supabase) via Prisma — runs alongside MongoDB during the migration.
-// Converted domains use this; unconverted routes still use Mongoose.
+// Postgres (Supabase) via Prisma is the only datastore since Phase 6.5 — the
+// MongoDB connection and every Mongoose model are gone.
 require('./config/prisma');
 
 const app = express();
@@ -90,11 +88,11 @@ app.listen(PORT, () => {
 
 // ── Background job: 24-hour catering event reminder ───────────────────────────
 function startCateringReminderJob() {
-  const CateringOrder = require('./models/CateringOrder');
-  // users lives in Postgres since Phase 1; querying the Mongo copy here meant
-  // staff hired after the migration never received a reminder.
+  // Phase 6.4: catering_orders is a Postgres table, so the hourly sweep is Prisma.
+  // users already was — querying the Mongo copy meant staff hired after the
+  // migration never received a reminder.
   const prisma        = require('./config/prisma');
-  const Notification  = require('./models/Notification');
+  const { notifyMany } = require('./utils/notify');
   const { Resend }    = require('resend');
 
   const resend = new Resend(process.env.RESEND_API_KEY);
@@ -114,10 +112,14 @@ function startCateringReminderJob() {
       const tomorrowStart = new Date(tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate(), 0, 0, 0);
       const tomorrowEnd   = new Date(tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate(), 23, 59, 59);
 
-      const events = await CateringOrder.find({
-        event_date: { $gte: tomorrowStart, $lte: tomorrowEnd },
-        status: { $in: ['pending', 'confirmed'] },
-        reminder_24h_sent: { $ne: true }, // guard: don't send twice
+      // $gte/$lte/$in/$ne map straight onto Prisma's gte/lte/in/not; the flag
+      // columns are non-nullable, so `not: true` matches Mongo's $ne: true.
+      const events = await prisma.cateringOrder.findMany({
+        where: {
+          event_date: { gte: tomorrowStart, lte: tomorrowEnd },
+          status: { in: ['pending', 'confirmed'] },
+          reminder_24h_sent: { not: true }, // guard: don't send twice
+        },
       });
 
       if (events.length === 0) return;
@@ -174,7 +176,7 @@ function startCateringReminderJob() {
           select: { id: true },
         });
         if (staff.length > 0) {
-          await Notification.insertMany(staff.map(u => ({
+          await notifyMany(staff.map(u => ({
             user_id: u.id,
             type: 'catering_reminder',
             title: `⚠️ Catering Tomorrow — ${eventType} (${guestCount} guests)`,
@@ -200,9 +202,13 @@ function startCateringReminderJob() {
           await sendEmail({ to: chef.email, subject: `👨‍🍳 Prep Alert: Catering Tomorrow — ${eventType} (${guestCount} guests)`, html: staffHtml });
         }
 
-        // Mark reminder sent so it doesn't re-fire
-        await CateringOrder.findByIdAndUpdate(event._id, { reminder_24h_sent: true });
-        console.log(`[CateringReminder] Sent 24h alert for event ${event._id} (${eventType}, ${dateLabel})`);
+        // Mark reminder sent so it doesn't re-fire. updateMany keeps
+        // findByIdAndUpdate()'s silent no-op if the row vanished mid-loop.
+        await prisma.cateringOrder.updateMany({
+          where: { id: event.id },
+          data: { reminder_24h_sent: true },
+        });
+        console.log(`[CateringReminder] Sent 24h alert for event ${event.id} (${eventType}, ${dateLabel})`);
       }
     } catch (err) {
       console.error('[CateringReminderJob] Error:', err.message);
@@ -217,9 +223,9 @@ function startCateringReminderJob() {
 }
 
 function startReservationJob() {
-  const Reservation     = require('./models/Reservation');
-  const RestaurantTable = require('./models/RestaurantTable');
-  const Notification    = require('./models/Notification');
+  // Phase 6.4: reservations + restaurant_tables are Postgres tables now, so the
+  // 5-minute sweep and its table/waiter lookups are Prisma queries.
+  const { notify, notifyMany } = require('./utils/notify');
   const prisma          = require('./config/prisma');
 
   const THIRTY_MIN = 30 * 60 * 1000;
@@ -230,9 +236,12 @@ function startReservationJob() {
       const windowEnd = new Date(now.getTime() + THIRTY_MIN); // 30 min from now
 
       // Find confirmed reservations NOT yet table-reserved, within the 30-min window
-      const upcoming = await Reservation.find({
-        status: 'confirmed',
-        table_reserved: { $ne: true }, // custom flag to avoid re-processing
+      // table_reserved is non-nullable (default false), so `not: true` is enough.
+      const upcoming = await prisma.reservation.findMany({
+        where: {
+          status: 'confirmed',
+          table_reserved: { not: true }, // custom flag to avoid re-processing
+        },
       });
 
       for (const res of upcoming) {
@@ -257,16 +266,20 @@ function startReservationJob() {
           if (res.table_assigned) {
             const tNum = parseInt(res.table_assigned);
             if (!isNaN(tNum)) {
-              await RestaurantTable.findOneAndUpdate(
-                { table_number: tNum },
-                { status: 'reserved' }
-              );
+              // updateMany mirrors findOneAndUpdate(): no row, no error.
+              await prisma.restaurantTable.updateMany({
+                where: { table_number: tNum },
+                data: { status: 'reserved' },
+              });
 
               // Find the waiter for this table and notify
-              const tableRec = await RestaurantTable.findOne({ table_number: tNum }).populate('waiter_id');
-              if (tableRec?.waiter_id) {
-                await Notification.create({
-                  user_id: tableRec.waiter_id._id,
+              const tableRec = await prisma.restaurantTable.findFirst({
+                where: { table_number: tNum },
+                include: { waiter: { select: { id: true } } },
+              });
+              if (tableRec?.waiter?.id) {
+                await notify({
+                  user_id: tableRec.waiter.id,
                   type: 'reservation',
                   title: '⏰ Table Reserved in 30 Minutes',
                   message: `Table ${res.table_assigned} is reserved for ${res.customer_name} at ${res.time} (${res.guests} guests). Please prepare the table.`,
@@ -277,7 +290,7 @@ function startReservationJob() {
                 where: { role: { in: ['owner', 'manager'] }, is_active: true },
                 select: { id: true },
               });
-              await Notification.insertMany(managers.map(u => ({
+              await notifyMany(managers.map(u => ({
                 user_id: u.id,
                 type: 'reservation',
                 title: '📅 Upcoming Reservation',
@@ -286,8 +299,11 @@ function startReservationJob() {
             }
           }
 
-          // Mark as processed so we don't re-fire
-          await Reservation.findByIdAndUpdate(res._id, { table_reserved: true });
+          // Mark as processed so we don't re-fire (same silent no-op as before).
+          await prisma.reservation.updateMany({
+            where: { id: res.id },
+            data: { table_reserved: true },
+          });
         }
       }
     } catch (err) {

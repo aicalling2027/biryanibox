@@ -1,8 +1,8 @@
 const jwt = require('jsonwebtoken');
 const prisma = require('../config/prisma');
 const { publicUser } = require('../utils/serialize');
-// shift_logs is not migrated yet (Phase 5) — this remains a Mongoose model.
-const ShiftLog = require('../models/ShiftLog');
+// Phase 6.3 Batch B: shift_logs moved to Postgres, so the check-in fallback
+// below reads the same rows POST /api/shifts/checkin writes.
 
 // Resolve the JWT subject against Postgres and shape it like the old Mongoose
 // document: `publicUser` drops password_hash (replacing `.select('-password_hash')`)
@@ -75,7 +75,10 @@ exports.requireCheckIn = async (req, res, next) => {
   // shifts opened before the flag was kept in sync — otherwise those users
   // would see "On Shift" in the UI yet get rejected by the API.
   try {
-    const active = await ShiftLog.findOne({ user_id: req.user._id, status: 'active' }).select('_id').lean();
+    const active = await prisma.shiftLog.findFirst({
+      where: { user_id: req.user.id, status: 'active' },
+      select: { id: true },
+    });
     if (active) {
       await prisma.user.update({
         where: { id: req.user.id },

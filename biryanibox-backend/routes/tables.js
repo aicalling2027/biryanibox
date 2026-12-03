@@ -1,10 +1,16 @@
 const express = require('express');
 const router  = express.Router();
-const RestaurantTable = require('../models/RestaurantTable');
 const prisma = require('../config/prisma');
-// RestaurantTable is still Mongoose until its own phase. User is not: the waiter
-// validation below used to query the stale Mongo copy of `users`.
+const { withIds, foldRelations } = require('../utils/serialize');
 const { protect, authorize } = require('../middleware/auth');
+
+// Phase 6: restaurant_tables lives in Postgres. User was already there, so the
+// waiter validation and populate() fallbacks below had been crossing databases.
+const WAITER_RELATION = { waiter_id: 'waiter' };
+const WAITER_FIELDS = { select: { id: true, name: true, email: true, phone: true } };
+
+// Prisma throws P2025 where findByIdAndUpdate answered null.
+const isNotFound = (err) => err && err.code === 'P2025';
 
 // ── Seed 9 tables on startup ───────────────────────────────────────────────
 // Zone map:
@@ -14,7 +20,7 @@ const { protect, authorize } = require('../middleware/auth');
 //   Waiter 4 → no tables (delivery/pickup orders only)
 async function seedTables() {
   try {
-    const count = await RestaurantTable.countDocuments({ is_active: true });
+    const count = await prisma.restaurantTable.count({ where: { is_active: true } });
     if (count >= 9) {
       console.log('[Tables] Tables already exist — skipping seed (waiter assignments preserved)');
       return;
@@ -32,7 +38,7 @@ async function seedTables() {
       { table_number: 8, label: 'Table 8', capacity: 12, type: 'vip',     status: 'available', is_active: true },
       { table_number: 9, label: 'Table 9', capacity: 8,  type: 'vip',     status: 'available', is_active: true },
     ];
-    await RestaurantTable.insertMany(tables);
+    await prisma.restaurantTable.createMany({ data: tables, skipDuplicates: true });
     console.log('[Tables] 9 tables seeded: Tables 1-9');
     console.log('[Tables] NOTE: Run utils/seed.js to assign waiters to their zones');
   } catch (err) {
@@ -44,47 +50,58 @@ seedTables();
 // ── GET /api/tables  — all tables with waiter ─────────────────────────────
 router.get('/', async (req, res, next) => {
   try {
-    const tables = await RestaurantTable.find({ is_active: true })
-      .populate('waiter_id', 'name email phone')
-      .sort({ table_number: 1 });
-    res.json({ success: true, count: tables.length, data: tables });
+    const tables = await prisma.restaurantTable.findMany({
+      where: { is_active: true },
+      include: { waiter: WAITER_FIELDS },
+      orderBy: { table_number: 'asc' },
+    });
+    const data = foldRelations(tables, WAITER_RELATION);
+    res.json({ success: true, count: data.length, data });
   } catch (err) { next(err); }
 });
 
 // ── GET /api/tables/available ──────────────────────────────────────────────
 router.get('/available', async (req, res, next) => {
   try {
-    const tables = await RestaurantTable.find({ is_active: true, status: 'available' })
-      .populate('waiter_id', 'name')
-      .sort({ table_number: 1 });
-    res.json({ success: true, count: tables.length, data: tables });
+    const tables = await prisma.restaurantTable.findMany({
+      where: { is_active: true, status: 'available' },
+      include: { waiter: { select: { id: true, name: true } } },
+      orderBy: { table_number: 'asc' },
+    });
+    const data = foldRelations(tables, WAITER_RELATION);
+    res.json({ success: true, count: data.length, data });
   } catch (err) { next(err); }
 });
 
 // ── GET /api/tables/my-tables  — waiter's own tables ─────────────────────
 router.get('/my-tables', protect, authorize('waiter'), async (req, res, next) => {
   try {
-    const tables = await RestaurantTable.find({ waiter_id: req.user._id, is_active: true })
-      .sort({ table_number: 1 });
-    res.json({ success: true, data: tables });
+    const tables = await prisma.restaurantTable.findMany({
+      where: { waiter_id: req.user.id, is_active: true },
+      orderBy: { table_number: 'asc' },
+    });
+    res.json({ success: true, data: withIds(tables) });
   } catch (err) { next(err); }
 });
 
 // ── GET /api/tables/waiter-zone/:waiterId  — zone info for a waiter ────
 router.get('/waiter-zone/:waiterId', protect, async (req, res, next) => {
   try {
-    const tables = await RestaurantTable.find({ waiter_id: req.params.waiterId, is_active: true })
-      .sort({ table_number: 1 });
-    const isDeliveryWaiter = tables.length === 0;
+    const tables = await prisma.restaurantTable.findMany({
+      where: { waiter_id: req.params.waiterId, is_active: true },
+      orderBy: { table_number: 'asc' },
+    });
+    const data = withIds(tables);
+    const isDeliveryWaiter = data.length === 0;
     res.json({
       success: true,
       data: {
-        tables,
-        tableNumbers: tables.map(t => t.table_number),
+        tables: data,
+        tableNumbers: data.map(t => t.table_number),
         isDeliveryWaiter,
         zoneLabel: isDeliveryWaiter
           ? 'Delivery & Pickup'
-          : tables.map(t => t.label).join(', '),
+          : data.map(t => t.label).join(', '),
       }
     });
   } catch (err) { next(err); }
@@ -100,13 +117,13 @@ router.post('/', protect, authorize('owner', 'manager'), async (req, res, next) 
     }
 
     // Check for duplicate label
-    const existingLabel = await RestaurantTable.findOne({ label: label.trim() });
+    const existingLabel = await prisma.restaurantTable.findFirst({ where: { label: label.trim() } });
     if (existingLabel) {
       return res.status(400).json({ success: false, message: `A table with label "${label.trim()}" already exists` });
     }
 
     // Auto-assign next table_number
-    const last = await RestaurantTable.findOne().sort({ table_number: -1 });
+    const last = await prisma.restaurantTable.findFirst({ orderBy: { table_number: 'desc' } });
     const nextNumber = last ? last.table_number + 1 : 1;
 
     // Validate waiter if provided
@@ -115,41 +132,48 @@ router.post('/', protect, authorize('owner', 'manager'), async (req, res, next) 
       if (!waiter) return res.status(400).json({ success: false, message: 'User is not a waiter' });
     }
 
-    const table = await RestaurantTable.create({
-      table_number: nextNumber,
-      label: label.trim(),
-      capacity: capacity || 4,
-      type: type || 'regular',
-      status: 'available',
-      waiter_id: waiter_id || null,
-      is_active: true,
+    const table = await prisma.restaurantTable.create({
+      data: {
+        table_number: nextNumber,
+        label: label.trim(),
+        capacity: capacity || 4,
+        type: type || 'regular',
+        status: 'available',
+        waiter_id: waiter_id || null,
+        is_active: true,
+      },
     });
 
-    const populated = await RestaurantTable.findById(table._id).populate('waiter_id', 'name email');
-    res.status(201).json({ success: true, data: populated });
+    const populated = await prisma.restaurantTable.findUnique({
+      where: { id: table.id },
+      include: { waiter: { select: { id: true, name: true, email: true } } },
+    });
+    res.status(201).json({ success: true, data: foldRelations(populated, WAITER_RELATION) });
   } catch (err) { next(err); }
 });
 
 // ── PATCH /api/tables/:id/status ──────────────────────────────────────────
 router.patch('/:id/status', protect, async (req, res, next) => {
   try {
-    const table = await RestaurantTable.findById(req.params.id);
+    const table = await prisma.restaurantTable.findUnique({ where: { id: req.params.id } });
     if (!table) return res.status(404).json({ success: false, message: 'Table not found' });
 
     // Waiters can only update their own tables
     if (req.user.role === 'waiter') {
-      if (!table.waiter_id || table.waiter_id.toString() !== req.user._id.toString()) {
+      if (!table.waiter_id || table.waiter_id !== req.user.id) {
         return res.status(403).json({ success: false, message: 'You can only update your assigned tables' });
       }
     }
 
-    const updated = await RestaurantTable.findByIdAndUpdate(
-      req.params.id,
-      { status: req.body.status },
-      { new: true }
-    );
-    res.json({ success: true, data: updated });
-  } catch (err) { next(err); }
+    const updated = await prisma.restaurantTable.update({
+      where: { id: req.params.id },
+      data: { status: req.body.status },
+    });
+    res.json({ success: true, data: withIds(updated) });
+  } catch (err) {
+    if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Table not found' });
+    next(err);
+  }
 });
 
 // ── PATCH /api/tables/:id/assign-waiter ──────────────────────────────────
@@ -160,14 +184,16 @@ router.patch('/:id/assign-waiter', protect, authorize('owner', 'manager'), async
       const waiter = await prisma.user.findFirst({ where: { id: waiter_id, role: 'waiter' }, select: { id: true } });
       if (!waiter) return res.status(400).json({ success: false, message: 'User is not a waiter' });
     }
-    const table = await RestaurantTable.findByIdAndUpdate(
-      req.params.id,
-      { waiter_id: waiter_id || null },
-      { new: true }
-    ).populate('waiter_id', 'name email');
-    if (!table) return res.status(404).json({ success: false, message: 'Table not found' });
-    res.json({ success: true, data: table });
-  } catch (err) { next(err); }
+    const table = await prisma.restaurantTable.update({
+      where: { id: req.params.id },
+      data: { waiter_id: waiter_id || null },
+      include: { waiter: { select: { id: true, name: true, email: true } } },
+    });
+    res.json({ success: true, data: foldRelations(table, WAITER_RELATION) });
+  } catch (err) {
+    if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Table not found' });
+    next(err);
+  }
 });
 
 // ── POST /api/tables/assign-waiters-bulk ─────────────────────────────────
@@ -195,12 +221,16 @@ router.post('/assign-waiters-bulk', protect, authorize('owner', 'manager'), asyn
       }
       const results = [];
       for (const num of tableNums) {
-        const t = await RestaurantTable.findOneAndUpdate(
-          { table_number: num },
-          { waiter_id: waiter_id || null },
-          { new: true }
-        ).populate('waiter_id', 'name email');
-        if (t) results.push(t);
+        try {
+          const t = await prisma.restaurantTable.update({
+            where: { table_number: num },
+            data: { waiter_id: waiter_id || null },
+            include: { waiter: { select: { id: true, name: true, email: true } } },
+          });
+          results.push(foldRelations(t, WAITER_RELATION));
+        } catch (err) {
+          if (!isNotFound(err)) throw err; // a missing table number is skipped, as before
+        }
       }
       return res.json({ success: true, data: results });
     }
@@ -210,12 +240,16 @@ router.post('/assign-waiters-bulk', protect, authorize('owner', 'manager'), asyn
       return res.status(400).json({ success: false, message: 'assignments array required' });
     const results = [];
     for (const a of assignments) {
-      const t = await RestaurantTable.findOneAndUpdate(
-        { table_number: a.table_number },
-        { waiter_id: a.waiter_id || null },
-        { new: true }
-      ).populate('waiter_id', 'name email');
-      if (t) results.push(t);
+      try {
+        const t = await prisma.restaurantTable.update({
+          where: { table_number: a.table_number },
+          data: { waiter_id: a.waiter_id || null },
+          include: { waiter: { select: { id: true, name: true, email: true } } },
+        });
+        results.push(foldRelations(t, WAITER_RELATION));
+      } catch (err) {
+        if (!isNotFound(err)) throw err;
+      }
     }
     res.json({ success: true, data: results });
   } catch (err) { next(err); }
@@ -236,12 +270,16 @@ router.patch('/assign-waiter-tables', protect, authorize('owner', 'manager'), as
     }
     const results = [];
     for (const id of table_ids) {
-      const t = await RestaurantTable.findByIdAndUpdate(
-        id,
-        { waiter_id: waiter_id || null },
-        { new: true }
-      ).populate('waiter_id', 'name email');
-      if (t) results.push(t);
+      try {
+        const t = await prisma.restaurantTable.update({
+          where: { id },
+          data: { waiter_id: waiter_id || null },
+          include: { waiter: { select: { id: true, name: true, email: true } } },
+        });
+        results.push(foldRelations(t, WAITER_RELATION));
+      } catch (err) {
+        if (!isNotFound(err)) throw err;
+      }
     }
     res.json({ success: true, data: results });
   } catch (err) { next(err); }
@@ -251,47 +289,59 @@ router.patch('/assign-waiter-tables', protect, authorize('owner', 'manager'), as
 router.put('/:id', protect, authorize('owner', 'manager'), async (req, res, next) => {
   try {
     const { label, capacity, type, waiter_id } = req.body;
-    const table = await RestaurantTable.findById(req.params.id);
+    const table = await prisma.restaurantTable.findUnique({ where: { id: req.params.id } });
     if (!table) return res.status(404).json({ success: false, message: 'Table not found' });
+
+    const data = {};
 
     if (label !== undefined) {
       const trimmed = String(label).trim();
       if (!trimmed) return res.status(400).json({ success: false, message: 'Table label is required' });
-      const clash = await RestaurantTable.findOne({ label: trimmed, _id: { $ne: table._id } });
+      const clash = await prisma.restaurantTable.findFirst({
+        where: { label: trimmed, id: { not: table.id } },
+      });
       if (clash) return res.status(400).json({ success: false, message: `A table with label "${trimmed}" already exists` });
-      table.label = trimmed;
+      data.label = trimmed;
     }
 
-    if (capacity !== undefined) table.capacity = Number(capacity) || table.capacity;
-    if (type) table.type = type;
+    if (capacity !== undefined) data.capacity = Number(capacity) || table.capacity;
+    if (type) data.type = type;
 
     if (waiter_id !== undefined) {
       if (waiter_id) {
         const waiter = await prisma.user.findFirst({ where: { id: waiter_id, role: 'waiter' }, select: { id: true } });
         if (!waiter) return res.status(400).json({ success: false, message: 'User is not a waiter' });
-        table.waiter_id = waiter_id;
+        data.waiter_id = waiter_id;
       } else {
-        table.waiter_id = null;
+        data.waiter_id = null;
       }
     }
 
-    await table.save();
-    const updated = await RestaurantTable.findById(table._id).populate('waiter_id', 'name email');
-    res.json({ success: true, data: updated });
-  } catch (err) { next(err); }
+    const updated = await prisma.restaurantTable.update({
+      where: { id: table.id },
+      data,
+      include: { waiter: { select: { id: true, name: true, email: true } } },
+    });
+    res.json({ success: true, data: foldRelations(updated, WAITER_RELATION) });
+  } catch (err) {
+    if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Table not found' });
+    next(err);
+  }
 });
 
 // ── DELETE /api/tables/:id ─────────────────────────────────────────────────
 router.delete('/:id', protect, authorize('owner'), async (req, res, next) => {
   try {
-    const table = await RestaurantTable.findByIdAndUpdate(
-      req.params.id,
-      { is_active: false },
-      { new: true }
-    );
+    const table = await prisma.restaurantTable.update({
+      where: { id: req.params.id },
+      data: { is_active: false },
+    });
     if (!table) return res.status(404).json({ success: false, message: 'Table not found' });
     res.json({ success: true, message: 'Table deactivated' });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Table not found' });
+    next(err);
+  }
 });
 
 module.exports = router;

@@ -1,10 +1,10 @@
 # Biryani Box — Backend API
 
-Complete Express.js + MongoDB backend for Biryani Box restaurant management system.
+Complete Express.js + PostgreSQL backend for Biryani Box restaurant management system.
 
 ## Tech Stack
 - Node.js + Express.js
-- MongoDB Atlas (Mongoose)
+- PostgreSQL (Supabase) via Prisma
 - JWT Authentication
 - bcryptjs for password hashing
 
@@ -18,15 +18,18 @@ npm install
 
 ### 2. Environment is already configured in `.env`
 ```
-MONGO_URI=mongodb+srv://...
 PORT=5000
+DATABASE_URL=postgresql://...   # Supabase pooler connection used by Prisma
+DIRECT_URL=postgresql://...     # direct connection used by migrations
 JWT_SECRET=biryanibox_super_secret_jwt_2026
 CLIENT_URL=http://localhost:5173
 ```
 
 ### 3. Seed the database
 ```bash
-node utils/seed.js
+# The seed truncates the demo tables, so it needs an explicit opt-in.
+# PowerShell: $env:SEED_ALLOW_DESTRUCTIVE='1'; node utils/seed.js
+SEED_ALLOW_DESTRUCTIVE=1 node utils/seed.js
 ```
 
 ### 4. Start the server
@@ -124,36 +127,13 @@ biryanibox-backend/
 ├── server.js              # Entry point
 ├── .env                   # Environment variables
 ├── package.json
-├── config/
-│   └── db.js              # MongoDB connection
+├── prisma/
+│   ├── schema.prisma      # 30 models — the only data layer since Phase 6.5
+│   └── migrations/        # SQL migrations (init_p1 ... phase6_remaining_domains)
 ├── middleware/
 │   ├── auth.js            # JWT protect + authorize
 │   └── errorHandler.js    # Global error handler
-├── models/                # 23 Mongoose models
-│   ├── User.js
-│   ├── MenuItem.js
-│   ├── Ingredient.js
-│   ├── MenuRecipe.js
-│   ├── Order.js
-│   ├── OrderItem.js
-│   ├── CartItem.js
-│   ├── Reservation.js
-│   ├── CateringOrder.js
-│   ├── GiftCard.js
-│   ├── GiftCardTransaction.js
-│   ├── Delivery.js
-│   ├── Address.js
-│   ├── RestaurantTable.js
-│   ├── Notification.js
-│   ├── ChefProfile.js
-│   ├── KitchenStation.js
-│   ├── ChefOrderAssignment.js
-│   ├── ChefShift.js
-│   ├── LoyaltyTier.js
-│   ├── LoyaltyTransaction.js
-│   ├── Review.js
-│   └── ContactMessage.js
-├── routes/                # 21 route files
+├── routes/                # 27 route files
 │   ├── auth.js
 │   ├── users.js
 │   ├── menu.js
@@ -176,5 +156,7 @@ biryanibox-backend/
 │   ├── contact.js
 │   └── dashboard.js
 └── utils/
-    └── seed.js            # Database seeder
+    ├── seed.js            # Postgres seeder (SEED_ALLOW_DESTRUCTIVE=1)
+    ├── serialize.js       # withId / withIds / foldRelations _id contract
+    └── notify.js
 ```

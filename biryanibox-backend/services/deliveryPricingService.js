@@ -7,11 +7,13 @@
  *
  * Exports:
  *   calculateDeliveryPrice(destination, orderValue, timeOverride?) → PricingResult
- *   getPricingConfig() → DeliveryPricing document
+ *   getPricingConfig() → DeliveryPricing row (Postgres)
  */
 
 const https           = require('https');
-const DeliveryPricing = require('../models/DeliveryPricing');
+// Phase 6.3 Batch C: the config row lives in Postgres now, so the engine reads it
+// through Prisma. checkout.js depends on this module, so it converted with the route.
+const prisma          = require('../config/prisma');
 
 // ── Restaurant anchor (Trenset Mall, Benz Circle, Vijayawada) ────────────────
 const RESTAURANT_LAT = parseFloat(process.env.RESTAURANT_LAT || '16.5077');
@@ -74,17 +76,30 @@ async function getDistanceFromGoogle(destStr) {
 
 // ── Load (or seed) pricing config ────────────────────────────────────────────
 async function getPricingConfig() {
-  let config = await DeliveryPricing.findOne({ is_active: true });
+  // findOne({is_active:true}) had no sort in Mongo either; findFirst keeps that.
+  let config = await prisma.deliveryPricing.findFirst({ where: { is_active: true } });
   if (!config) {
     console.log('[DeliveryPricing] Seeding default pricing config...');
-    config = await DeliveryPricing.create({ name: 'default' });
+    try {
+      config = await prisma.deliveryPricing.create({ data: { name: 'default' } });
+    } catch (err) {
+      // name is unique: a racing request (or an inactive 'default' row) already owns
+      // that key, so reactivate it rather than failing the caller's checkout.
+      if (err?.code !== 'P2002') throw err;
+      config = await prisma.deliveryPricing.update({
+        where: { name: 'default' },
+        data: { is_active: true },
+      });
+    }
   }
   return config;
 }
 
 // ── Time-condition helpers ────────────────────────────────────────────────────
 function isPeakHour(config, hour) {
-  return (config.peak_hours || []).some(p => hour >= p.start && hour < p.end);
+  // peak_hours is a jsonb column, so guard against a hand-edited non-array value.
+  const windows = Array.isArray(config.peak_hours) ? config.peak_hours : [];
+  return windows.some(p => hour >= p.start && hour < p.end);
 }
 
 function isLateNight(config, hour) {

@@ -1,15 +1,41 @@
 const express = require('express');
 const router  = express.Router();
-const Announcement = require('../models/Announcement');
 const { protect, authorize } = require('../middleware/auth');
-const Notification = require('../models/Notification');
+const { notifyMany } = require('../utils/notify');
 const jwt = require('jsonwebtoken');
 const { Resend } = require('resend');
 const prisma = require('../config/prisma');
-const { publicUser } = require('../utils/serialize');
-// Announcement and Notification are still Mongoose until their own phase.
-// User and MenuItem are not: both moved to Postgres in Phase 1, so the staff
-// fan-out and the offer-item name lookup were reading stale collections.
+const { publicUser, withId, withIds, foldRelations } = require('../utils/serialize');
+// Phase 6.3 Batch C: announcements live in Postgres too, so every query below is
+// Prisma. populate('created_by', 'name role') -> include + foldRelations.
+
+const CREATOR_CARD = { select: { id: true, name: true, role: true } };
+const SOURCE_RELATIONS = { created_by: 'createdBy' };
+const isNotFound = (err) => err && err.code === 'P2025';
+
+// Fields an announcement PUT may touch. Mongoose dropped unknown keys silently;
+// Prisma rejects them, and updated_at is @updatedAt so it can never be written.
+const UPDATABLE = [
+  'title', 'message', 'priority', 'target_roles', 'is_active',
+  'scheduled_date', 'is_scheduled', 'is_festival', 'festival_name',
+  'has_offer', 'offer_discount', 'offer_scope', 'offer_items',
+];
+const toUpdateData = (body) => {
+  const data = {};
+  for (const field of UPDATABLE) {
+    if (body[field] === undefined) continue;
+    if (field === 'scheduled_date') {
+      data[field] = body[field] ? new Date(body[field]) : null;
+    } else if (field === 'offer_discount') {
+      data[field] = Number(body[field]) || 0;
+    } else if (field === 'target_roles' || field === 'offer_items') {
+      data[field] = Array.isArray(body[field]) ? body[field].map(String) : [];
+    } else {
+      data[field] = body[field];
+    }
+  }
+  return data;
+};
 
 /* ── Email (Resend) ─────────────────────────────────────────────────────── */
 const resend = new Resend(process.env.RESEND_API_KEY);
@@ -53,7 +79,7 @@ const resolveOfferItems = async (announcements) => {
 
   // Return announcements with offer_items replaced by { id, name } objects
   return announcements.map(a => {
-    const obj = a.toObject ? a.toObject() : a;
+    const obj = { ...a };
     if (obj.has_offer && obj.offer_scope === 'selected' && Array.isArray(obj.offer_items)) {
       obj.offer_items = obj.offer_items.map(id => ({
         id,
@@ -67,37 +93,43 @@ const resolveOfferItems = async (announcements) => {
 // GET /api/announcements — public + authenticated customers see customer-targeted ones
 router.get('/', optionalAuth, async (req, res, next) => {
   try {
-    let filter = { is_active: true };
+    const where = { is_active: true };
 
     // Customers (logged in or not) always see 'customer' targeted announcements
     const role = req.user?.role || 'customer';
     // Show announcements targeting the user's role OR customer role (so owners/managers see customer ones too)
-    filter.target_roles = { $in: role === 'customer' ? ['customer'] : [role, 'customer'] };
+    // $in over a string[] column is Prisma's hasSome.
+    where.target_roles = { hasSome: role === 'customer' ? ['customer'] : [role, 'customer'] };
 
     // Only show scheduled announcements that have passed their date
-    filter.$or = [
+    where.OR = [
       { is_scheduled: false },
-      { is_scheduled: true, scheduled_date: { $lte: new Date() } },
+      { is_scheduled: true, scheduled_date: { lte: new Date() } },
     ];
 
-    const announcements = await Announcement.find(filter)
-      .populate('created_by', 'name role')
-      .sort({ created_at: -1 });
+    const announcements = await prisma.announcement.findMany({
+      where,
+      include: { createdBy: CREATOR_CARD },
+      orderBy: { created_at: 'desc' },
+    });
+    const folded = announcements.map(a => foldRelations(a, SOURCE_RELATIONS));
 
-    // Resolve offer_items (MenuItem ObjectIds) → { _id, name } objects
-    const resolved = await resolveOfferItems(announcements);
-    res.json({ success: true, data: resolved });
+    // Resolve offer_items (MenuItem ids) → { id, name } objects
+    const resolved = await resolveOfferItems(folded);
+    res.json({ success: true, data: withIds(resolved) });
   } catch (err) { next(err); }
 });
 
 // GET /api/announcements/all — owner/manager see everything
 router.get('/all', protect, authorize('owner', 'manager'), async (req, res, next) => {
   try {
-    const announcements = await Announcement.find()
-      .populate('created_by', 'name role')
-      .sort({ created_at: -1 });
-    const resolved = await resolveOfferItems(announcements);
-    res.json({ success: true, data: resolved });
+    const announcements = await prisma.announcement.findMany({
+      include: { createdBy: CREATOR_CARD },
+      orderBy: { created_at: 'desc' },
+    });
+    const folded = announcements.map(a => foldRelations(a, SOURCE_RELATIONS));
+    const resolved = await resolveOfferItems(folded);
+    res.json({ success: true, data: withIds(resolved) });
   } catch (err) { next(err); }
 });
 
@@ -112,12 +144,12 @@ router.post('/', protect, authorize('owner', 'manager'), async (req, res, next) 
     } = req.body;
 
     const roles = target_roles || ['customer'];
-    const announcement = await Announcement.create({
+    const announcement = await prisma.announcement.create({ data: {
       title, message,
       priority: priority || 'normal',
-      target_roles: roles,
+      target_roles: roles.map(String),
       is_active: true,
-      created_by: req.user._id,
+      created_by: req.user.id,
       is_scheduled: !!is_scheduled,
       scheduled_date: is_scheduled && scheduled_date ? new Date(scheduled_date) : null,
       is_festival: !!is_festival,
@@ -125,8 +157,8 @@ router.post('/', protect, authorize('owner', 'manager'), async (req, res, next) 
       has_offer: !!has_offer,
       offer_discount: has_offer ? Number(offer_discount) || 0 : 0,
       offer_scope: offer_scope || 'all',
-      offer_items: has_offer ? (offer_items || []) : [],
-    });
+      offer_items: has_offer ? (offer_items || []).map(String) : [],
+    } });
 
     // ── Send notifications to target staff roles immediately (non-scheduled) ─
     if (!is_scheduled) {
@@ -142,7 +174,7 @@ router.post('/', protect, authorize('owner', 'manager'), async (req, res, next) 
           select: { id: true },
         });
         if (staffTargets.length > 0) {
-          await Notification.insertMany(staffTargets.map(u => ({
+          await notifyMany(staffTargets.map(u => ({
             user_id: u.id, type: 'announcement', title: notifTitle, message: notifMsg,
           })));
         }
@@ -154,7 +186,7 @@ router.post('/', protect, authorize('owner', 'manager'), async (req, res, next) 
           select: { id: true },
         });
         if (admins.length > 0) {
-          await Notification.insertMany(admins.map(u => ({
+          await notifyMany(admins.map(u => ({
             user_id: u.id, type: 'announcement',
             title: `📢 Customer Announcement: ${title}`,
             message: `Posted to customers: "${message.slice(0, 80)}${message.length > 80 ? '…' : ''}"`,
@@ -216,23 +248,33 @@ router.post('/', protect, authorize('owner', 'manager'), async (req, res, next) 
       }
     }
 
-    res.status(201).json({ success: true, data: announcement });
+    res.status(201).json({ success: true, data: withId(announcement) });
   } catch (err) { next(err); }
 });
 
 // PUT /api/announcements/:id
 router.put('/:id', protect, authorize('owner', 'manager'), async (req, res, next) => {
   try {
-    const announcement = await Announcement.findByIdAndUpdate(req.params.id, req.body, { new: true });
-    if (!announcement) return res.status(404).json({ success: false, message: 'Announcement not found' });
-    res.json({ success: true, data: announcement });
+    // findByIdAndUpdate() resolved to null for a missing id; update() throws P2025.
+    let announcement;
+    try {
+      announcement = await prisma.announcement.update({
+        where: { id: req.params.id },
+        data: toUpdateData(req.body),
+      });
+    } catch (err) {
+      if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Announcement not found' });
+      throw err;
+    }
+    res.json({ success: true, data: withId(announcement) });
   } catch (err) { next(err); }
 });
 
 // DELETE /api/announcements/:id
 router.delete('/:id', protect, authorize('owner', 'manager'), async (req, res, next) => {
   try {
-    await Announcement.findByIdAndDelete(req.params.id);
+    // findByIdAndDelete() was a silent no-op on a missing id; deleteMany matches that.
+    await prisma.announcement.deleteMany({ where: { id: req.params.id } });
     res.json({ success: true, message: 'Announcement deleted' });
   } catch (err) { next(err); }
 });

@@ -301,7 +301,7 @@ async function staffPerformance() {
 // ── Inventory alerts ─────────────────────────────────────────────────────────
 // The one query Prisma's API genuinely cannot express: a comparison between two
 // columns of the same row. `reorder_lead_days` was in the old .select() but never
-// existed on models/Ingredient.js, so Mongoose omitted it from the JSON; it is
+// existed on the old Mongoose Ingredient schema, so Mongoose omitted it from the JSON; it is
 // likewise absent rather than null here.
 async function inventoryAlerts() {
   const lowMenuItems = await prisma.$queryRaw`

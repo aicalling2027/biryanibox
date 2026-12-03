@@ -1,11 +1,10 @@
 const express = require('express');
 const router = express.Router();
 const prisma = require('../config/prisma');
-// loyalty_transactions is not migrated yet (Phase 5) — this remains a Mongoose model.
-const LoyaltyTransaction = require('../models/LoyaltyTransaction');
+// Phase 6.3 Batch B: loyalty_transactions moved to Postgres.
 const { protect, authorize } = require('../middleware/auth');
 const { hashPassword, matchPassword, resolveNameFields } = require('../services/userService');
-const { withId } = require('../utils/serialize');
+const { withId, withIds } = require('../utils/serialize');
 
 // All non-customer, non-owner staff roles a manager/owner can create
 const SUPPORT_ROLES = ['servant', 'helper', 'cleaner', 'security'];
@@ -275,7 +274,11 @@ router.get('/:id/loyalty', protect, async (req, res, next) => {
     });
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
 
-    const transactions = await LoyaltyTransaction.find({ user_id: req.params.id }).sort({ created_at: -1 }).limit(20);
+    const transactions = withIds(await prisma.loyaltyTransaction.findMany({
+      where: { user_id: req.params.id },
+      orderBy: { created_at: 'desc' },
+      take: 20,
+    }));
     res.json({ success: true, data: { points: user.loyalty_points, transactions } });
   } catch (err) { next(err); }
 });
@@ -295,7 +298,7 @@ router.patch('/:id/loyalty', protect, authorize('owner', 'manager'), async (req,
       select: { id: true, loyalty_points: true },
     });
 
-    await LoyaltyTransaction.create({ user_id: req.params.id, type: 'adjust', points, description });
+    await prisma.loyaltyTransaction.create({ data: { user_id: req.params.id, type: 'adjust', points, description } });
     res.json({ success: true, data: withId(user) });
   } catch (err) { next(err); }
 });

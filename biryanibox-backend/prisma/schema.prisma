@@ -31,7 +31,7 @@ datasource db {
 model User {
   id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
 
-  // Name fields — full name + split first/last (see models/User.js pre-save hook)
+  // Name fields — full name + split first/last (see the old Mongoose User schema pre-save hook)
   name       String
   first_name String?
   last_name  String?
@@ -109,6 +109,31 @@ model User {
   deliveriesAsCustomer Delivery[] @relation("DeliveryCustomer")
   deliveriesDispatched Delivery[] @relation("DeliveryDispatchedBy")
 
+  notifications Notification[]
+  reviews       Review[]
+
+  // Feedback tracks an owner reply and a manager reply separately, so the same
+  // user can appear in five different roles on one row.
+  feedbacksAsCustomer       Feedback[] @relation("FeedbackCustomer")
+  feedbacksReadBy           Feedback[] @relation("FeedbackReadBy")
+  feedbacksOwnerRepliedBy   Feedback[] @relation("FeedbackOwnerRepliedBy")
+  feedbacksManagerRepliedBy Feedback[] @relation("FeedbackManagerRepliedBy")
+  feedbacksManagerReadBy    Feedback[] @relation("FeedbackManagerReadBy")
+
+  // Phase 6 — the last domains to leave Mongo.
+  chefProfile          ChefProfile?
+  chefAssignments      ChefOrderAssignment[]
+  chefShifts           ChefShift[]
+  shiftLogs            ShiftLog[]
+  leaves               Leave[]               @relation("LeaveRequester")
+  leavesApproved       Leave[]               @relation("LeaveApprover")
+  announcements        Announcement[]
+  budgetEntries        BudgetEntry[]
+  wasteLogs            WasteLog[]
+  loyaltyTransactions  LoyaltyTransaction[]
+  giftCardsSent        GiftCard[]
+  tables               RestaurantTable[]
+
   @@map("users")
 }
 
@@ -135,6 +160,8 @@ model MenuItem {
   orderItems OrderItem[]
   cartItems  CartItem[]
   recipes    MenuRecipe[]
+  reviews    Review[]
+  wasteLogs  WasteLog[]
 
   // Replaces the Mongo text index on name+description for sorted menu listings
   @@index([category, name])
@@ -186,7 +213,7 @@ model Order {
   confirmation_expires_at  DateTime?
   order_type               String    @default("dine-in")
   payment_method           String?
-  // NB: spelled `spiceness` in models/Order.js — kept verbatim so the JSON
+  // NB: spelled `spiceness` in the old Mongoose Order schema — kept verbatim so the JSON
   // contract stays byte-identical for the frontend.
   spiceness                String    @default("medium")
   rating                   Int?
@@ -225,10 +252,17 @@ model Order {
   servedBy User? @relation("OrderServedBy", fields: [served_by], references: [id], onDelete: SetNull)
 
   items OrderItem[]
+  reviews   Review[]
+  feedbacks Feedback[]
 
   // One delivery per order (unique in Mongo). Cascade because a delivery row
   // without its order has no meaning, and Mongo left it dangling on delete.
   delivery Delivery?
+  chefAssignments      ChefOrderAssignment[]
+  loyaltyTransactions  LoyaltyTransaction[]
+  giftCardTransactions GiftCardTransaction[]
+  giftCardsRedeemed    GiftCard[]
+
   @@index([customer_id])
   @@index([status])
   @@index([created_at])
@@ -280,7 +314,7 @@ model Address {
   state   String?
   pincode String?
   // Legacy denormalised field, built from the structured fields on write
-  // (see models/Address.js pre-save hook)
+  // (see the old Mongoose Address schema pre-save hook)
   address_line String?
 
   type       String  @default("home")
@@ -327,7 +361,8 @@ model Ingredient {
   created_at DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
-  recipes MenuRecipe[]
+  recipes   MenuRecipe[]
+  wasteLogs WasteLog[]
 
   @@map("ingredients")
 }
@@ -404,4 +439,609 @@ model Delivery {
   @@index([status])
   @@index([driver_id])
   @@map("deliveries")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Phase 5b — feedback, reviews, notifications
+//
+// These three were the last routes that fanned out to `User`, which is what
+// made a half-migrated domain dangerous: a route could read a user from Mongo
+// while auth read the same user from Postgres.
+//
+// Timestamp columns follow each Mongoose schema literally:
+//   - Feedback declares { createdAt: 'created_at', updatedAt: 'updated_at' }
+//   - Review and Notification declare { createdAt: 'created_at' } only, so
+//     Mongoose still wrote `updatedAt` under its default name.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Notification {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  // Required in Mongo, so NOT NULL here. Cascade rather than SetNull: a
+  // notification without a recipient was previously invisible anyway, because
+  // every query filters on user_id.
+  user_id String
+  type    String @default("info") @db.VarChar(50)
+  title   String @db.VarChar(150)
+  message String
+  is_read Boolean @default(false)
+
+  created_at DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  // The inbox query is always (user_id, is_read) or (user_id, created_at desc).
+  @@index([user_id, is_read])
+  @@index([user_id, created_at])
+  @@map("notifications")
+}
+
+model Review {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  user_id       String?
+  menu_item_id  String?
+  order_id      String?
+  rating        Int
+  review_text   String?
+  reviewer_name String? @db.VarChar(100)
+  reviewer_role String? @db.VarChar(80)
+  is_featured   Boolean @default(false)
+
+  created_at DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  // SetNull mirrors populate: a review whose author or dish was deleted still
+  // resolved to null rather than disappearing.
+  user     User?     @relation(fields: [user_id], references: [id], onDelete: SetNull)
+  menuItem MenuItem? @relation(fields: [menu_item_id], references: [id], onDelete: SetNull)
+  order    Order?    @relation(fields: [order_id], references: [id], onDelete: SetNull)
+
+  @@index([menu_item_id])
+  @@index([is_featured])
+  @@map("reviews")
+}
+
+model Feedback {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  customer_id    String?
+  customer_name  String? @default("Anonymous") @db.VarChar(100)
+  // Mongoose declared { lowercase: true } — a setter, not a constraint. Routes
+  // must lowercase explicitly, exactly as with User.email.
+  customer_email String
+  mobile_number  String? @db.VarChar(20)
+  order_id       String?
+  rating         Int
+  message        String?
+  suggestion     String?
+  // Mongoose enum: food | service | ambience | delivery | general. Stored as
+  // String for the same reason roles are — a narrow enum outlaws legacy rows.
+  category       String  @default("general") @db.VarChar(20)
+
+  // ── Owner read/reply tracking ──
+  is_read           Boolean   @default(false)
+  read_by           String?
+  read_at           DateTime?
+  owner_reply       String?
+  owner_replied_by  String?
+  owner_replied_at  DateTime?
+  reply_sent_email  Boolean   @default(false)
+
+  // ── Manager read/reply tracking (deliberately separate from owner) ──
+  manager_is_read           Boolean   @default(false)
+  manager_read_by           String?
+  manager_read_at           DateTime?
+  manager_reply             String?
+  manager_replied_by        String?
+  manager_replied_at        DateTime?
+  manager_reply_sent_email  Boolean   @default(false)
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  customer         User?  @relation("FeedbackCustomer", fields: [customer_id], references: [id], onDelete: SetNull)
+  order            Order? @relation(fields: [order_id], references: [id], onDelete: SetNull)
+  readBy           User?  @relation("FeedbackReadBy", fields: [read_by], references: [id], onDelete: SetNull)
+  ownerRepliedBy   User?  @relation("FeedbackOwnerRepliedBy", fields: [owner_replied_by], references: [id], onDelete: SetNull)
+  managerRepliedBy User?  @relation("FeedbackManagerRepliedBy", fields: [manager_replied_by], references: [id], onDelete: SetNull)
+  managerReadBy    User?  @relation("FeedbackManagerReadBy", fields: [manager_read_by], references: [id], onDelete: SetNull)
+
+  @@index([created_at])
+  @@index([category])
+  @@map("feedbacks")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Phase 6 — the remaining Mongo domains.
+//
+// Batch A (front-of-house): Reservation, RestaurantTable, CateringOrder.
+// Batch B (staff/loyalty/money): LoyaltyTier, LoyaltyTransaction, GiftCard,
+//   GiftCardTransaction, ChefProfile, ChefOrderAssignment, ChefShift,
+//   KitchenStation, ShiftLog.
+// Batch C (back-office): Leave, Announcement, ContactMessage, BudgetEntry,
+//   WasteLog, DeliveryPricing.
+//
+// Same rules as Phases 1-5: snake_case columns, String instead of enums, and the
+// 24-char hex @default so a Prisma-created row is indistinguishable from a
+// migrated ObjectId while Mongoose still runs alongside.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Reservation {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  customer_name String @db.VarChar(100)
+  email         String?
+  phone         String?
+
+  // `date` is a DateTime but `time` is a plain string ("7:30 PM") in Mongo —
+  // server.js parses it back out for the 30-minute auto-reserve job.
+  date  DateTime
+  time  String
+  guests Int
+  notes  String?
+
+  // pending | confirmed | cancelled
+  status          String  @default("pending")
+  table_assigned  String?
+  // Set true when the 30-min auto-reserve job fires, so it does not re-fire.
+  table_reserved  Boolean @default(false)
+  quotation_message String?
+
+  created_at DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([status])
+  @@index([date])
+  @@map("reservations")
+}
+
+model RestaurantTable {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  table_number Int    @unique
+  label        String @unique @db.VarChar(30)
+  capacity     Int    @default(4)
+
+  // regular | vip | outdoor
+  type String @default("regular")
+  // available | occupied | reserved | not_available
+  status String @default("available")
+
+  waiter_id String?
+  is_active Boolean @default(true)
+
+  // No timestamps in the old Mongoose RestaurantTable schema — do not add any.
+  waiter User? @relation(fields: [waiter_id], references: [id], onDelete: SetNull)
+
+  @@index([waiter_id])
+  @@index([status])
+  @@map("restaurant_tables")
+}
+
+model CateringOrder {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  customer_name String
+  email         String?
+  phone         String?
+  event_type    String?
+  event_date    DateTime
+  delivery_time String?
+  guest_count   Int
+  venue         String?
+
+  // Mongo stored an array of strings; the reminder job joins it for the email.
+  menu_items     String[] @default([])
+  menu_selection String?
+  package_id     String?
+
+  quote_value Float?
+  budget      Float?
+  total_price Float?
+
+  // pending | confirmed | cancelled | completed
+  status String @default("pending")
+  notes  String?
+  // Guard flag for the hourly 24-hour reminder job in server.js.
+  reminder_24h_sent Boolean @default(false)
+
+  created_at DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([status])
+  @@index([event_date])
+  @@map("catering_orders")
+}
+
+model LoyaltyTier {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  // Bronze | Silver | Gold | Platinum
+  name             String @unique
+  min_points       Int
+  max_points       Int?
+  discount_percent Float  @default(0)
+  perks            String[] @default([])
+
+  // No timestamps in the old Mongoose LoyaltyTier schema.
+  @@map("loyalty_tiers")
+}
+
+model LoyaltyTransaction {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  user_id String
+  order_id String?
+
+  // earn | redeem | expire | adjust
+  type        String
+  points      Int
+  description String? @db.VarChar(200)
+
+  created_at DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  // Cascade mirrors Notification: every query filters on user_id, so a row
+  // without its user was already invisible before the migration.
+  user  User   @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  order Order? @relation(fields: [order_id], references: [id], onDelete: SetNull)
+
+  @@index([user_id, created_at])
+  @@index([order_id])
+  @@map("loyalty_transactions")
+}
+
+model GiftCard {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  code         String @unique
+  denomination Float
+  balance      Float
+
+  sender_name   String?
+  // Mongoose declared { lowercase: true } — a setter, not a constraint.
+  sender_email  String?
+  sent_by_user_id String?
+
+  receiver_name  String?
+  receiver_email String?
+
+  // Legacy fields kept for backward compatibility (read by the frontend).
+  purchased_by      String?
+  recipient_name    String?
+  recipient_contact String?
+
+  // email | sms
+  delivery_method String @default("email")
+  // active | used | expired
+  status String @default("active")
+
+  expiry_date DateTime?
+  email_sent  Boolean   @default(false)
+
+  // One-time use enforcement.
+  redeemed_by_order_id String?
+  redeemed_at          DateTime?
+
+  created_at DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  sentBy     User?  @relation(fields: [sent_by_user_id], references: [id], onDelete: SetNull)
+  redeemedByOrder Order? @relation(fields: [redeemed_by_order_id], references: [id], onDelete: SetNull)
+
+  transactions GiftCardTransaction[]
+
+  @@index([status])
+  @@index([sent_by_user_id])
+  @@map("gift_cards")
+}
+
+model GiftCardTransaction {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  gift_card_id String
+  order_id     String?
+  amount_used  Float
+  used_at      DateTime @default(now())
+
+  // No timestamps in the old Mongoose GiftCardTransaction schema.
+  giftCard GiftCard @relation(fields: [gift_card_id], references: [id], onDelete: Cascade)
+  order    Order?   @relation(fields: [order_id], references: [id], onDelete: SetNull)
+
+  @@index([gift_card_id])
+  @@map("gift_card_transactions")
+}
+
+model ChefProfile {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  user_id String @unique
+
+  specialization   String?
+  station_id       String?
+  experience_years Int     @default(0)
+
+  // active | off-duty | on-break
+  status             String @default("active")
+  orders_completed   Int    @default(0)
+  avg_prep_time_mins Float  @default(0)
+  rating             Float  @default(0)
+
+  created_at DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  user    User            @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  station KitchenStation? @relation(fields: [station_id], references: [id], onDelete: SetNull)
+
+  @@map("chef_profiles")
+}
+
+model ChefOrderAssignment {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  order_id   String
+  chef_id    String
+  station_id String?
+
+  // queued | cooking | done
+  status       String    @default("queued")
+  assigned_at  DateTime  @default(now())
+  started_at   DateTime?
+  completed_at DateTime?
+
+  // No timestamps in the old Mongoose ChefOrderAssignment schema.
+  order   Order         @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  chef    User          @relation(fields: [chef_id], references: [id], onDelete: Cascade)
+  station KitchenStation? @relation(fields: [station_id], references: [id], onDelete: SetNull)
+
+  // orders.js looks up (order_id, chef_id) and kitchen.js sweeps (status).
+  @@index([order_id, chef_id])
+  @@index([chef_id, status])
+  @@map("chef_order_assignments")
+}
+
+model ChefShift {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  chef_id    String
+  date       DateTime
+  start_time String
+  end_time   String
+  station_id String?
+  notes      String?
+
+  // No timestamps in the old Mongoose ChefShift schema.
+  chef    User          @relation(fields: [chef_id], references: [id], onDelete: Cascade)
+  station KitchenStation? @relation(fields: [station_id], references: [id], onDelete: SetNull)
+
+  @@index([chef_id, date])
+  @@map("chef_shifts")
+}
+
+model KitchenStation {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  name               String @unique @db.VarChar(80)
+  handles_categories String[] @default([])
+  capacity           Int    @default(5)
+  is_active          Boolean @default(true)
+
+  // No timestamps in the old Mongoose KitchenStation schema.
+  chefProfiles     ChefProfile[]
+  chefAssignments  ChefOrderAssignment[]
+  chefShifts       ChefShift[]
+
+  @@map("kitchen_stations")
+}
+
+model ShiftLog {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  user_id String
+  role    String?
+
+  check_in  DateTime?
+  check_out DateTime?
+  // YYYY-MM-DD, stored as a string exactly as Mongo did.
+  date             String?
+  duration_minutes Int?
+  notes            String? @db.VarChar(300)
+
+  // active | completed
+  status String @default("active")
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  // middleware/auth.js and every /api/shifts route query (user_id, status).
+  @@index([user_id, status])
+  @@map("shift_logs")
+}
+
+model Leave {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  user_id String
+  // waiter | chef | manager | owner
+  role String
+  // sick | casual | emergency | annual | unpaid
+  leave_type String @default("casual")
+
+  from_date DateTime
+  to_date   DateTime
+  days      Int
+  reason    String @db.VarChar(500)
+
+  // pending | approved | rejected
+  status      String    @default("pending")
+  approved_by String?
+  approved_at DateTime?
+  remarks     String?   @db.VarChar(300)
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  user       User  @relation("LeaveRequester", fields: [user_id], references: [id], onDelete: Cascade)
+  approvedBy User? @relation("LeaveApprover", fields: [approved_by], references: [id], onDelete: SetNull)
+
+  @@index([user_id])
+  @@index([status])
+  @@map("leaves")
+}
+
+model Announcement {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  title   String @db.VarChar(200)
+  message String @db.VarChar(2000)
+
+  // low | normal | high | urgent
+  priority     String   @default("normal")
+  target_roles String[] @default([])
+  is_active    Boolean  @default(true)
+
+  created_by String?
+
+  // Scheduling
+  scheduled_date DateTime?
+  is_scheduled   Boolean   @default(false)
+
+  // Festival
+  is_festival   Boolean @default(false)
+  festival_name String  @default("")
+
+  // Offer / discount
+  has_offer      Boolean @default(false)
+  offer_discount Float   @default(0)
+  // all | selected
+  offer_scope    String  @default("all")
+  // Menu item ids, or ["ALL"]
+  offer_items    String[] @default([])
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  createdBy User? @relation(fields: [created_by], references: [id], onDelete: SetNull)
+
+  @@index([is_active])
+  @@map("announcements")
+}
+
+model ContactMessage {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  name           String  @db.VarChar(100)
+  email          String
+  date_requested DateTime?
+  guest_count    Int?
+  message        String?
+
+  // new | read | replied
+  status String @default("new")
+
+  created_at DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([status])
+  @@map("contact_messages")
+}
+
+model BudgetEntry {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  title  String @db.VarChar(200)
+  amount Float
+
+  // rent | salary | utilities | supplies | marketing | maintenance | equipment | other
+  category String @default("other")
+  // expense | income
+  entry_type String
+  // daily | weekly | monthly | yearly | one-time
+  period String @default("one-time")
+
+  date       DateTime @default(now())
+  created_by String?
+  notes      String?  @db.VarChar(500)
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  createdBy User? @relation(fields: [created_by], references: [id], onDelete: SetNull)
+
+  @@index([date])
+  @@index([entry_type])
+  @@map("budget_entries")
+}
+
+model WasteLog {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  ingredient_id String?
+  menu_item_id  String?
+  // ingredient | menu_item
+  item_type     String  @default("ingredient")
+
+  item_name        String
+  quantity_wasted  Float
+  unit             String? @db.VarChar(20)
+  unit_cost_at_time Float  @default(0)
+  total_loss       Float  @default(0)
+
+  // spoilage | overcooking | expiry | spillage | quality_reject | other
+  reason String  @default("spoilage")
+  notes  String? @db.VarChar(500)
+
+  logged_by String?
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  ingredient Ingredient? @relation(fields: [ingredient_id], references: [id], onDelete: SetNull)
+  menuItem   MenuItem?   @relation(fields: [menu_item_id], references: [id], onDelete: SetNull)
+  loggedBy   User?       @relation(fields: [logged_by], references: [id], onDelete: SetNull)
+
+  @@index([item_type])
+  @@index([created_at])
+  @@map("waste_logs")
+}
+
+model DeliveryPricing {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  name      String  @unique @default("default")
+  is_active Boolean @default(true)
+
+  // ── Base pricing ──
+  base_price      Float @default(30)
+  base_km         Float @default(3)
+  per_km_rate     Float @default(10)
+  max_delivery_km Float @default(15)
+
+  // ── Time-based surcharges ──
+  peak_hour_charge Float @default(20)
+  // Embedded subdocument array in Mongo ([{start,end}], _id:false) -> jsonb.
+  // Nothing filters on a single window in SQL, so a join table would add cost.
+  peak_hours       Json  @default("[{\"start\":12,\"end\":14},{\"start\":19,\"end\":21}]")
+  late_night_charge Float @default(15)
+  late_night_start  Int   @default(22)
+  late_night_end    Int   @default(6)
+
+  // ── Order-value conditions ──
+  small_order_fee        Float @default(20)
+  small_order_threshold  Float @default(199)
+  free_delivery_threshold Float @default(599)
+
+  // ── Surge pricing (future-ready) ──
+  surge_multiplier Float   @default(1.0)
+  surge_active     Boolean @default(false)
+
+  // Mongoose declared timestamps: true -> createdAt/updatedAt, NOT snake_case.
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("delivery_pricings")
 }

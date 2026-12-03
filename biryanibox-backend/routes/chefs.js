@@ -1,16 +1,24 @@
 const express = require('express');
 const router = express.Router();
 const prisma = require('../config/prisma');
-const { publicUser } = require('../utils/serialize');
+const { publicUser, withId, foldRelations } = require('../utils/serialize');
 const { hashPassword, resolveNameFields } = require('../services/userService');
-// ChefProfile, ChefOrderAssignment and ChefShift are still Mongoose until their
-// own phase. User is not: `users` moved to Postgres in Phase 1, so every write
-// here has to land in Postgres or the account cannot sign in — auth.js reads
-// the Postgres row.
-const ChefProfile = require('../models/ChefProfile');
-const ChefOrderAssignment = require('../models/ChefOrderAssignment');
-const ChefShift = require('../models/ChefShift');
+// Phase 6.3 Batch B: ChefProfile / ChefOrderAssignment / ChefShift moved to
+// Postgres. User moved in Phase 1 — every write here must land in Postgres or
+// the account cannot sign in, because auth.js reads the Postgres row.
 const { protect, authorize } = require('../middleware/auth');
+
+// Projections replacing the Mongoose `.populate('field', 'name ...')` calls.
+const USER_CARD = { select: { id: true, name: true, email: true, phone: true, avatar_url: true, is_active: true } };
+const USER_CARD_SHORT = { select: { id: true, name: true, email: true, phone: true, avatar_url: true } };
+const SOURCE_RELATIONS = { user_id: 'user', station_id: 'station' };
+
+// order_id used to be a Mongoose ref to an unreliable Order document; Prisma
+// returns the row, so this projection keeps the fields the kitchen UI reads.
+const ASSIGNMENT_ORDER = { select: { id: true, order_number: true, table_number: true, total: true, status: true } };
+
+// Prisma throws P2025 where findOneAndUpdate answered null.
+const isNotFound = (err) => err && err.code === 'P2025';
 
 // GET /api/chefs
 router.get('/', protect, async (req, res, next) => {
@@ -18,9 +26,13 @@ router.get('/', protect, async (req, res, next) => {
     const { status } = req.query;
     const profileFilter = {};
     if (status) profileFilter.status = status;
-    const profiles = await ChefProfile.find(profileFilter)
-      .populate('user_id', 'name email phone avatar_url is_active')
-      .populate('station_id', 'name');
+    const profiles = foldRelations(
+      await prisma.chefProfile.findMany({
+        where: profileFilter,
+        include: { user: USER_CARD, station: { select: { id: true, name: true } } },
+      }),
+      SOURCE_RELATIONS,
+    );
     res.json({ success: true, count: profiles.length, data: profiles });
   } catch (err) { next(err); }
 });
@@ -28,11 +40,12 @@ router.get('/', protect, async (req, res, next) => {
 // GET /api/chefs/:id
 router.get('/:id', protect, async (req, res, next) => {
   try {
-    const profile = await ChefProfile.findOne({ user_id: req.params.id })
-      .populate('user_id', 'name email phone avatar_url')
-      .populate('station_id', 'name capacity');
+    const profile = await prisma.chefProfile.findUnique({
+      where: { user_id: req.params.id },
+      include: { user: USER_CARD_SHORT, station: { select: { id: true, name: true, capacity: true } } },
+    });
     if (!profile) return res.status(404).json({ success: false, message: 'Chef not found' });
-    res.json({ success: true, data: profile });
+    res.json({ success: true, data: foldRelations(profile, SOURCE_RELATIONS) });
   } catch (err) { next(err); }
 });
 
@@ -40,7 +53,7 @@ router.get('/:id', protect, async (req, res, next) => {
 router.post('/', protect, authorize('owner','manager'), async (req, res, next) => {
   try {
     const { name, email, phone, password, specialization, experience_years, station_id } = req.body;
-    // models/User.js hashed password_hash in a pre('save') hook. Prisma has no
+    // The old Mongoose User schema hashed password_hash in a pre('save') hook. Prisma has no
     // hooks, so the hash is explicit here — otherwise the literal password would
     // be stored and compare() would reject every login attempt.
     // is_verified is set because an owner is creating the account on the chef's
@@ -59,10 +72,18 @@ router.post('/', protect, authorize('owner','manager'), async (req, res, next) =
         is_verified: true,
       },
     });
-    const profile = await ChefProfile.create({ user_id: user.id, specialization, experience_years, station_id });
+    const profile = await prisma.chefProfile.create({
+      data: {
+        user_id: user.id,
+        specialization: specialization || null,
+        // "" used to be stored by Mongoose; the FK needs NULL for "no station".
+        station_id: station_id || null,
+        experience_years: experience_years === undefined ? 0 : Number(experience_years) || 0,
+      },
+    });
     // publicUser adds the `_id` alias and, unlike the old Mongoose document,
     // does not leak password_hash into the response.
-    res.status(201).json({ success: true, data: { user: publicUser(user), profile } });
+    res.status(201).json({ success: true, data: { user: publicUser(user), profile: withId(profile) } });
   } catch (err) {
     if (err.code === 'P2002') {
       return res.status(409).json({ success: false, message: 'A user with that email already exists' });
@@ -84,32 +105,44 @@ router.put('/:id', protect, authorize('owner','manager'), async (req, res, next)
       // nothing when the id did not exist, while update would throw P2025.
       await prisma.user.updateMany({ where: { id: req.params.id }, data });
     }
-    const profile = await ChefProfile.findOneAndUpdate(
-      { user_id: req.params.id },
-      { specialization, experience_years, station_id },
-      { new: true }
-    ).populate('user_id', 'name email').populate('station_id', 'name');
-    res.json({ success: true, data: profile });
-  } catch (err) { next(err); }
+    const profile = await prisma.chefProfile.update({
+      where: { user_id: req.params.id },
+      data: {
+        specialization,
+        experience_years: experience_years === undefined ? undefined : Number(experience_years) || 0,
+        station_id: station_id === undefined ? undefined : (station_id || null),
+      },
+      include: { user: { select: { id: true, name: true, email: true } }, station: { select: { id: true, name: true } } },
+    });
+    res.json({ success: true, data: foldRelations(profile, SOURCE_RELATIONS) });
+  } catch (err) {
+    // findOneAndUpdate answered null (200 with data:null) for an unknown chef.
+    if (isNotFound(err)) return res.json({ success: true, data: null });
+    next(err);
+  }
 });
 
 // PATCH /api/chefs/:id/status
 router.patch('/:id/status', protect, authorize('owner','manager'), async (req, res, next) => {
   try {
-    const profile = await ChefProfile.findOneAndUpdate(
-      { user_id: req.params.id },
-      { status: req.body.status },
-      { new: true }
-    );
+    const profile = await prisma.chefProfile.update({
+      where: { user_id: req.params.id },
+      data: { status: req.body.status },
+    });
     if (!profile) return res.status(404).json({ success: false, message: 'Chef not found' });
-    res.json({ success: true, data: profile });
-  } catch (err) { next(err); }
+    res.json({ success: true, data: withId(profile) });
+  } catch (err) {
+    if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Chef not found' });
+    next(err);
+  }
 });
 
 // DELETE /api/chefs/:id
 router.delete('/:id', protect, authorize('owner'), async (req, res, next) => {
   try {
-    await ChefProfile.findOneAndDelete({ user_id: req.params.id });
+    // deleteMany, not delete: findOneAndDelete resolved null for a chef whose
+    // profile was already gone, while delete() would throw P2025.
+    await prisma.chefProfile.deleteMany({ where: { user_id: req.params.id } });
     // Same reasoning: a chef whose user row is already gone should still be
     // removable rather than 500 on P2025.
     await prisma.user.updateMany({
@@ -123,10 +156,17 @@ router.delete('/:id', protect, authorize('owner'), async (req, res, next) => {
 // GET /api/chefs/:id/queue
 router.get('/:id/queue', protect, async (req, res, next) => {
   try {
-    const assignments = await ChefOrderAssignment.find({ chef_id: req.params.id, status: { $in: ['queued','cooking'] } })
-      .populate('order_id', 'order_number table_number total status items')
-      .populate('station_id', 'name')
-      .sort({ assigned_at: 1 });
+    const assignments = foldRelations(
+      await prisma.chefOrderAssignment.findMany({
+        where: { chef_id: req.params.id, status: { in: ['queued', 'cooking'] } },
+        include: {
+          order: ASSIGNMENT_ORDER,
+          station: { select: { id: true, name: true } },
+        },
+        orderBy: { assigned_at: 'asc' },
+      }),
+      { order_id: 'order', station_id: 'station' },
+    );
     res.json({ success: true, data: assignments });
   } catch (err) { next(err); }
 });
@@ -134,9 +174,14 @@ router.get('/:id/queue', protect, async (req, res, next) => {
 // GET /api/chefs/:id/shifts
 router.get('/:id/shifts', protect, async (req, res, next) => {
   try {
-    const shifts = await ChefShift.find({ chef_id: req.params.id })
-      .populate('station_id', 'name')
-      .sort({ date: 1 });
+    const shifts = foldRelations(
+      await prisma.chefShift.findMany({
+        where: { chef_id: req.params.id },
+        include: { station: { select: { id: true, name: true } } },
+        orderBy: { date: 'asc' },
+      }),
+      { station_id: 'station' },
+    );
     res.json({ success: true, data: shifts });
   } catch (err) { next(err); }
 });
@@ -144,11 +189,14 @@ router.get('/:id/shifts', protect, async (req, res, next) => {
 // GET /api/chefs/:id/performance
 router.get('/:id/performance', protect, async (req, res, next) => {
   try {
-    const profile = await ChefProfile.findOne({ user_id: req.params.id });
+    const profile = await prisma.chefProfile.findUnique({ where: { user_id: req.params.id } });
     if (!profile) return res.status(404).json({ success: false, message: 'Chef not found' });
-    const completedToday = await ChefOrderAssignment.countDocuments({
-      chef_id: req.params.id, status: 'done',
-      completed_at: { $gte: new Date(new Date().setHours(0,0,0,0)) }
+    const completedToday = await prisma.chefOrderAssignment.count({
+      where: {
+        chef_id: req.params.id,
+        status: 'done',
+        completed_at: { gte: new Date(new Date().setHours(0, 0, 0, 0)) },
+      },
     });
     res.json({ success: true, data: { orders_completed: profile.orders_completed, avg_prep_time_mins: profile.avg_prep_time_mins, rating: profile.rating, completed_today: completedToday } });
   } catch (err) { next(err); }
