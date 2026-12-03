@@ -35,7 +35,7 @@ const request = async (path, options = {}) => {
 
   // 401 = token expired or invalid — clear it to stop cascade errors
   if (res.status === 401) {
-    if (path.includes('/auth/login') || path.includes('/auth/staff-login')) {
+    if (path.includes('/auth/login') || path.includes('/auth/staff-login') || path.includes('/auth/google')) {
       // For login routes: read the actual error message from the response
       let errData;
       try { errData = await res.json(); } catch { errData = {}; }
@@ -71,6 +71,9 @@ const request = async (path, options = {}) => {
 // ── AUTH ──────────────────────────────────────────────────────────
 export const authAPI = {
   login:          (body)         => request('/auth/login',          { method: 'POST', body: JSON.stringify(body) }),
+  // Google Identity Services posts its signed ID token here; the server verifies
+  // it with Google and answers with the same { token, user } shape as login.
+  googleLogin:    (body)         => request('/auth/google',         { method: 'POST', body: JSON.stringify(body) }),
   register:       (body)         => request('/auth/register',       { method: 'POST', body: JSON.stringify(body) }),
   sendOTP:        (email, name)  => request('/auth/send-otp',       { method: 'POST', body: JSON.stringify({ email, name }) }),
   verifyOTP:      (body)         => request('/auth/verify-otp',     { method: 'POST', body: JSON.stringify(body) }),

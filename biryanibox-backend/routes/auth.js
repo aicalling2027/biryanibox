@@ -421,6 +421,85 @@ router.post('/login', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// ─── POST /api/auth/google ────────────────────────────────────────────────────
+// Google Identity Services hands the browser a signed ID token. Google validates
+// that token for us at tokeninfo, so there is no local crypto and no new
+// dependency. The verified email is the identity: an existing account is simply
+// signed in, a new one is created as a customer.
+router.post('/google', async (req, res, next) => {
+  try {
+    const { credential } = req.body;
+    if (!credential) return res.status(400).json({ success: false, message: 'Google credential required' });
+
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    if (!clientId) {
+      return res.status(503).json({ success: false, message: 'Google sign-in is not configured on this server' });
+    }
+
+    let profile;
+    try {
+      const tokenRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`);
+      if (!tokenRes.ok) {
+        return res.status(401).json({ success: false, message: 'Google sign-in failed. Please try again.' });
+      }
+      profile = await tokenRes.json();
+    } catch (fetchErr) {
+      console.error('[Google] token verification failed:', fetchErr.message);
+      return res.status(502).json({ success: false, message: 'Could not reach Google. Please try again.' });
+    }
+
+    // tokeninfo already checks the signature and expiry, but a token minted for
+    // another app would still be valid — the audience must be ours.
+    if (profile.aud !== clientId) {
+      return res.status(401).json({ success: false, message: 'Google token was issued for another app' });
+    }
+    if (String(profile.email_verified) !== 'true') {
+      return res.status(401).json({ success: false, message: 'That Google account has no verified email' });
+    }
+
+    const normalizedEmail = normalizeEmail(profile.email);
+    if (!normalizedEmail) {
+      return res.status(400).json({ success: false, message: 'That Google account has no email address' });
+    }
+
+    let user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+
+    if (!user) {
+      const nameFields = resolveNameFields({
+        name:       profile.name || normalizedEmail.split('@')[0],
+        first_name: profile.given_name,
+        last_name:  profile.family_name,
+      });
+
+      user = await prisma.user.create({
+        data: {
+          email:         normalizedEmail,
+          name:          nameFields.name || normalizedEmail.split('@')[0],
+          first_name:    nameFields.first_name,
+          last_name:     nameFields.last_name,
+          avatar_url:    profile.picture || null,
+          role:          'customer',
+          // Google already proved the address, so no OTP step is needed.
+          is_verified:   true,
+          // No password: Google stays the only way in until one is set.
+          password_hash: null,
+        },
+      });
+    }
+
+    if (!user.is_active) return res.status(403).json({ success: false, message: 'Account deactivated' });
+    if (user.is_approved === false) {
+      return res.status(403).json({ success: false, message: 'Your account is awaiting owner approval.' });
+    }
+
+    res.json({
+      success: true,
+      token:   signToken(user),
+      user:    authPayload(user),
+    });
+  } catch (err) { next(err); }
+});
+
 // ─── POST /api/auth/logout ────────────────────────────────────────────────────
 router.post('/logout', protect, (req, res) => {
   res.json({ success: true, message: 'Logged out successfully' });

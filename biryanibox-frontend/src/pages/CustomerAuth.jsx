@@ -11,10 +11,46 @@ import {
   Eye,
   EyeOff,
   ChevronRight,
-  Briefcase,
   Loader
 } from 'lucide-react';
 import { authAPI } from '../services/api';
+
+// Google Identity Services — loaded on demand so the page stays fast and simply
+// reports "not configured" when no client id is present.
+const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
+const GOOGLE_SCRIPT_SRC = 'https://accounts.google.com/gsi/client';
+
+let googleScriptPromise = null;
+const loadGoogleScript = () => {
+  if (window.google?.accounts?.id) return Promise.resolve();
+  if (googleScriptPromise) return googleScriptPromise;
+
+  googleScriptPromise = new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${GOOGLE_SCRIPT_SRC}"]`);
+    const script = existing || document.createElement('script');
+    script.src = GOOGLE_SCRIPT_SRC;
+    script.async = true;
+    script.defer = true;
+    script.onload = () => resolve();
+    script.onerror = () => {
+      googleScriptPromise = null;
+      reject(new Error('Could not load Google sign-in. Check your connection and try again.'));
+    };
+    if (!existing) document.head.appendChild(script);
+  });
+
+  return googleScriptPromise;
+};
+
+// Google's four-colour mark, inlined so the button needs no icon dependency.
+const GoogleMark = ({ size = 18 }) => (
+  <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true">
+    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+  </svg>
+);
 
 const Auth = () => {
   const { login, commitLogin, loading } = useAuth();
@@ -33,7 +69,6 @@ const Auth = () => {
   const [lastName, setLastName] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [mobile, setMobile] = useState('');
-  const [role, setRole] = useState('customer');
   const [regPassword, setRegPassword] = useState('');
   const [showRegPass, setShowRegPass] = useState(false);
   const [otpSent, setOtpSent] = useState(false);
@@ -43,6 +78,7 @@ const Auth = () => {
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
 
   // Forgot password states
   const [showFP, setShowFP] = useState(false);
@@ -51,15 +87,6 @@ const Auth = () => {
   const [fpNew, setFpNew] = useState('');
   const [fpConfirm, setFpConfirm] = useState('');
   const [fpStep, setFpStep] = useState('email'); // 'email' | 'reset'
-
-  // Only roles the dashboard/API authorizes are offered here. Owner and manager
-  // accounts are created by an existing owner from the admin side.
-  const roleOptions = [
-    { value: 'customer', label: 'Customer' },
-    { value: 'waiter',   label: 'Waiter' },
-    { value: 'chef',     label: 'Chef' },
-    { value: 'delivery', label: 'Rider' },
-  ];
 
   // Redirect user based on returned role after login
   const redirectByRole = (userRole) => {
@@ -97,6 +124,64 @@ const Auth = () => {
     redirectByRole(result.user?.role);
   };
 
+  // ── GOOGLE SIGN IN ──
+  // The backend verifies the Google ID token and returns the same session shape
+  // as /auth/login, so the rest of the app cannot tell the two flows apart.
+  const handleGoogleCredential = async (googleResponse) => {
+    if (!googleResponse?.credential) {
+      setGoogleBusy(false);
+      return;
+    }
+
+    setError('');
+    setMsg('');
+    try {
+      const res = await authAPI.googleLogin({ credential: googleResponse.credential });
+      if (!res?.token || !res?.user) throw new Error('Google sign-in did not return a session');
+      commitLogin(res.user, res.token);
+      redirectByRole(res.user?.role);
+    } catch (err) {
+      setError(err.message || 'Google sign-in failed. Please try again.');
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    setError('');
+    setMsg('');
+
+    if (!GOOGLE_CLIENT_ID) {
+      setError('Google sign-in is not configured yet. Add VITE_GOOGLE_CLIENT_ID to the frontend .env and restart the dev server.');
+      return;
+    }
+
+    setGoogleBusy(true);
+    try {
+      await loadGoogleScript();
+      window.google.accounts.id.initialize({
+        client_id: GOOGLE_CLIENT_ID,
+        callback: handleGoogleCredential,
+        ux_mode: 'popup',
+      });
+      // A custom-styled button can only launch the account chooser through
+      // prompt(); the moment callback tells us when the browser suppressed it.
+      window.google.accounts.id.prompt((notification) => {
+        const suppressed =
+          notification?.isNotDisplayed?.() ||
+          notification?.isSkippedMoment?.() ||
+          notification?.isDismissedMoment?.();
+        if (suppressed) {
+          setGoogleBusy(false);
+          setMsg('Google sign-in was closed. Try again, or use your email and password.');
+        }
+      });
+    } catch (err) {
+      setGoogleBusy(false);
+      setError(err.message || 'Google sign-in is unavailable right now.');
+    }
+  };
+
   // ── REGISTER: SEND OTP ──
   const handleSendRegisterOTP = async (e) => {
     e.preventDefault();
@@ -115,7 +200,8 @@ const Auth = () => {
         last_name: lastName.trim(),
         email: regEmail.trim(),
         mobile: mobile.trim(),
-        role,
+        // The form no longer asks for a role — this page creates customers only.
+        role: 'customer',
         password: regPassword,
       });
       setOtpSent(true);
@@ -140,7 +226,7 @@ const Auth = () => {
         last_name: lastName.trim(),
         email: regEmail.trim(),
         mobile: mobile.trim(),
-        role,
+        role: 'customer',
         password: regPassword,
         otp: otp.trim(),
       });
@@ -266,6 +352,25 @@ const Auth = () => {
           {/* ── SIGN IN FORM ── */}
           {mode === 'signin' && (
             <form onSubmit={handleSignIn} className="space-y-4">
+              {/* Google first — one click instead of typing a password */}
+              <button
+                type="button"
+                onClick={handleGoogleSignIn}
+                disabled={googleBusy || loading}
+                className="w-full py-3.5 bg-white hover:bg-gray-50 border border-gray-200 text-gray-700 font-bold text-xs uppercase tracking-wider rounded-2xl transition-all flex items-center justify-center gap-3 disabled:opacity-50 shadow-sm"
+              >
+                {googleBusy ? <Loader size={16} className="animate-spin" /> : <GoogleMark size={18} />}
+                {googleBusy ? 'Opening Google…' : 'Continue with Google'}
+              </button>
+
+              <div className="flex items-center gap-3 py-1">
+                <span className="h-px flex-1 bg-gray-200" />
+                <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                  or continue with email
+                </span>
+                <span className="h-px flex-1 bg-gray-200" />
+              </div>
+
               <div>
                 <label className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1.5 block">
                   Email
@@ -471,28 +576,6 @@ const Auth = () => {
                     disabled={otpSent}
                     className="w-full bg-gray-50 border border-gray-200 rounded-2xl pl-11 pr-4 py-3.5 text-sm text-gray-900 placeholder-gray-400 focus:bg-white focus:outline-none focus:border-amber-500 transition-all disabled:opacity-60"
                   />
-                </div>
-              </div>
-
-              {/* Registering As (Role Dropdown) */}
-              <div>
-                <label className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1.5 block">
-                  Register As *
-                </label>
-                <div className="relative">
-                  <Briefcase size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
-                  <select
-                    value={role}
-                    onChange={(e) => setRole(e.target.value)}
-                    disabled={otpSent}
-                    className="w-full bg-gray-50 border border-gray-200 rounded-2xl pl-11 pr-4 py-3.5 text-sm text-gray-900 focus:bg-white focus:outline-none focus:border-amber-500 transition-all disabled:opacity-60"
-                  >
-                    {roleOptions.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
                 </div>
               </div>
 
