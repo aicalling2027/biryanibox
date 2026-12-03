@@ -468,7 +468,7 @@ const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, 
 
 // ── Main Cart ─────────────────────────────────────────────────────────────────
 const Cart = () => {
-  const { cart, addToCart, removeFromCart, clearCart, total, tableNumber } = useCart();
+  const { cart, addToCart, removeFromCart, removeLines, clearCart, total, tableNumber } = useCart();
   const { user }  = useAuth();
   const navigate  = useNavigate();
   const userId    = user?._id || user?.id || user?.email || null;
@@ -830,7 +830,19 @@ const Cart = () => {
       // Show success banner first, then allow tracking
       setShowSuccess(true);
     } catch (err) {
-      setOrderError('Failed to place order: ' + (err.message || 'Please try again.'));
+      // The menu changed underneath a persisted cart. Drop the dead lines and ask
+      // the customer to confirm, rather than failing identically on every retry.
+      const staleIds = err?.data?.stale_item_ids;
+      if (err?.code === 'MENU_ITEM_NOT_FOUND' && Array.isArray(staleIds) && staleIds.length) {
+        await removeLines(staleIds);
+        const n = staleIds.length;
+        setOrderError(
+          `${n} item${n === 1 ? '' : 's'} in your cart ${n === 1 ? 'is' : 'are'} no longer on the menu `
+          + `and ${n === 1 ? 'was' : 'were'} removed. Please review your cart and place the order again.`
+        );
+      } else {
+        setOrderError('Failed to place order: ' + (err.message || 'Please try again.'));
+      }
     } finally {
       setPlacing(false);
     }

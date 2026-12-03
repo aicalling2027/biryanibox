@@ -1,12 +1,13 @@
 const express   = require('express');
 const router    = express.Router();
-const Reservation = require('../models/Reservation');
-const User        = require('../models/User');
-const Notification = require('../models/Notification');
+const prisma      = require('../config/prisma');
+const { withId, withIds } = require('../utils/serialize');
+const { notifyMany } = require('../utils/notify');
 const { Resend } = require('resend');
 const { protect, authorize } = require('../middleware/auth');
-const RestaurantTable = require('../models/RestaurantTable');
 
+// Phase 6: reservations lives in Postgres. RestaurantTable moved in the same
+// batch, so the auto-reserve job and this route stop crossing databases.
 const resend = new Resend(process.env.RESEND_API_KEY);
 
 const sendEmail = async ({ to, subject, html }) => {
@@ -16,6 +17,28 @@ const sendEmail = async ({ to, subject, html }) => {
     console.log(`[Email] Sent to ${to}`);
   } catch (err) { console.error('[Email]', err.message); }
 };
+
+// Mongoose silently dropped keys it did not declare; Prisma rejects the whole
+// statement, so every write is built from an explicit field list.
+const RESERVATION_FIELDS = [
+  'customer_name', 'email', 'phone', 'date', 'time', 'guests',
+  'notes', 'status', 'table_assigned', 'table_reserved', 'quotation_message',
+];
+
+const pickReservation = (body) => {
+  const data = {};
+  for (const key of RESERVATION_FIELDS) {
+    if (body[key] === undefined) continue;
+    if (key === 'date') data.date = new Date(body[key]);
+    else if (key === 'guests') data.guests = Number(body[key]);
+    else if (key === 'table_reserved') data.table_reserved = body[key] === true || body[key] === 'true';
+    else data[key] = body[key];
+  }
+  return data;
+};
+
+// Prisma throws P2025 where findByIdAndUpdate answered null.
+const isNotFound = (err) => err && err.code === 'P2025';
 
 // ── Helper: parse "7:30 PM" → minutes since midnight ───────────────────────
 const timeToMinutes = (timeStr) => {
@@ -39,14 +62,15 @@ const checkTableConflict = async (table_assigned, date, time, excludeId = null) 
   const dayStart = new Date(date); dayStart.setHours(0, 0, 0, 0);
   const dayEnd   = new Date(date); dayEnd.setHours(23, 59, 59, 999);
 
-  const filter = {
-    table_assigned: { $regex: new RegExp(`^${table_assigned.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
-    status: { $in: ['pending', 'confirmed'] },
-    date: { $gte: dayStart, $lte: dayEnd },
+  const where = {
+    // Mongo used a case-insensitive anchored regex; equals + mode is the same match.
+    table_assigned: { equals: String(table_assigned), mode: 'insensitive' },
+    status: { in: ['pending', 'confirmed'] },
+    date: { gte: dayStart, lte: dayEnd },
   };
-  if (excludeId) filter._id = { $ne: excludeId };
+  if (excludeId) where.id = { not: excludeId };
 
-  const existing = await Reservation.find(filter);
+  const existing = await prisma.reservation.findMany({ where });
 
   // Find ones within ±30 minutes
   return existing.filter(r => {
@@ -68,7 +92,7 @@ router.get('/check-conflict', protect, async (req, res, next) => {
       success: true,
       hasConflict: conflicts.length > 0,
       conflicts: conflicts.map(r => ({
-        _id: r._id,
+        _id: r.id,
         customer_name: r.customer_name,
         time: r.time,
         guests: r.guests,
@@ -84,10 +108,13 @@ router.get('/public/search', async (req, res, next) => {
     const { name, phone, email } = req.query;
     if (!name && !phone && !email) return res.json({ success: true, count: 0, data: [] });
     const conditions = [];
-    if (name)  conditions.push({ customer_name: { $regex: name,  $options: 'i' } });
-    if (phone) conditions.push({ phone:          { $regex: phone, $options: 'i' } });
-    if (email) conditions.push({ email:          { $regex: email, $options: 'i' } });
-    const items = await Reservation.find({ $or: conditions }).sort({ date: 1 });
+    if (name)  conditions.push({ customer_name: { contains: name,  mode: 'insensitive' } });
+    if (phone) conditions.push({ phone:          { contains: phone, mode: 'insensitive' } });
+    if (email) conditions.push({ email:          { contains: email, mode: 'insensitive' } });
+    const items = withIds(await prisma.reservation.findMany({
+      where: { OR: conditions },
+      orderBy: { date: 'asc' },
+    }));
     res.json({ success: true, count: items.length, data: items });
   } catch (err) { next(err); }
 });
@@ -96,19 +123,19 @@ router.get('/public/search', async (req, res, next) => {
 router.get('/', protect, async (req, res, next) => {
   try {
     const { status, date, email } = req.query;
-    const filter = {};
+    const where = {};
 
     // Customers can ONLY see their own reservations — enforce by their email
     if (req.user.role === 'customer') {
-      filter.email = { $regex: `^${req.user.email}$`, $options: 'i' };
+      where.email = { equals: req.user.email, mode: 'insensitive' };
     } else {
       // Staff can filter by email or status/date
-      if (status) filter.status = status;
-      if (email)  filter.email  = { $regex: email, $options: 'i' };
-      if (date)   { const d = new Date(date); filter.date = { $gte: d, $lt: new Date(d.getTime() + 86400000) }; }
+      if (status) where.status = status;
+      if (email)  where.email  = { contains: email, mode: 'insensitive' };
+      if (date)   { const d = new Date(date); where.date = { gte: d, lt: new Date(d.getTime() + 86400000) }; }
     }
 
-    const items = await Reservation.find(filter).sort({ date: 1 });
+    const items = withIds(await prisma.reservation.findMany({ where, orderBy: { date: 'asc' } }));
     res.json({ success: true, count: items.length, data: items });
   } catch (err) { next(err); }
 });
@@ -116,19 +143,24 @@ router.get('/', protect, async (req, res, next) => {
 // ── GET /api/reservations/:id ──────────────────────────────────────────────
 router.get('/:id', protect, async (req, res, next) => {
   try {
-    const item = await Reservation.findById(req.params.id);
+    const item = await prisma.reservation.findUnique({ where: { id: req.params.id } });
     if (!item) return res.status(404).json({ success: false, message: 'Reservation not found' });
-    res.json({ success: true, data: item });
+    res.json({ success: true, data: withId(item) });
   } catch (err) { next(err); }
 });
 
 // ── POST /api/reservations — customer submits reservation ─────────────────
 router.post('/', async (req, res, next) => {
   try {
-    const item = await Reservation.create({ ...req.body, status: 'pending' });
-    const managers = await User.find({ role: { $in: ['owner','manager'] }, is_active: true });
-    await Notification.insertMany(managers.map(u => ({
-      user_id: u._id, type: 'reservation', title: '📅 New Reservation Request',
+    const item = await prisma.reservation.create({
+      data: pickReservation({ ...req.body, status: 'pending' }),
+    });
+    const managers = await prisma.user.findMany({
+      where: { role: { in: ['owner', 'manager'] }, is_active: true },
+      select: { id: true },
+    });
+    await notifyMany(managers.map(u => ({
+      user_id: u.id, type: 'reservation', title: '📅 New Reservation Request',
       message: `${item.customer_name} wants to book for ${item.guests} guests on ${item.date} at ${item.time}. Review & confirm.`,
     })));
     if (item.email) {
@@ -143,25 +175,33 @@ router.post('/', async (req, res, next) => {
         </div>`,
       });
     }
-    res.status(201).json({ success: true, data: item });
+    res.status(201).json({ success: true, data: withId(item) });
   } catch (err) { next(err); }
 });
 
 // ── PUT /api/reservations/:id ─────────────────────────────────────────────
 router.put('/:id', protect, async (req, res, next) => {
   try {
-    const item = await Reservation.findByIdAndUpdate(req.params.id, req.body, { new: true });
-    if (!item) return res.status(404).json({ success: false, message: 'Reservation not found' });
-    res.json({ success: true, data: item });
-  } catch (err) { next(err); }
+    const item = await prisma.reservation.update({
+      where: { id: req.params.id },
+      data: pickReservation(req.body),
+    });
+    res.json({ success: true, data: withId(item) });
+  } catch (err) {
+    if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Reservation not found' });
+    next(err);
+  }
 });
 
 // ── PATCH /api/reservations/:id ───────────────────────────────────────────
 router.patch('/:id', protect, async (req, res, next) => {
   try {
-    const prev = await Reservation.findById(req.params.id);
-    const item = await Reservation.findByIdAndUpdate(req.params.id, req.body, { new: true });
-    if (!item) return res.status(404).json({ success: false, message: 'Reservation not found' });
+    const prev = await prisma.reservation.findUnique({ where: { id: req.params.id } });
+    const updated = await prisma.reservation.update({
+      where: { id: req.params.id },
+      data: pickReservation(req.body),
+    });
+    const item = withId(updated);
     // Send completion greeting email
     if (req.body.status === 'completed' && prev?.status !== 'completed' && item.email) {
       await sendEmail({
@@ -226,16 +266,24 @@ router.patch('/:id', protect, async (req, res, next) => {
       });
     }
     res.json({ success: true, data: item });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Reservation not found' });
+    next(err);
+  }
 });
 
 // ── PATCH /api/reservations/:id/status ────────────────────────────────────
 router.patch('/:id/status', protect, authorize('owner','manager'), async (req, res, next) => {
   try {
-    const item = await Reservation.findByIdAndUpdate(req.params.id, { status: req.body.status }, { new: true });
-    if (!item) return res.status(404).json({ success: false, message: 'Reservation not found' });
-    res.json({ success: true, data: item });
-  } catch (err) { next(err); }
+    const item = await prisma.reservation.update({
+      where: { id: req.params.id },
+      data: { status: req.body.status },
+    });
+    res.json({ success: true, data: withId(item) });
+  } catch (err) {
+    if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Reservation not found' });
+    next(err);
+  }
 });
 
 // ── PATCH /api/reservations/:id/confirm — with 30-min conflict check ──────
@@ -245,42 +293,46 @@ router.patch('/:id/confirm', protect, authorize('owner','manager','waiter'), asy
 
     // ── CONFLICT CHECK — block if same table booked ±30 min on same date ──
     if (table_assigned) {
-      const pending = await Reservation.findById(req.params.id);
+      const pending = await prisma.reservation.findUnique({ where: { id: req.params.id } });
       if (pending && pending.date && pending.time) {
         const conflicts = await checkTableConflict(
-          table_assigned, pending.date, pending.time, pending._id
+          table_assigned, pending.date, pending.time, pending.id
         );
         if (conflicts.length > 0) {
-          const c = conflicts[0];
+          const c = withId(conflicts[0]);
           return res.status(409).json({
             success: false,
             message: `Table "${table_assigned}" is already booked for ${c.customer_name} at ${c.time} (within 30 minutes of this reservation). Please choose a different table or time.`,
-            conflicts,
+            conflicts: withIds(conflicts),
           });
         }
       }
     }
 
-    const item = await Reservation.findByIdAndUpdate(
-      req.params.id,
-      { status: 'confirmed', table_assigned: table_assigned || undefined, quotation_message },
-      { new: true }
-    );
-    if (!item) return res.status(404).json({ success: false, message: 'Reservation not found' });
+    const item = await prisma.reservation.update({
+      where: { id: req.params.id },
+      data: {
+        status: 'confirmed',
+        // undefined keeps the existing column, matching findByIdAndUpdate
+        table_assigned: table_assigned || undefined,
+        quotation_message,
+      },
+    });
+    const shaped = withId(item);
 
-    if (item.email) {
+    if (shaped.email) {
       await sendEmail({
-        to: item.email,
+        to: shaped.email,
         subject: '✅ Reservation Confirmed — Biryani Box',
         html: `<div style="font-family:sans-serif;max-width:520px;margin:auto;background:#111;padding:36px;border-radius:20px;color:#fff;">
           <h1 style="color:#f97316;">Biryani Box 🍛</h1>
-          <h2>Great news, ${item.customer_name}! 🎉</h2>
+          <h2>Great news, ${shaped.customer_name}! 🎉</h2>
           <p style="color:#ccc;">Your reservation is <strong style="color:#10b981;">confirmed</strong>.</p>
           <div style="background:#1a1a1a;border-radius:14px;padding:20px;margin:16px 0;">
             <table style="width:100%;font-size:14px;">
-              <tr><td style="color:#888;">Date</td><td style="text-align:right;color:#fff;">${item.date ? new Date(item.date).toLocaleDateString('en-US',{weekday:'long',day:'numeric',month:'long',year:'numeric'}) : '—'}</td></tr>
-              <tr><td style="color:#888;">Time</td><td style="text-align:right;color:#fff;">${item.time || '—'}</td></tr>
-              <tr><td style="color:#888;">Guests</td><td style="text-align:right;color:#fff;">${item.guests}</td></tr>
+              <tr><td style="color:#888;">Date</td><td style="text-align:right;color:#fff;">${shaped.date ? new Date(shaped.date).toLocaleDateString('en-US',{weekday:'long',day:'numeric',month:'long',year:'numeric'}) : '—'}</td></tr>
+              <tr><td style="color:#888;">Time</td><td style="text-align:right;color:#fff;">${shaped.time || '—'}</td></tr>
+              <tr><td style="color:#888;">Guests</td><td style="text-align:right;color:#fff;">${shaped.guests}</td></tr>
               ${table_assigned ? `<tr><td style="color:#888;">Table</td><td style="text-align:right;color:#f97316;font-weight:bold;">${table_assigned}</td></tr>` : ''}
             </table>
           </div>
@@ -291,28 +343,37 @@ router.patch('/:id/confirm', protect, authorize('owner','manager','waiter'), asy
       });
     }
 
-    res.json({ success: true, data: item, message: 'Reservation confirmed and email sent to customer.' });
-  } catch (err) { next(err); }
+    res.json({ success: true, data: shaped, message: 'Reservation confirmed and email sent to customer.' });
+  } catch (err) {
+    if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Reservation not found' });
+    next(err);
+  }
 });
 
 // ── PATCH /api/reservations/:id/table ─────────────────────────────────────
 router.patch('/:id/table', protect, authorize('owner','manager'), async (req, res, next) => {
   try {
-    const item = await Reservation.findByIdAndUpdate(
-      req.params.id, { table_assigned: req.body.table_assigned, status: 'confirmed' }, { new: true }
-    );
-    if (!item) return res.status(404).json({ success: false, message: 'Reservation not found' });
-    res.json({ success: true, data: item });
-  } catch (err) { next(err); }
+    const item = await prisma.reservation.update({
+      where: { id: req.params.id },
+      data: { table_assigned: req.body.table_assigned, status: 'confirmed' },
+    });
+    res.json({ success: true, data: withId(item) });
+  } catch (err) {
+    if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Reservation not found' });
+    next(err);
+  }
 });
 
 // ── DELETE /api/reservations/:id ──────────────────────────────────────────
 router.delete('/:id', protect, authorize('owner','manager'), async (req, res, next) => {
   try {
-    const item = await Reservation.findByIdAndDelete(req.params.id);
+    const item = await prisma.reservation.delete({ where: { id: req.params.id } });
     if (!item) return res.status(404).json({ success: false, message: 'Reservation not found' });
     res.json({ success: true, message: 'Reservation deleted' });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Reservation not found' });
+    next(err);
+  }
 });
 
 module.exports = router;

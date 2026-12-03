@@ -2,8 +2,9 @@ const express    = require('express');
 const router     = express.Router();
 const crypto     = require('crypto');
 const { Resend } = require('resend');
-const GiftCard   = require('../models/GiftCard');
-const GiftCardTransaction = require('../models/GiftCardTransaction');
+const prisma     = require('../config/prisma');
+const { withId, withIds, foldRelations } = require('../utils/serialize');
+// Phase 6.3 Batch B: gift_cards / gift_card_transactions moved to Postgres.
 const { protect, authorize } = require('../middleware/auth');
 
 // ── Email (Resend) ────────────────────────────────────────────────────────
@@ -47,18 +48,25 @@ const generateCode = () => {
   return `BB-${seg()}-${seg()}-${seg()}`;
 };
 
+// order_id is client-supplied; the transaction table has a real FK now, so a
+// purged order is stored as null instead of failing the insert.
+const safeOrderId = async (value) => {
+  if (!value) return null;
+  const found = await prisma.order.findUnique({ where: { id: String(value) }, select: { id: true } });
+  return found ? found.id : null;
+};
+
 // ── GET /api/gift-cards/validate/:code ────────────────────────────────────
 // Returns card info for checkout validation — does NOT consume the card
 router.get('/validate/:code', async (req, res, next) => {
   try {
-    const card = await GiftCard.findOne({ code: req.params.code.toUpperCase().trim() });
+    const card = await prisma.giftCard.findUnique({ where: { code: req.params.code.toUpperCase().trim() } });
     if (!card)
       return res.status(404).json({ success: false, message: 'Gift card not found' });
     if (card.status !== 'active')
       return res.status(400).json({ success: false, message: `Gift card is ${card.status}` });
     if (card.expiry_date && card.expiry_date < new Date()) {
-      card.status = 'expired';
-      await card.save();
+      await prisma.giftCard.update({ where: { id: card.id }, data: { status: 'expired' } });
       return res.status(400).json({ success: false, message: 'Gift card has expired' });
     }
     res.json({
@@ -78,7 +86,7 @@ router.get('/validate/:code', async (req, res, next) => {
 // ── GET /api/gift-cards  (admin only) ────────────────────────────────────
 router.get('/', protect, authorize('owner', 'manager'), async (req, res, next) => {
   try {
-    const cards = await GiftCard.find().sort({ created_at: -1 });
+    const cards = withIds(await prisma.giftCard.findMany({ orderBy: { created_at: 'desc' } }));
     res.json({ success: true, count: cards.length, data: cards });
   } catch (err) { next(err); }
 });
@@ -86,10 +94,13 @@ router.get('/', protect, authorize('owner', 'manager'), async (req, res, next) =
 // ── GET /api/gift-cards/my — active cards with receiver_email = logged-in user ──
 router.get('/my', protect, async (req, res, next) => {
   try {
-    const cards = await GiftCard.find({
-      receiver_email: req.user.email,
-      status: 'active',
-    }).sort({ created_at: -1 });
+    const cards = withIds(await prisma.giftCard.findMany({
+      where: {
+        receiver_email: req.user.email,
+        status: 'active',
+      },
+      orderBy: { created_at: 'desc' },
+    }));
     res.json({ success: true, data: cards });
   } catch (err) { next(err); }
 });
@@ -97,9 +108,12 @@ router.get('/my', protect, async (req, res, next) => {
 // ── GET /api/gift-cards/sent — cards purchased by logged-in user ──────────
 router.get('/sent', protect, async (req, res, next) => {
   try {
-    const cards = await GiftCard.find({
-      sent_by_user_id: req.user._id,
-    }).sort({ created_at: -1 });
+    const cards = withIds(await prisma.giftCard.findMany({
+      where: {
+        sent_by_user_id: req.user.id,
+      },
+      orderBy: { created_at: 'desc' },
+    }));
     res.json({ success: true, data: cards });
   } catch (err) { next(err); }
 });
@@ -107,10 +121,10 @@ router.get('/sent', protect, async (req, res, next) => {
 // ── GET /api/gift-cards/:id ───────────────────────────────────────────────
 router.get('/:id', protect, async (req, res, next) => {
   try {
-    const card = await GiftCard.findById(req.params.id);
+    const card = await prisma.giftCard.findUnique({ where: { id: req.params.id } });
     if (!card)
       return res.status(404).json({ success: false, message: 'Gift card not found' });
-    res.json({ success: true, data: card });
+    res.json({ success: true, data: withId(card) });
   } catch (err) { next(err); }
 });
 
@@ -130,6 +144,11 @@ router.post('/', async (req, res, next) => {
     if (!finalReceiverEmail)
       return res.status(400).json({ success: false, message: 'Receiver email is required' });
 
+    // The old Mongoose GiftCard schema cast these strings to numbers and lowercased the two
+    // email fields via setters; Prisma applies neither, so do both here.
+    const amount = Number(denomination);
+    const lower = (value) => (value ? String(value).toLowerCase().trim() : null);
+
     const code = generateCode();
     const expiry_date = new Date();
     expiry_date.setFullYear(expiry_date.getFullYear() + 1);
@@ -140,27 +159,30 @@ router.post('/', async (req, res, next) => {
     if (authHeader && authHeader.startsWith('Bearer ')) {
       try {
         const jwt  = require('jsonwebtoken');
-        const User = require('../models/User');
+        const prisma = require('../config/prisma');
         const decoded = jwt.verify(authHeader.split(' ')[1], process.env.JWT_SECRET);
-        const u = await User.findById(decoded.id).select('_id role');
-        if (u) sent_by_user_id = u._id;
+        // users moved to Postgres in Phase 1; this used to read the Mongo copy.
+        const u = await prisma.user.findUnique({ where: { id: decoded.id }, select: { id: true } });
+        if (u) sent_by_user_id = u.id;
       } catch (_) { /* optional */ }
     }
 
-    const card = await GiftCard.create({
-      code,
-      denomination,
-      balance:       denomination,
-      sender_name:   sender_name   || purchased_by,
-      sender_email:  sender_email,
-      receiver_name: receiver_name || recipient_name,
-      receiver_email: finalReceiverEmail,
-      purchased_by:  purchased_by  || sender_name,
-      recipient_name: recipient_name || receiver_name,
-      recipient_contact: finalReceiverEmail,
-      delivery_method: delivery_method || 'email',
-      expiry_date,
-      sent_by_user_id,
+    const card = await prisma.giftCard.create({
+      data: {
+        code,
+        denomination: amount,
+        balance:      amount,
+        sender_name:   sender_name   || purchased_by,
+        sender_email:  lower(sender_email),
+        receiver_name: receiver_name || recipient_name,
+        receiver_email: lower(finalReceiverEmail),
+        purchased_by:  purchased_by  || sender_name,
+        recipient_name: recipient_name || receiver_name,
+        recipient_contact: finalReceiverEmail,
+        delivery_method: delivery_method || 'email',
+        expiry_date,
+        sent_by_user_id,
+      },
     });
 
     // Send email asynchronously
@@ -169,12 +191,12 @@ router.post('/', async (req, res, next) => {
       receiver_name:  receiver_name || recipient_name || 'Friend',
       sender_name:    sender_name   || purchased_by   || 'Someone',
       code,
-      denomination,
+      denomination:   amount,
     }).then(() => {
-      GiftCard.findByIdAndUpdate(card._id, { email_sent: true }).exec();
+      prisma.giftCard.update({ where: { id: card.id }, data: { email_sent: true } }).catch(() => {});
     });
 
-    res.status(201).json({ success: true, data: card });
+    res.status(201).json({ success: true, data: withId(card) });
   } catch (err) { next(err); }
 });
 
@@ -188,14 +210,13 @@ router.post('/redeem', protect, async (req, res, next) => {
     if (!code)
       return res.status(400).json({ success: false, message: 'Gift card code is required' });
 
-    const card = await GiftCard.findOne({ code: code.toUpperCase().trim(), status: 'active' });
+    const card = await prisma.giftCard.findFirst({ where: { code: code.toUpperCase().trim(), status: 'active' } });
 
     if (!card)
       return res.status(404).json({ success: false, message: 'Gift card not found, already used, or expired' });
 
     if (card.expiry_date && card.expiry_date < new Date()) {
-      card.status = 'expired';
-      await card.save();
+      await prisma.giftCard.update({ where: { id: card.id }, data: { status: 'expired' } });
       return res.status(400).json({ success: false, message: 'Gift card has expired' });
     }
 
@@ -208,18 +229,23 @@ router.post('/redeem', protect, async (req, res, next) => {
     const remaining_balance = parseFloat((card.balance - amount_used).toFixed(2));
 
     // Update card — mark used only when balance hits zero
-    card.balance = remaining_balance;
-    if (remaining_balance <= 0) {
-      card.status = 'used';
-      card.redeemed_by_order_id = order_id || null;
-      card.redeemed_at = new Date();
-    }
-    await card.save();
+    const fullyUsed = remaining_balance <= 0;
+    const updated = await prisma.giftCard.update({
+      where: { id: card.id },
+      data: {
+        balance: remaining_balance,
+        ...(fullyUsed
+          ? { status: 'used', redeemed_by_order_id: await safeOrderId(order_id), redeemed_at: new Date() }
+          : {}),
+      },
+    });
 
-    await GiftCardTransaction.create({
-      gift_card_id: card._id,
-      order_id:     order_id || null,
-      amount_used,
+    await prisma.giftCardTransaction.create({
+      data: {
+        gift_card_id: card.id,
+        order_id:     await safeOrderId(order_id),
+        amount_used,
+      },
     });
 
     res.json({
@@ -227,7 +253,7 @@ router.post('/redeem', protect, async (req, res, next) => {
       data: {
         amount_used,
         remaining_balance,
-        status: card.status,
+        status: updated.status,
         message: remaining_balance > 0
           ? `$${amount_used.toFixed(2)} redeemed. Remaining balance: $${remaining_balance.toFixed(2)}`
           : 'Gift card fully redeemed.',
@@ -239,8 +265,13 @@ router.post('/redeem', protect, async (req, res, next) => {
 // ── GET /api/gift-cards/:id/transactions ─────────────────────────────────
 router.get('/:id/transactions', protect, async (req, res, next) => {
   try {
-    const txns = await GiftCardTransaction.find({ gift_card_id: req.params.id })
-      .populate('order_id', 'order_number total');
+    const txns = foldRelations(
+      await prisma.giftCardTransaction.findMany({
+        where: { gift_card_id: req.params.id },
+        include: { order: { select: { id: true, order_number: true, total: true } } },
+      }),
+      { order_id: 'order' },
+    );
     res.json({ success: true, data: txns });
   } catch (err) { next(err); }
 });

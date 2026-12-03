@@ -1,24 +1,50 @@
 const express = require('express');
 const router  = express.Router();
-const BudgetEntry = require('../models/BudgetEntry');
+// Phase 6.3 Batch C: budget entries are Postgres rows. populate('created_by')
+// became include + foldRelations, and insertMany({ordered:false}) is createMany.
+const prisma = require('../config/prisma');
+const { withId, withIds, foldRelations } = require('../utils/serialize');
 const { protect, authorize } = require('../middleware/auth');
+
+const CREATOR_CARD = { select: { id: true, name: true, role: true } };
+const SOURCE_RELATIONS = { created_by: 'createdBy' };
+const isNotFound = (err) => err && err.code === 'P2025';
+
+// Mongoose dropped unknown keys and cast values; Prisma needs both done by hand.
+const FIELDS = ['title', 'amount', 'category', 'entry_type', 'period', 'date', 'notes'];
+const toEntryData = (body, { withOwner } = {}) => {
+  const data = {};
+  for (const field of FIELDS) {
+    if (body[field] === undefined) continue;
+    if (field === 'amount') data[field] = Number(body[field]) || 0;
+    else if (field === 'date') data[field] = body[field] ? new Date(body[field]) : new Date();
+    else data[field] = body[field];
+  }
+  if (withOwner) data.created_by = withOwner;
+  return data;
+};
+const dateRange = (from, to) => {
+  if (!from && !to) return undefined;
+  return { ...(from ? { gte: new Date(from) } : {}), ...(to ? { lte: new Date(to) } : {}) };
+};
 
 // GET /api/budget — list all entries (owner/manager)
 router.get('/', protect, authorize('owner', 'manager'), async (req, res, next) => {
   try {
     const { period, entry_type, from, to } = req.query;
-    const filter = {};
-    if (period)     filter.period     = period;
-    if (entry_type) filter.entry_type = entry_type;
-    if (from || to) {
-      filter.date = {};
-      if (from) filter.date.$gte = new Date(from);
-      if (to)   filter.date.$lte = new Date(to);
-    }
-    const entries = await BudgetEntry.find(filter)
-      .populate('created_by', 'name role')
-      .sort({ date: -1 });
-    res.json({ success: true, count: entries.length, data: entries });
+    const where = {};
+    if (period)     where.period     = period;
+    if (entry_type) where.entry_type = entry_type;
+    const range = dateRange(from, to);
+    if (range) where.date = range;
+
+    const entries = await prisma.budgetEntry.findMany({
+      where,
+      include: { createdBy: CREATOR_CARD },
+      orderBy: { date: 'desc' },
+    });
+    const rows = withIds(entries.map(e => foldRelations(e, SOURCE_RELATIONS)));
+    res.json({ success: true, count: rows.length, data: rows });
   } catch (err) { next(err); }
 });
 
@@ -26,44 +52,49 @@ router.get('/', protect, authorize('owner', 'manager'), async (req, res, next) =
 router.get('/summary', protect, authorize('owner', 'manager'), async (req, res, next) => {
   try {
     const { from, to } = req.query;
-    const filter = {};
-    if (from || to) {
-      filter.date = {};
-      if (from) filter.date.$gte = new Date(from);
-      if (to)   filter.date.$lte = new Date(to);
-    }
-    const entries = await BudgetEntry.find(filter);
+    const range = dateRange(from, to);
+    const entries = await prisma.budgetEntry.findMany({
+      where: range ? { date: range } : {},
+    });
     const totalExpenses = entries.filter(e => e.entry_type === 'expense').reduce((s, e) => s + e.amount, 0);
     const totalIncome   = entries.filter(e => e.entry_type === 'income').reduce((s, e) => s + e.amount, 0);
-    res.json({ success: true, data: { totalExpenses, totalIncome, entries } });
+    res.json({ success: true, data: { totalExpenses, totalIncome, entries: withIds(entries) } });
   } catch (err) { next(err); }
 });
 
 // POST /api/budget — create a new entry
 router.post('/', protect, authorize('owner', 'manager'), async (req, res, next) => {
   try {
-    const entry = await BudgetEntry.create({
-      ...req.body,
-      created_by: req.user._id,
-      date: req.body.date ? new Date(req.body.date) : new Date(),
+    const entry = await prisma.budgetEntry.create({
+      data: toEntryData(req.body, { withOwner: req.user.id }),
     });
-    res.status(201).json({ success: true, data: entry });
+    res.status(201).json({ success: true, data: withId(entry) });
   } catch (err) { next(err); }
 });
 
 // PUT /api/budget/:id
 router.put('/:id', protect, authorize('owner', 'manager'), async (req, res, next) => {
   try {
-    const entry = await BudgetEntry.findByIdAndUpdate(req.params.id, req.body, { new: true });
-    if (!entry) return res.status(404).json({ success: false, message: 'Entry not found' });
-    res.json({ success: true, data: entry });
+    // findByIdAndUpdate() returned null for a missing id; update() throws P2025.
+    let entry;
+    try {
+      entry = await prisma.budgetEntry.update({
+        where: { id: req.params.id },
+        data: toEntryData(req.body),
+      });
+    } catch (err) {
+      if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Entry not found' });
+      throw err;
+    }
+    res.json({ success: true, data: withId(entry) });
   } catch (err) { next(err); }
 });
 
 // DELETE /api/budget/:id
 router.delete('/:id', protect, authorize('owner', 'manager'), async (req, res, next) => {
   try {
-    await BudgetEntry.findByIdAndDelete(req.params.id);
+    // findByIdAndDelete() never threw on a missing id, so deleteMany keeps that contract.
+    await prisma.budgetEntry.deleteMany({ where: { id: req.params.id } });
     res.json({ success: true, message: 'Budget entry deleted' });
   } catch (err) { next(err); }
 });
@@ -107,7 +138,7 @@ router.post('/bulk', protect, authorize('owner', 'manager'), async (req, res, ne
         period:     VALID_PERIODS.includes(period)    ? period     : 'one-time',
         date:       new Date(date),
         notes,
-        created_by: req.user._id,
+        created_by: req.user.id,
       });
     });
 
@@ -115,13 +146,15 @@ router.post('/bulk', protect, authorize('owner', 'manager'), async (req, res, ne
       return res.status(400).json({ success: false, message: 'All rows have errors', errors });
     }
 
-    const inserted = await BudgetEntry.insertMany(toInsert, { ordered: false });
+    // insertMany({ordered:false}) inserted every valid row independently; createMany
+    // with skipDuplicates does the same and returns the row count directly.
+    const { count } = await prisma.budgetEntry.createMany({ data: toInsert, skipDuplicates: true });
     res.status(201).json({
       success: true,
-      imported: inserted.length,
+      imported: count,
       skipped:  rows.length - toInsert.length,
       errors:   errors.length > 0 ? errors : undefined,
-      message:  `Successfully imported ${inserted.length} entries${errors.length > 0 ? ` (${errors.length} rows skipped)` : ''}`,
+      message:  `Successfully imported ${count} entries${errors.length > 0 ? ` (${errors.length} rows skipped)` : ''}`,
     });
   } catch (err) { next(err); }
 });
