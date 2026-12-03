@@ -1,8 +1,10 @@
 const express  = require('express');
 const router   = express.Router();
-const CateringOrder = require('../models/CateringOrder');
-const User          = require('../models/User');
-const Notification  = require('../models/Notification');
+const prisma        = require('../config/prisma');
+const { withId, withIds } = require('../utils/serialize');
+// Phase 6: catering_orders lives in Postgres, so this route and the hourly
+// reminder job in server.js finally read the same table.
+const { notifyMany } = require('../utils/notify');
 const { Resend } = require('resend');
 const { protect, authorize } = require('../middleware/auth');
 
@@ -14,12 +16,40 @@ const sendEmail = async ({ to, subject, html }) => {
   catch (err) { console.error('[Email]', err.message); }
 };
 
+// Only columns that exist on catering_orders. These routes (and the frontend)
+// also send contact_name / contact_email / guests / quotation_message, which
+// Mongoose dropped silently. Prisma rejects the whole statement, so filter.
+const CATERING_FIELDS = [
+  'customer_name', 'email', 'phone', 'event_type', 'event_date', 'delivery_time',
+  'guest_count', 'venue', 'menu_items', 'menu_selection', 'package_id',
+  'quote_value', 'budget', 'total_price', 'status', 'notes', 'reminder_24h_sent',
+];
+
+const pickCatering = (body) => {
+  const data = {};
+  for (const key of CATERING_FIELDS) {
+    if (body[key] === undefined) continue;
+    if (key === 'event_date') data.event_date = new Date(body[key]);
+    else if (key === 'guest_count') data.guest_count = Number(body[key]);
+    else if (key === 'menu_items') data.menu_items = Array.isArray(body[key]) ? body[key].map(String) : body[key];
+    else if (key === 'reminder_24h_sent') data.reminder_24h_sent = body[key] === true || body[key] === 'true';
+    else if (['quote_value', 'budget', 'total_price'].includes(key)) {
+      data[key] = body[key] === null ? null : Number(body[key]);
+    }
+    else data[key] = body[key];
+  }
+  return data;
+};
+
+// Prisma throws P2025 where findByIdAndUpdate answered null.
+const isNotFound = (err) => err && err.code === 'P2025';
+
 // ── GET all catering orders ────────────────────────────────────────────────
 router.get('/', protect, authorize('owner','manager'), async (req, res, next) => {
   try {
     const { status } = req.query;
-    const filter = status ? { status } : {};
-    const items = await CateringOrder.find(filter).sort({ event_date: 1 });
+    const where = status ? { status } : {};
+    const items = withIds(await prisma.cateringOrder.findMany({ where, orderBy: { event_date: 'asc' } }));
     res.json({ success: true, count: items.length, data: items });
   } catch (err) { next(err); }
 });
@@ -30,21 +60,26 @@ router.get('/', protect, authorize('owner','manager'), async (req, res, next) =>
 // by this catch-all — otherwise Express returns a CastError 500 instead.
 router.get('/:id([0-9a-fA-F]{24})', protect, async (req, res, next) => {
   try {
-    const item = await CateringOrder.findById(req.params.id);
+    const item = await prisma.cateringOrder.findUnique({ where: { id: req.params.id } });
     if (!item) return res.status(404).json({ success: false, message: 'Catering order not found' });
-    res.json({ success: true, data: item });
+    res.json({ success: true, data: withId(item) });
   } catch (err) { next(err); }
 });
 
 // ── POST — customer submits catering request ───────────────────────────────
 router.post('/', async (req, res, next) => {
   try {
-    const item = await CateringOrder.create({ ...req.body, status: 'pending' });
+    const item = withId(await prisma.cateringOrder.create({
+      data: pickCatering({ ...req.body, status: 'pending' }),
+    }));
 
     // Notify owners and managers
-    const managers = await User.find({ role: { $in: ['owner','manager'] }, is_active: true });
-    await Notification.insertMany(managers.map(u => ({
-      user_id: u._id, type: 'catering', title: '🍽️ New Catering Request',
+    const managers = await prisma.user.findMany({
+      where: { role: { in: ['owner', 'manager'] }, is_active: true },
+      select: { id: true },
+    });
+    await notifyMany(managers.map(u => ({
+      user_id: u.id, type: 'catering', title: '🍽️ New Catering Request',
       message: `${item.contact_name || item.customer_name} requests catering for ${item.guests || item.guest_count} guests on ${item.event_date}. Review and send quotation.`,
     })));
 
@@ -82,25 +117,35 @@ router.post('/', async (req, res, next) => {
 // ── PUT /api/catering/:id ─────────────────────────────────────────────────
 router.put('/:id', protect, authorize('owner','manager'), async (req, res, next) => {
   try {
-    const item = await CateringOrder.findByIdAndUpdate(req.params.id, req.body, { new: true });
-    if (!item) return res.status(404).json({ success: false, message: 'Catering order not found' });
-    res.json({ success: true, data: item });
-  } catch (err) { next(err); }
+    const item = await prisma.cateringOrder.update({
+      where: { id: req.params.id },
+      data: pickCatering(req.body),
+    });
+    res.json({ success: true, data: withId(item) });
+  } catch (err) {
+    if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Catering order not found' });
+    next(err);
+  }
 });
 
 // ── PATCH /api/catering/:id/status ────────────────────────────────────────
 router.patch('/:id/status', protect, authorize('owner','manager'), async (req, res, next) => {
   try {
     const { status } = req.body;
-    const existing = await CateringOrder.findById(req.params.id);
+    const existing = await prisma.cateringOrder.findUnique({ where: { id: req.params.id } });
     if (!existing) return res.status(404).json({ success: false, message: 'Not found' });
 
-    // Enforce: cannot confirm without sending a quotation first
-    if (status === 'confirmed' && !existing.total_price && !existing.quotation_message) {
+    // Enforce: cannot confirm without sending a quotation first.
+    // `quotation_message` was never a column — Mongoose dropped every write to
+    // it — so the gate is exactly what it effectively was: a price must exist.
+    if (status === 'confirmed' && !existing.total_price) {
       return res.status(400).json({ success: false, message: 'Please send a quotation before confirming the catering order.' });
     }
 
-    const item = await CateringOrder.findByIdAndUpdate(req.params.id, { status }, { new: true });
+    const item = await prisma.cateringOrder.update({
+      where: { id: req.params.id },
+      data: { status },
+    });
 
     // Send cancellation email with sorry note
     if (status === 'cancelled' && existing.status !== 'cancelled') {
@@ -176,20 +221,26 @@ router.patch('/:id/status', protect, authorize('owner','manager'), async (req, r
       }
     }
 
-    res.json({ success: true, data: item });
-  } catch (err) { next(err); }
+    res.json({ success: true, data: withId(item) });
+  } catch (err) {
+    if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Not found' });
+    next(err);
+  }
 });
 
 // ── PATCH /api/catering/:id/send-quotation — owner sends custom quotation + email
 router.patch('/:id/send-quotation', protect, authorize('owner','manager'), async (req, res, next) => {
   try {
     const { total_price, quotation_message, status: newStatus } = req.body;
-    const item = await CateringOrder.findByIdAndUpdate(
-      req.params.id,
-      { total_price, quotation_message, status: newStatus || 'confirmed' },
-      { new: true }
-    );
-    if (!item) return res.status(404).json({ success: false, message: 'Not found' });
+    // quotation_message has no column (Mongoose silently dropped it) — it is
+    // only used in the email body below.
+    const item = await prisma.cateringOrder.update({
+      where: { id: req.params.id },
+      data: {
+        total_price: total_price === undefined ? undefined : Number(total_price),
+        status: newStatus || 'confirmed',
+      },
+    });
 
     const customerEmail = item.email || item.contact_email;
     if (customerEmail) {
@@ -223,26 +274,36 @@ router.patch('/:id/send-quotation', protect, authorize('owner','manager'), async
       });
     }
 
-    res.json({ success: true, data: item, message: 'Quotation sent to customer email.' });
-  } catch (err) { next(err); }
+    res.json({ success: true, data: withId(item), message: 'Quotation sent to customer email.' });
+  } catch (err) {
+    if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Not found' });
+    next(err);
+  }
 });
 
 // ── PATCH /api/catering/:id/price ─────────────────────────────────────────
 router.patch('/:id/price', protect, authorize('owner','manager'), async (req, res, next) => {
   try {
-    const item = await CateringOrder.findByIdAndUpdate(req.params.id, { total_price: req.body.total_price }, { new: true });
-    if (!item) return res.status(404).json({ success: false, message: 'Not found' });
-    res.json({ success: true, data: item });
-  } catch (err) { next(err); }
+    const item = await prisma.cateringOrder.update({
+      where: { id: req.params.id },
+      data: { total_price: req.body.total_price === undefined ? undefined : Number(req.body.total_price) },
+    });
+    res.json({ success: true, data: withId(item) });
+  } catch (err) {
+    if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Not found' });
+    next(err);
+  }
 });
 
 // ── DELETE /api/catering/:id ──────────────────────────────────────────────
 router.delete('/:id', protect, authorize('owner'), async (req, res, next) => {
   try {
-    const item = await CateringOrder.findByIdAndDelete(req.params.id);
-    if (!item) return res.status(404).json({ success: false, message: 'Not found' });
+    await prisma.cateringOrder.delete({ where: { id: req.params.id } });
     res.json({ success: true, message: 'Catering request deleted' });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Not found' });
+    next(err);
+  }
 });
 
 // ── GET /api/catering/send-reminders ─────────────────────────────────────
@@ -260,23 +321,32 @@ router.get('/send-reminders', protect, authorize('owner', 'manager'), async (req
     const tomorrowStr = tomorrowStart.toISOString().split('T')[0]; // YYYY-MM-DD
 
     // Find catering orders whose event_date falls tomorrow
-    const events = await CateringOrder.find({
-      event_date: { $gte: tomorrowStart, $lte: tomorrowEnd },
-      status: { $in: ['pending', 'confirmed'] },
-      reminder_24h_sent: { $ne: true }, // guard: never remind twice
+    const events = await prisma.cateringOrder.findMany({
+      where: {
+        event_date: { gte: tomorrowStart, lte: tomorrowEnd },
+        status: { in: ['pending', 'confirmed'] },
+        // NOT NULL column, so `not: true` is the same set Mongo's $ne matched.
+        reminder_24h_sent: { not: true }, // guard: never remind twice
+      },
     });
 
     let sentCount = 0;
     for (const event of events) {
       // Notify owner, manager AND chefs
-      const staff = await User.find({ role: { $in: ['owner', 'manager', 'chef'] }, is_active: true });
-      await Notification.insertMany(staff.map(u => ({
-        user_id: u._id, type: 'catering_reminder',
+      const staff = await prisma.user.findMany({
+        where: { role: { in: ['owner', 'manager', 'chef'] }, is_active: true },
+        select: { id: true },
+      });
+      await notifyMany(staff.map(u => ({
+        user_id: u.id, type: 'catering_reminder',
         title: '📅 Catering Event Tomorrow!',
         message: `Reminder: "${event.event_type || 'Catering event'}" for ${event.guest_count || event.guests} guests is scheduled for tomorrow (${tomorrowStr}). Contact: ${event.customer_name || event.contact_name} — ${event.email || event.contact_email}.`,
       })));
       // Email chefs about tomorrow's catering event
-      const chefs = await User.find({ role: 'chef', is_active: true, email: { $exists: true, $ne: '' } });
+      const chefs = await prisma.user.findMany({
+        where: { role: 'chef', is_active: true, email: { not: null, notIn: [''] } },
+        select: { email: true },
+      });
       for (const chef of chefs) {
         await sendEmail({
           to: chef.email,
@@ -301,7 +371,10 @@ router.get('/send-reminders', protect, authorize('owner', 'manager'), async (req
         });
       }
       // Also email owner + manager
-      const managers = await User.find({ role: { $in: ['owner', 'manager'] }, is_active: true, email: { $exists: true, $ne: '' } });
+      const managers = await prisma.user.findMany({
+        where: { role: { in: ['owner', 'manager'] }, is_active: true, email: { not: null, notIn: [''] } },
+        select: { email: true },
+      });
       for (const mgr of managers) {
         await sendEmail({
           to: mgr.email,
@@ -352,7 +425,7 @@ router.get('/send-reminders', protect, authorize('owner', 'manager'), async (req
         });
       }
       sentCount++;
-      await CateringOrder.findByIdAndUpdate(event._id, { reminder_24h_sent: true });
+      await prisma.cateringOrder.update({ where: { id: event.id }, data: { reminder_24h_sent: true } });
     }
 
     res.json({ success: true, message: `Reminders sent for ${sentCount} event(s) happening tomorrow.` });

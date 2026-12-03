@@ -1,8 +1,40 @@
 const express          = require('express');
 const router           = express.Router();
 const { protect }      = require('../middleware/auth');
-const DeliveryPricing  = require('../models/DeliveryPricing');
+// Phase 6.3 Batch C: the config row is a Postgres row. The service owns the
+// "create the default if none is active" behaviour, so the route reuses it.
+const prisma           = require('../config/prisma');
+const { withId }       = require('../utils/serialize');
 const { calculateDeliveryPrice, getPricingConfig } = require('../services/deliveryPricingService');
+
+const NUMBER_FIELDS = [
+  'base_price', 'base_km', 'per_km_rate', 'max_delivery_km',
+  'peak_hour_charge',
+  'late_night_charge', 'late_night_start', 'late_night_end',
+  'small_order_fee', 'small_order_threshold', 'free_delivery_threshold',
+  'surge_multiplier',
+];
+// late_night_start/end are Int columns; Mongoose cast "22" for us, Prisma will not.
+const INT_FIELDS = ['late_night_start', 'late_night_end'];
+
+const toConfigData = (body) => {
+  const data = {};
+  for (const field of NUMBER_FIELDS) {
+    if (body[field] === undefined) continue;
+    const num = Number(body[field]);
+    data[field] = INT_FIELDS.includes(field)
+      ? Math.trunc(num || 0)
+      : (Number.isFinite(num) ? num : 0);
+  }
+  if (body.surge_active !== undefined) data.surge_active = !!body.surge_active;
+  // peak_hours is a jsonb array of {start,end} windows — the old subdoc array.
+  if (body.peak_hours !== undefined) {
+    data.peak_hours = Array.isArray(body.peak_hours)
+      ? body.peak_hours.map(p => ({ start: Number(p.start) || 0, end: Number(p.end) || 0 }))
+      : [];
+  }
+  return data;
+};
 
 // ── POST /api/delivery-pricing/calculate ──────────────────────────────────────
 // Calculate delivery fee for a destination + current cart value.
@@ -33,7 +65,7 @@ router.post('/calculate', protect, async (req, res, next) => {
 router.get('/config', protect, async (req, res, next) => {
   try {
     const config = await getPricingConfig();
-    res.json({ success: true, data: config });
+    res.json({ success: true, data: withId(config) });
   } catch (err) { next(err); }
 });
 
@@ -45,22 +77,15 @@ router.put('/config', protect, async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'Owner or Manager access required.' });
     }
 
-    let config = await DeliveryPricing.findOne({ is_active: true });
-    if (!config) config = new DeliveryPricing({ name: 'default' });
-
-    const allowed = [
-      'base_price', 'base_km', 'per_km_rate', 'max_delivery_km',
-      'peak_hour_charge', 'peak_hours',
-      'late_night_charge', 'late_night_start', 'late_night_end',
-      'small_order_fee', 'small_order_threshold', 'free_delivery_threshold',
-      'surge_multiplier', 'surge_active',
-    ];
-    allowed.forEach(field => {
-      if (req.body[field] !== undefined) config[field] = req.body[field];
+    // getPricingConfig() already creates the default row when none is active,
+    // which is what the old `new DeliveryPricing({name:'default'})` fallback did.
+    const current = await getPricingConfig();
+    const config  = await prisma.deliveryPricing.update({
+      where: { id: current.id },
+      data: toConfigData(req.body),
     });
-    await config.save();
 
-    res.json({ success: true, data: config, message: 'Pricing config updated.' });
+    res.json({ success: true, data: withId(config), message: 'Pricing config updated.' });
   } catch (err) { next(err); }
 });
 

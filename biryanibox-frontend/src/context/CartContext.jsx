@@ -129,6 +129,17 @@ export const CartProvider = ({ children }) => {
     } catch { await loadCartFromDB(true); }
   };
 
+  // Drop whole cart lines by id. Used when the server reports items that are no
+  // longer on the menu: a persisted localStorage cart outlives a menu change, so
+  // without this the same dead line blocks checkout on every retry.
+  const removeLines = async (ids) => {
+    const drop = new Set((ids || []).map(String));
+    if (!drop.size) return;
+    setCart(prev => prev.filter(i => !drop.has(String(i._id || i.id))));
+    if (inTableSession || !isCustomerLoggedIn()) return;
+    await Promise.all([...drop].map(id => cartAPI.remove(id).catch(() => {})));
+  };
+
   const clearCart = async () => {
     setCart([]);
     if (inTableSession || !isCustomerLoggedIn()) return;
@@ -138,7 +149,7 @@ export const CartProvider = ({ children }) => {
   const total = cart.reduce((sum, item) => sum + (item.price || 0) * item.quantity, 0);
 
   return (
-    <CartContext.Provider value={{ cart, addToCart, removeFromCart, clearCart, total, tableNumber, setTableNumber, syncing }}>
+    <CartContext.Provider value={{ cart, addToCart, removeFromCart, removeLines, clearCart, total, tableNumber, setTableNumber, syncing }}>
       {children}
     </CartContext.Provider>
   );

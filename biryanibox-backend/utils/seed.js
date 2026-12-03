@@ -1,30 +1,45 @@
 require('dotenv').config({ path: require('path').resolve(__dirname, '../.env') });
-const mongoose  = require('mongoose');
 const bcrypt    = require('bcryptjs');
-const User             = require('../models/User');
-const MenuItem         = require('../models/MenuItem');
-const Ingredient       = require('../models/Ingredient');
-const KitchenStation   = require('../models/KitchenStation');
-const ChefProfile      = require('../models/ChefProfile');
-const LoyaltyTier      = require('../models/LoyaltyTier');
-const RestaurantTable  = require('../models/RestaurantTable');
+const prisma    = require('../config/prisma');
+
+// ── Postgres-only since Phase 6.5 ────────────────────────────────────────────
+// Every table below lives in Postgres now, so this file writes exclusively
+// through Prisma. The guard is kept on purpose: the seed still truncates before
+// inserting, and it now targets the live Supabase database. Deleting users also
+// cascades to their carts, addresses, notifications, leaves, shifts and chef
+// profiles, so this is never safe to run by accident.
+if (process.env.SEED_ALLOW_DESTRUCTIVE !== '1') {
+  console.error('seed.js wipes users, menu items, ingredients, kitchen stations, chef profiles,');
+  console.error('loyalty tiers and restaurant tables in Postgres, then re-inserts demo rows.');
+  console.error('Deleting users also cascades to their carts, addresses, notifications, leaves and');
+  console.error('shift logs, so never add SEED_ALLOW_DESTRUCTIVE=1 by accident.');
+  process.exit(1);
+}
 
 const seed = async () => {
-  await mongoose.connect(process.env.MONGO_URI);
-  console.log('Connected to MongoDB');
+  await prisma.$connect();
+  console.log('Connected to PostgreSQL');
 
-  // Clear all collections
-  await Promise.all([
-    User.deleteMany({}), MenuItem.deleteMany({}), Ingredient.deleteMany({}),
-    KitchenStation.deleteMany({}), ChefProfile.deleteMany({}),
-    LoyaltyTier.deleteMany({}), RestaurantTable.deleteMany({}),
-  ]);
+  // Child rows first: Mongo's parallel deleteMany({}) needed no order, Postgres
+  // foreign keys (and the cascades they fire) do.
+  await prisma.chefProfile.deleteMany({});
+  await prisma.restaurantTable.deleteMany({});
+  await prisma.chefOrderAssignment.deleteMany({});
+  await prisma.chefShift.deleteMany({});
+  await prisma.loyaltyTransaction.deleteMany({});
+  await prisma.menuItem.deleteMany({});
+  await prisma.ingredient.deleteMany({});
+  await prisma.kitchenStation.deleteMany({});
+  await prisma.loyaltyTier.deleteMany({});
+  await prisma.user.deleteMany({});
   console.log('Cleared existing data');
 
   const salt = await bcrypt.genSalt(10);
 
   // ── Users ──────────────────────────────────────────────────────────────────
-  const users = await User.insertMany([
+  // createMany returns only a count, so the rows are read back below: the chef
+  // profiles and table zones need the ids that insertMany used to hand back.
+  await prisma.user.createMany({ data: [
     { name: 'Rajesh Kumar',   email: 'owner@biryanibox.com',    password_hash: await bcrypt.hash('owner123',    salt), role: 'owner',    is_active: true },
     { name: 'Priya Nair',     email: 'manager@biryanibox.com',  password_hash: await bcrypt.hash('manager123',  salt), role: 'manager',  is_active: true },
     // 4 Waiters
@@ -45,18 +60,23 @@ const seed = async () => {
     { name: 'Kiran Das',      email: 'rider3@biryanibox.com',   password_hash: await bcrypt.hash('rider123',    salt), role: 'delivery', is_active: true, vehicle_type: 'Scooter',    driver_rating: 4.7, delivery_count: 0 },
     // Customer
     { name: 'Anjali Verma',   email: 'customer@biryanibox.com', password_hash: await bcrypt.hash('customer123', salt), role: 'customer', is_active: true, loyalty_points: 850, order_count: 12 },
-  ]);
+  ] });
+  const users = await prisma.user.findMany({ select: { id: true, email: true } });
   console.log('Users seeded (16 users)');
 
   // ── Kitchen Stations (6 stations) ─────────────────────────────────────────
-  const stations = await KitchenStation.insertMany([
+  await prisma.kitchenStation.createMany({ data: [
     { name: 'Biryani Station',   capacity: 5, is_active: true },
     { name: 'Grill Station',     capacity: 3, is_active: true },
     { name: 'Dessert Station',   capacity: 2, is_active: true },
     { name: 'Curry Station',     capacity: 4, is_active: true },
     { name: 'Tandoor Station',   capacity: 3, is_active: true },
     { name: 'Beverages Station', capacity: 2, is_active: true },
-  ]);
+  ] });
+  // Same reason as users: re-read for ids, keyed by name because findMany does
+  // not promise insert order.
+  const stations = await prisma.kitchenStation.findMany({ select: { id: true, name: true } });
+  const stationId = (name) => stations.find(s => s.name === name)?.id ?? null;
   console.log('Kitchen stations seeded (6 stations)');
 
   // ── Chef Profiles (6 chefs, one per station) ───────────────────────────────
@@ -67,18 +87,18 @@ const seed = async () => {
   const chef5 = users.find(u => u.email === 'chef5@biryanibox.com');
   const chef6 = users.find(u => u.email === 'chef6@biryanibox.com');
 
-  await ChefProfile.insertMany([
-    { user_id: chef1._id, specialization: 'Biryani',   experience_years: 8, station_id: stations[0]._id, status: 'active' },
-    { user_id: chef2._id, specialization: 'Grill',     experience_years: 5, station_id: stations[1]._id, status: 'active' },
-    { user_id: chef3._id, specialization: 'Desserts',  experience_years: 3, station_id: stations[2]._id, status: 'active' },
-    { user_id: chef4._id, specialization: 'Curries',   experience_years: 6, station_id: stations[3]._id, status: 'active' },
-    { user_id: chef5._id, specialization: 'Tandoor',   experience_years: 7, station_id: stations[4]._id, status: 'active' },
-    { user_id: chef6._id, specialization: 'Beverages', experience_years: 2, station_id: stations[5]._id, status: 'active' },
-  ]);
+  await prisma.chefProfile.createMany({ data: [
+    { user_id: chef1.id, specialization: 'Biryani',   experience_years: 8, station_id: stationId('Biryani Station'),   status: 'active' },
+    { user_id: chef2.id, specialization: 'Grill',     experience_years: 5, station_id: stationId('Grill Station'),     status: 'active' },
+    { user_id: chef3.id, specialization: 'Desserts',  experience_years: 3, station_id: stationId('Dessert Station'),   status: 'active' },
+    { user_id: chef4.id, specialization: 'Curries',   experience_years: 6, station_id: stationId('Curry Station'),     status: 'active' },
+    { user_id: chef5.id, specialization: 'Tandoor',   experience_years: 7, station_id: stationId('Tandoor Station'),   status: 'active' },
+    { user_id: chef6.id, specialization: 'Beverages', experience_years: 2, station_id: stationId('Beverages Station'), status: 'active' },
+  ] });
   console.log('Chef profiles seeded (6 chefs)');
 
   // ── Menu Items (from Biryani Box Menu) ───────────────────────────────────────
-  await MenuItem.insertMany([
+  await prisma.menuItem.createMany({ data: [
 
     // ── DOSA CORNER (11 items) ──
     {
@@ -510,11 +530,11 @@ const seed = async () => {
       image_url: 'https://images.pexels.com/photos/9617396/pexels-photo-9617396.jpeg',
       description: 'Thick sweetened hung curd with saffron, cardamom, and dry fruits.',
     },
-  ]);
+  ] });
   console.log('Menu items seeded (59 items — full Biryani Box Menu)');
 
   // ── Ingredients (25 items) ─────────────────────────────────────────────────
-  await Ingredient.insertMany([
+  await prisma.ingredient.createMany({ data: [
     // Grains & Rice
     { name: 'Basmati Rice',        unit: 'kg',     stock: 80,  min_stock: 15, unit_cost: 4.50 },
     { name: 'Whole Wheat Flour',   unit: 'kg',     stock: 30,  min_stock: 8,  unit_cost: 1.80 },
@@ -549,19 +569,19 @@ const seed = async () => {
     { name: 'Biryani Spice Mix',   unit: 'kg',     stock: 12,  min_stock: 2,  unit_cost: 15.00 },
     { name: 'Garam Masala',        unit: 'kg',     stock: 5,   min_stock: 1,  unit_cost: 18.00 },
     { name: 'Saffron', unit: 'g', stock: 100, min_stock: 20, unit_cost: 0.50 },
-  ]);
+  ] });
   console.log('Ingredients seeded (25 items)');
 
   // ── Loyalty Tiers ──────────────────────────────────────────────────────────
-  await LoyaltyTier.insertMany([
+  await prisma.loyaltyTier.createMany({ data: [
     { name: 'Bronze', min_points: 0,    max_points: 999,  discount_percent: 5,  perks: ['5% off orders', 'Birthday bonus'] },
     { name: 'Silver', min_points: 1000, max_points: 2999, discount_percent: 10, perks: ['10% off orders', 'Priority seating'] },
     { name: 'Gold',   min_points: 3000, max_points: null, discount_percent: 15, perks: ['15% off orders', 'Free delivery', 'VIP table'] },
-  ]);
+  ] });
   console.log('Loyalty tiers seeded');
 
   // ── Restaurant Tables (9 tables) ───────────────────────────────────────────
-  await RestaurantTable.insertMany([
+  await prisma.restaurantTable.createMany({ data: [
     { table_number: 1, label: 'Table 1', capacity: 4,  type: 'regular', status: 'available', is_active: true },
     { table_number: 2, label: 'Table 2', capacity: 4,  type: 'regular', status: 'available', is_active: true },
     { table_number: 3, label: 'Table 3', capacity: 6,  type: 'regular', status: 'available', is_active: true },
@@ -571,7 +591,7 @@ const seed = async () => {
     { table_number: 7, label: 'Table 7', capacity: 10, type: 'vip',     status: 'available', is_active: true },
     { table_number: 8, label: 'Table 8', capacity: 12, type: 'vip',     status: 'available', is_active: true },
     { table_number: 9, label: 'Table 9', capacity: 8,  type: 'vip',     status: 'available', is_active: true },
-  ]);
+  ] });
   console.log('Restaurant tables seeded');
 
   // ── AUTO-ASSIGN Waiters to their Table Zones ──────────────────────────────
@@ -583,13 +603,14 @@ const seed = async () => {
   const waiter2 = users.find(u => u.email === 'waiter2@biryanibox.com');
   const waiter3 = users.find(u => u.email === 'waiter3@biryanibox.com');
 
-  await RestaurantTable.updateMany({ table_number: { $in: [1, 2, 3] } }, { waiter_id: waiter1._id });
-  await RestaurantTable.updateMany({ table_number: { $in: [4, 5, 6] } }, { waiter_id: waiter2._id });
-  await RestaurantTable.updateMany({ table_number: { $in: [7, 8, 9] } }, { waiter_id: waiter3._id });
+  // Mongoose took (filter, update); Prisma takes ({ where }, { data }).
+  await prisma.restaurantTable.updateMany({ where: { table_number: { in: [1, 2, 3] } }, data: { waiter_id: waiter1.id } });
+  await prisma.restaurantTable.updateMany({ where: { table_number: { in: [4, 5, 6] } }, data: { waiter_id: waiter2.id } });
+  await prisma.restaurantTable.updateMany({ where: { table_number: { in: [7, 8, 9] } }, data: { waiter_id: waiter3.id } });
   console.log('Waiter zones assigned:');
-  console.log(`  Waiter1 (${waiter1._id}) → Tables 1, 2, 3`);
-  console.log(`  Waiter2 (${waiter2._id}) → Tables 4, 5, 6`);
-  console.log(`  Waiter3 (${waiter3._id}) → Tables 7, 8, 9`);
+  console.log(`  Waiter1 (${waiter1.id}) → Tables 1, 2, 3`);
+  console.log(`  Waiter2 (${waiter2.id}) → Tables 4, 5, 6`);
+  console.log(`  Waiter3 (${waiter3.id}) → Tables 7, 8, 9`);
   console.log(`  Waiter4 → Delivery & Pickup (no tables)`);
 
   console.log('\n✅ Seed complete!\n');
@@ -620,7 +641,7 @@ const seed = async () => {
   console.log('  Rider3:   rider3@biryanibox.com   / rider123');
   console.log('  Customer: customer@biryanibox.com / customer123');
 
-  await mongoose.disconnect();
+  await prisma.$disconnect();
 };
 
 seed().catch(err => { console.error(err); process.exit(1); });

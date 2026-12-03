@@ -3,8 +3,16 @@ const router  = express.Router();
 const crypto  = require('crypto');
 const nodemailer = require('nodemailer');
 const { Resend } = require('resend');
-const User    = require('../models/User');
+const prisma = require('../config/prisma');
 const { protect } = require('../middleware/auth');
+const {
+  hashPassword,
+  matchPassword,
+  resolveNameFields,
+  generateOtp,
+  signToken,
+} = require('../services/userService');
+const { withId } = require('../utils/serialize');
 
 // ─── Roles ────────────────────────────────────────────────────────────────────
 // Roles the rest of the API actually authorizes (see middleware/auth.js and the
@@ -48,7 +56,7 @@ const isExpired = (date) => !date || new Date(date).getTime() < Date.now();
 
 // Single shape for every endpoint that returns a session.
 const authPayload = (user) => ({
-  id:             user._id,
+  id:             user.id || user._id,
   name:           user.name,
   first_name:     user.first_name,
   last_name:      user.last_name,
@@ -190,28 +198,44 @@ router.post('/send-otp', async (req, res, next) => {
       });
     }
 
-    const existing = await User.findOne({ email: normalizedEmail });
+    const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (existing && existing.is_verified) {
       return res.status(409).json({ success: false, message: 'Email already registered. Please sign in instead.' });
     }
 
     const fullName = (name || `${first_name || ''} ${last_name || ''}`.trim()) || existing?.name || 'Guest';
 
-    const user = existing || new User({ email: normalizedEmail });
-    user.name          = fullName;
-    user.first_name    = first_name ? String(first_name).trim() : user.first_name;
-    user.last_name     = last_name ? String(last_name).trim() : user.last_name;
-    user.phone         = mobile || phone || user.phone;
-    user.role          = selectedRole;
-    // Never keep a usable password until the address is verified.
-    user.password_hash = pendingPassword();
-    user.is_verified   = false;
+    const nameFields = resolveNameFields(
+      {
+        name: fullName,
+        first_name: first_name ? String(first_name).trim() : undefined,
+        last_name: last_name ? String(last_name).trim() : undefined,
+      },
+      existing || {},
+    );
 
-    const otp = user.generateOTP();
-    await user.save({ validateBeforeSave: false });
+    const otp = generateOtp();
+    const data = {
+      name:          nameFields.name || fullName || 'Guest',
+      first_name:    nameFields.first_name,
+      last_name:     nameFields.last_name,
+      phone:         mobile || phone || existing?.phone || null,
+      role:          selectedRole,
+      // Never keep a usable password until the address is verified.
+      password_hash: await hashPassword(pendingPassword()),
+      is_verified:   false,
+      otp_code:      otp.otp_code,
+      otp_expires:   otp.otp_expires,
+    };
+
+    if (existing) {
+      await prisma.user.update({ where: { id: existing.id }, data });
+    } else {
+      await prisma.user.create({ data: { email: normalizedEmail, ...data } });
+    }
 
     try {
-      await sendOTPEmail(normalizedEmail, otp, fullName);
+      await sendOTPEmail(normalizedEmail, otp.otp_code, fullName);
     } catch (mailErr) {
       console.error('[Email] OTP delivery failed:', mailErr.message);
       return res.status(502).json({
@@ -241,37 +265,50 @@ router.post('/verify-otp', async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
     }
 
-    const user = await User.findOne({ email: normalizedEmail });
-    if (!user) return res.status(400).json({ success: false, message: 'Please request an OTP first' });
-    if (user.is_verified) {
+    const pending = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+    if (!pending) return res.status(400).json({ success: false, message: 'Please request an OTP first' });
+    if (pending.is_verified) {
       return res.status(409).json({ success: false, message: 'Email already registered. Please sign in instead.' });
     }
-    if (!user.otp_code || !safeEqual(user.otp_code, String(otp).trim())) {
+    if (!pending.otp_code || !safeEqual(pending.otp_code, String(otp).trim())) {
       return res.status(400).json({ success: false, message: 'Invalid OTP' });
     }
-    if (isExpired(user.otp_expires)) {
+    if (isExpired(pending.otp_expires)) {
       return res.status(400).json({ success: false, message: 'OTP expired. Request a new one.' });
     }
 
-    const fullName = (name || `${first_name || ''} ${last_name || ''}`.trim()) || user.name;
+    const fullName = (name || `${first_name || ''} ${last_name || ''}`.trim()) || pending.name;
 
     // The role is intentionally NOT read from this request — it was validated and
     // stored by /send-otp, so an OTP cannot be reused to escalate privileges.
     // Re-resolve it so rows pending from an older UI land on a usable role.
-    user.role          = resolveSignupRole(user.role) || 'customer';
-    user.name          = fullName;
-    if (first_name) user.first_name = String(first_name).trim();
-    if (last_name)  user.last_name  = String(last_name).trim();
-    if (mobile || phone) user.phone = mobile || phone;
-    user.password_hash = password;
-    user.is_verified   = true;
-    user.otp_code      = undefined;
-    user.otp_expires   = undefined;
-    await user.save();
+    const resolvedRole = resolveSignupRole(pending.role) || 'customer';
+    const nameFields = resolveNameFields(
+      {
+        name: fullName,
+        first_name: first_name ? String(first_name).trim() : undefined,
+        last_name: last_name ? String(last_name).trim() : undefined,
+      },
+      pending,
+    );
+
+    const data = {
+      role:          resolvedRole,
+      name:          nameFields.name || fullName,
+      first_name:    nameFields.first_name,
+      last_name:     nameFields.last_name,
+      password_hash: await hashPassword(password),
+      is_verified:   true,
+      otp_code:      null,
+      otp_expires:   null,
+    };
+    if (mobile || phone) data.phone = mobile || phone;
+
+    const user = await prisma.user.update({ where: { id: pending.id }, data });
 
     res.json({
       success: true,
-      token:   user.getSignedToken(),
+      token:   signToken(user),
       user:    authPayload(user),
     });
   } catch (err) { next(err); }
@@ -305,7 +342,7 @@ router.post('/register', async (req, res, next) => {
 
     // Check every row, not just verified ones, so a pending signup isn't hit with
     // a duplicate-key 500 when it already owns this email.
-    const existing = await User.findOne({ email: normalizedEmail });
+    const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (existing?.is_verified) {
       return res.status(409).json({ success: false, message: 'Email already registered' });
     }
@@ -316,20 +353,28 @@ router.post('/register', async (req, res, next) => {
       });
     }
 
-    const user = await User.create({
-      name:          fullName,
-      first_name:    first_name ? String(first_name).trim() : undefined,
-      last_name:     last_name ? String(last_name).trim() : undefined,
-      email:         normalizedEmail,
-      phone:         mobile || phone,
-      password_hash: password,
-      role:          selectedRole,
-      is_verified:   true,
+    const nameFields = resolveNameFields({
+      name:       fullName,
+      first_name: first_name ? String(first_name).trim() : undefined,
+      last_name:  last_name ? String(last_name).trim() : undefined,
+    });
+
+    const user = await prisma.user.create({
+      data: {
+        name:          nameFields.name || fullName,
+        first_name:    nameFields.first_name,
+        last_name:     nameFields.last_name,
+        email:         normalizedEmail,
+        phone:         mobile || phone || null,
+        password_hash: await hashPassword(password),
+        role:          selectedRole,
+        is_verified:   true,
+      },
     });
 
     res.status(201).json({
       success: true,
-      token:   user.getSignedToken(),
+      token:   signToken(user),
       user:    authPayload(user),
     });
   } catch (err) { next(err); }
@@ -345,14 +390,13 @@ router.post('/login', async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Email and password required' });
     }
 
-    const user = await User.findOne({ email: normalizedEmail });
+    const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (!user || !user.password_hash) {
       return res.status(401).json({ success: false, message: 'Invalid credentials' });
     }
 
     // A malformed/garbage hash makes bcrypt throw — treat it as a failed login.
-    let isMatch = false;
-    try { isMatch = await user.matchPassword(password); } catch { isMatch = false; }
+    const isMatch = await matchPassword(password, user.password_hash);
     if (!isMatch) return res.status(401).json({ success: false, message: 'Invalid credentials' });
 
     // Accounts that never finished the OTP step used to keep the literal "TEMP"
@@ -371,7 +415,7 @@ router.post('/login', async (req, res, next) => {
 
     res.json({
       success: true,
-      token:   user.getSignedToken(),
+      token:   signToken(user),
       user:    authPayload(user),
     });
   } catch (err) { next(err); }
@@ -385,9 +429,11 @@ router.post('/logout', protect, (req, res) => {
 // ─── GET /api/auth/me ─────────────────────────────────────────────────────────
 router.get('/me', protect, async (req, res, next) => {
   try {
-    const user = await User.findById(req.user._id).select('-password_hash -reset_token -reset_expire -otp_code');
+    const user = await prisma.user.findUnique({ where: { id: req.user.id } });
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
-    res.json({ success: true, data: user });
+    // Mirrors `.select('-password_hash -reset_token -reset_expire -otp_code')`
+    const { password_hash, reset_token, reset_expire, otp_code, ...safe } = user;
+    res.json({ success: true, data: withId(safe) });
   } catch (err) { next(err); }
 });
 
@@ -396,7 +442,7 @@ router.post('/refresh', protect, (req, res) => {
   if (!req.user.is_active || req.user.is_approved === false) {
     return res.status(403).json({ success: false, message: 'Account is not allowed to sign in' });
   }
-  res.json({ success: true, token: req.user.getSignedToken() });
+  res.json({ success: true, token: signToken(req.user) });
 });
 
 // ─── POST /api/auth/forgot-password ──────────────────────────────────────────
@@ -406,13 +452,17 @@ router.post('/forgot-password', async (req, res, next) => {
     const normalizedEmail = normalizeEmail(req.body.email);
     if (!normalizedEmail) return res.status(400).json({ success: false, message: 'Email required' });
 
-    const user = await User.findOne({ email: normalizedEmail });
+    const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (!user) return res.status(404).json({ success: false, message: 'No user with that email' });
 
     const resetToken = crypto.randomBytes(20).toString('hex');
-    user.reset_token  = crypto.createHash('sha256').update(resetToken).digest('hex');
-    user.reset_expire = new Date(Date.now() + 10 * 60 * 1000);
-    await user.save({ validateBeforeSave: false });
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        reset_token:  crypto.createHash('sha256').update(resetToken).digest('hex'),
+        reset_expire: new Date(Date.now() + 10 * 60 * 1000),
+      },
+    });
 
     const clientUrl  = (process.env.CLIENT_URL || 'http://localhost:5173').split(',')[0].trim().replace(/\/+$/, '');
     const resetLink  = `${clientUrl}/reset-password?token=${resetToken}`;
@@ -456,16 +506,25 @@ router.post('/reset-password', async (req, res, next) => {
     }
 
     const hashed = crypto.createHash('sha256').update(String(token)).digest('hex');
-    const user = await User.findOne({ reset_token: hashed, reset_expire: { $gt: Date.now() } });
+    const user = await prisma.user.findFirst({
+      where: {
+        reset_token:  hashed,
+        reset_expire: { gt: new Date() },
+      },
+    });
     if (!user) return res.status(400).json({ success: false, message: 'Invalid or expired token' });
 
-    user.password_hash = password;
-    user.is_verified   = true;
-    user.reset_token   = undefined;
-    user.reset_expire  = undefined;
-    await user.save();
+    const updated = await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        password_hash: await hashPassword(password),
+        is_verified:   true,
+        reset_token:   null,
+        reset_expire:  null,
+      },
+    });
 
-    res.json({ success: true, token: user.getSignedToken() });
+    res.json({ success: true, token: signToken(updated) });
   } catch (err) { next(err); }
 });
 
@@ -475,14 +534,17 @@ router.post('/forgot-password-otp', async (req, res, next) => {
     const normalizedEmail = normalizeEmail(req.body.email);
     if (!normalizedEmail) return res.status(400).json({ success: false, message: 'Email required' });
 
-    const user = await User.findOne({ email: normalizedEmail });
+    const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (!user) return res.status(404).json({ success: false, message: 'No account found with that email' });
 
-    const otp = user.generateOTP();
-    await user.save({ validateBeforeSave: false });
+    const otp = generateOtp();
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { otp_code: otp.otp_code, otp_expires: otp.otp_expires },
+    });
 
     try {
-      await sendOTPEmail(normalizedEmail, otp, user.name, 'Reset Your Biryani Box Password');
+      await sendOTPEmail(normalizedEmail, otp.otp_code, user.name, 'Reset Your Biryani Box Password');
     } catch (mailErr) {
       console.error('[Email] Reset OTP delivery failed:', mailErr.message);
       return res.status(502).json({
@@ -508,7 +570,7 @@ router.post('/reset-password-otp', async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
     }
 
-    const user = await User.findOne({ email: normalizedEmail });
+    const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (!user) return res.status(404).json({ success: false, message: 'No account found with that email' });
     if (!user.otp_code || !safeEqual(user.otp_code, String(otp).trim())) {
       return res.status(400).json({ success: false, message: 'Invalid OTP' });
@@ -517,13 +579,17 @@ router.post('/reset-password-otp', async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'OTP expired. Request a new one.' });
     }
 
-    user.password_hash = new_password;
     // Proving control of the inbox also verifies the address and clears any
     // half-finished signup state.
-    user.is_verified   = true;
-    user.otp_code      = undefined;
-    user.otp_expires   = undefined;
-    await user.save();
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        password_hash: await hashPassword(new_password),
+        is_verified:   true,
+        otp_code:      null,
+        otp_expires:   null,
+      },
+    });
 
     res.json({ success: true, message: 'Password updated successfully.' });
   } catch (err) { next(err); }

@@ -1,8 +1,10 @@
 const express = require('express');
 const router = express.Router();
-const User = require('../models/User');
-const LoyaltyTransaction = require('../models/LoyaltyTransaction');
+const prisma = require('../config/prisma');
+// Phase 6.3 Batch B: loyalty_transactions moved to Postgres.
 const { protect, authorize } = require('../middleware/auth');
+const { hashPassword, matchPassword, resolveNameFields } = require('../services/userService');
+const { withId, withIds } = require('../utils/serialize');
 
 // All non-customer, non-owner staff roles a manager/owner can create
 const SUPPORT_ROLES = ['servant', 'helper', 'cleaner', 'security'];
@@ -17,32 +19,75 @@ const canManage = (requesterRole, targetRole) => {
   return false;
 };
 
+// Prisma rejects unknown keys (Mongoose silently dropped them) and will not cast
+// strings to Date/Int, so request bodies are whitelisted and coerced first.
+const USER_WRITABLE_FIELDS = [
+  'name', 'first_name', 'last_name', 'email', 'phone', 'avatar_url',
+  'dob', 'gender', 'address', 'city', 'state', 'pincode',
+  'emergency_contact_name', 'emergency_contact_phone', 'joining_date',
+  'id_proof_type', 'id_proof_number', 'bank_account', 'ifsc_code', 'salary',
+  'is_active', 'is_approved', 'disabled_reason', 'disabled_at',
+  'loyalty_points', 'order_count', 'total_spent',
+  'vehicle_type', 'driver_rating', 'delivery_count',
+];
+
+const DATE_FIELDS = ['dob', 'joining_date', 'disabled_at'];
+const NUMBER_FIELDS = ['salary', 'loyalty_points', 'order_count', 'total_spent', 'driver_rating', 'delivery_count'];
+
+const pickUserFields = (body = {}) => {
+  const data = {};
+  for (const field of USER_WRITABLE_FIELDS) {
+    if (body[field] === undefined) continue;
+    let value = body[field];
+
+    if (DATE_FIELDS.includes(field)) {
+      value = value === null || value === '' ? null : new Date(value);
+      if (value instanceof Date && Number.isNaN(value.getTime())) continue;
+    } else if (NUMBER_FIELDS.includes(field)) {
+      if (value === null || value === '') continue;
+      value = Number(value);
+      if (Number.isNaN(value)) continue;
+    }
+
+    data[field] = value;
+  }
+  return data;
+};
+
+// Mirrors `.select('-password_hash -reset_token -reset_expire')`
+const selectSafeUser = (user) => {
+  if (!user) return user;
+  const { password_hash, reset_token, reset_expire, ...safe } = user;
+  return withId(safe);
+};
+
 // GET /api/users — waiter has read-only access for Riders Hub
 router.get('/', protect, authorize('owner', 'manager', 'waiter'), async (req, res, next) => {
   try {
     const { role } = req.query;
-    const filter = {};
-    if (role) filter.role = role;
+    const where = {};
+    if (role) where.role = role;
     // Manager: can only see roles they manage (no customers, no owners)
     if (req.user.role === 'manager') {
-      filter.role = { $in: role ? [role].filter(r => MANAGER_ROLES.includes(r)) : MANAGER_ROLES };
+      where.role = { in: role ? [role].filter(r => MANAGER_ROLES.includes(r)) : MANAGER_ROLES };
     }
     // Waiter: read-only — can only see delivery riders for Riders Hub
     if (req.user.role === 'waiter') {
-      filter.role = 'delivery';
+      where.role = 'delivery';
     }
     // Owner: can see everyone including customers — no filter override
-    const users = await User.find(filter).select('-password_hash -reset_token -reset_expire');
-    res.json({ success: true, count: users.length, data: users });
+    const users = await prisma.user.findMany({ where });
+    const data = users.map(selectSafeUser);
+    res.json({ success: true, count: data.length, data });
   } catch (err) { next(err); }
 });
 
 // GET /api/users/me — get own profile
 router.get('/me', protect, async (req, res, next) => {
   try {
-    const user = await User.findById(req.user._id).select('-password_hash -reset_token -reset_expire');
+    const user = await prisma.user.findUnique({ where: { id: req.user.id } });
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
-    res.json({ success: true, data: user });
+    res.json({ success: true, data: selectSafeUser(user) });
   } catch (err) { next(err); }
 });
 
@@ -52,10 +97,15 @@ router.patch('/me', protect, async (req, res, next) => {
     const allowed = ['name', 'phone', 'avatar_url'];
     const updateData = {};
     allowed.forEach(field => { if (req.body[field] !== undefined) updateData[field] = req.body[field]; });
-    const updated = await User.findByIdAndUpdate(req.user._id, updateData, { new: true, runValidators: true })
-      .select('-password_hash -reset_token -reset_expire');
-    if (!updated) return res.status(404).json({ success: false, message: 'User not found' });
-    res.json({ success: true, data: updated });
+
+    const existing = await prisma.user.findUnique({ where: { id: req.user.id } });
+    if (!existing) return res.status(404).json({ success: false, message: 'User not found' });
+
+    const updated = await prisma.user.update({
+      where: { id: req.user.id },
+      data: updateData,
+    });
+    res.json({ success: true, data: selectSafeUser(updated) });
   } catch (err) { next(err); }
 });
 
@@ -66,12 +116,17 @@ router.patch('/me/password', protect, async (req, res, next) => {
     const curPass = current_password || currentPassword;
     const newPass = new_password || newPassword;
     if (!curPass || !newPass) return res.status(400).json({ success: false, message: 'current_password and new_password are required' });
-    const user = await User.findById(req.user._id);
+
+    const user = await prisma.user.findUnique({ where: { id: req.user.id } });
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
-    const match = await user.matchPassword(curPass);
+
+    const match = await matchPassword(curPass, user.password_hash);
     if (!match) return res.status(401).json({ success: false, message: 'Current password is incorrect' });
-    user.password_hash = newPass;
-    await user.save();
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { password_hash: await hashPassword(newPass) },
+    });
     res.json({ success: true, message: 'Password updated successfully' });
   } catch (err) { next(err); }
 });
@@ -79,9 +134,9 @@ router.patch('/me/password', protect, async (req, res, next) => {
 // GET /api/users/:id
 router.get('/:id', protect, async (req, res, next) => {
   try {
-    const user = await User.findById(req.params.id).select('-password_hash -reset_token -reset_expire');
+    const user = await prisma.user.findUnique({ where: { id: req.params.id } });
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
-    res.json({ success: true, data: user });
+    res.json({ success: true, data: selectSafeUser(user) });
   } catch (err) { next(err); }
 });
 
@@ -100,24 +155,39 @@ router.post('/', protect, async (req, res, next) => {
     }
 
     const rawPassword = password || password_hash || 'BiryaniBox@123';
-    const user = await User.create({ ...rest, role, password_hash: rawPassword });
-    const { password_hash: _, ...safeUser } = user.toObject();
-    res.status(201).json({ success: true, data: safeUser });
+    const data = pickUserFields(rest);
+    const nameFields = resolveNameFields(rest, {});
+
+    const user = await prisma.user.create({
+      data: {
+        ...data,
+        role,
+        name:          data.name || nameFields.name || 'Staff',
+        first_name:    data.first_name !== undefined ? data.first_name : nameFields.first_name,
+        last_name:     data.last_name !== undefined ? data.last_name : nameFields.last_name,
+        password_hash: await hashPassword(rawPassword),
+      },
+    });
+
+    res.status(201).json({ success: true, data: selectSafeUser(user) });
   } catch (err) { next(err); }
 });
 
 // PUT /api/users/:id — update staff, including role change
 router.put('/:id', protect, async (req, res, next) => {
   try {
-    const target = await User.findById(req.params.id);
+    const target = await prisma.user.findUnique({ where: { id: req.params.id } });
     if (!target) return res.status(404).json({ success: false, message: 'User not found' });
 
-    const { password_hash, password, role: newRole, ...updateData } = req.body;
+    // password fields are handled by the dedicated password endpoints
+    const { password_hash, password, role: newRole, ...updateBody } = req.body;
 
     // Check current role management permission
     if (!canManage(req.user.role, target.role)) {
       return res.status(403).json({ success: false, message: `Not authorized to update ${target.role}` });
     }
+
+    const updateData = pickUserFields(updateBody);
 
     // If role is being changed, check permission for new role too
     if (newRole && newRole !== target.role) {
@@ -127,16 +197,18 @@ router.put('/:id', protect, async (req, res, next) => {
       updateData.role = newRole;
     }
 
-    const updated = await User.findByIdAndUpdate(req.params.id, updateData, { new: true, runValidators: true })
-      .select('-password_hash -reset_token -reset_expire');
-    res.json({ success: true, data: updated });
+    const updated = await prisma.user.update({
+      where: { id: target.id },
+      data: updateData,
+    });
+    res.json({ success: true, data: selectSafeUser(updated) });
   } catch (err) { next(err); }
 });
 
 // PATCH /api/users/:id/status — temporarily enable/disable staff
 router.patch('/:id/status', protect, authorize('owner', 'manager'), async (req, res, next) => {
   try {
-    const target = await User.findById(req.params.id);
+    const target = await prisma.user.findUnique({ where: { id: req.params.id } });
     if (!target) return res.status(404).json({ success: false, message: 'User not found' });
 
     if (!canManage(req.user.role, target.role)) {
@@ -150,9 +222,11 @@ router.patch('/:id/status', protect, authorize('owner', 'manager'), async (req, 
       disabled_at: is_active ? null : new Date(),
     };
 
-    const user = await User.findByIdAndUpdate(req.params.id, updateData, { new: true })
-      .select('-password_hash');
-    res.json({ success: true, data: user });
+    const user = await prisma.user.update({
+      where: { id: target.id },
+      data: updateData,
+    });
+    res.json({ success: true, data: selectSafeUser(user) });
   } catch (err) { next(err); }
 });
 
@@ -162,14 +236,19 @@ router.patch('/:id/password', protect, async (req, res, next) => {
     const { currentPassword, newPassword, current_password, new_password } = req.body;
     const curPass = currentPassword || current_password;
     const newPass = newPassword || new_password;
-    const user = await User.findById(req.params.id);
+
+    const user = await prisma.user.findUnique({ where: { id: req.params.id } });
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+
     if (req.user.role !== 'owner') {
-      const match = await user.matchPassword(curPass);
+      const match = await matchPassword(curPass, user.password_hash);
       if (!match) return res.status(401).json({ success: false, message: 'Current password incorrect' });
     }
-    user.password_hash = newPass;
-    await user.save();
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { password_hash: await hashPassword(newPass) },
+    });
     res.json({ success: true, message: 'Password updated' });
   } catch (err) { next(err); }
 });
@@ -177,10 +256,11 @@ router.patch('/:id/password', protect, async (req, res, next) => {
 // DELETE /api/users/:id
 router.delete('/:id', protect, authorize('owner', 'manager'), async (req, res, next) => {
   try {
-    const target = await User.findById(req.params.id);
+    const target = await prisma.user.findUnique({ where: { id: req.params.id } });
     if (!target) return res.status(404).json({ success: false, message: 'User not found' });
     if (target.role === 'owner') return res.status(400).json({ success: false, message: 'Cannot delete owner account' });
-    await User.findByIdAndDelete(req.params.id);
+
+    await prisma.user.delete({ where: { id: target.id } });
     res.json({ success: true, message: 'User deleted' });
   } catch (err) { next(err); }
 });
@@ -188,9 +268,17 @@ router.delete('/:id', protect, authorize('owner', 'manager'), async (req, res, n
 // GET /api/users/:id/loyalty
 router.get('/:id/loyalty', protect, async (req, res, next) => {
   try {
-    const user = await User.findById(req.params.id).select('loyalty_points name');
+    const user = await prisma.user.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, loyalty_points: true, name: true },
+    });
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
-    const transactions = await LoyaltyTransaction.find({ user_id: req.params.id }).sort({ created_at: -1 }).limit(20);
+
+    const transactions = withIds(await prisma.loyaltyTransaction.findMany({
+      where: { user_id: req.params.id },
+      orderBy: { created_at: 'desc' },
+      take: 20,
+    }));
     res.json({ success: true, data: { points: user.loyalty_points, transactions } });
   } catch (err) { next(err); }
 });
@@ -199,10 +287,19 @@ router.get('/:id/loyalty', protect, async (req, res, next) => {
 router.patch('/:id/loyalty', protect, authorize('owner', 'manager'), async (req, res, next) => {
   try {
     const { points, description } = req.body;
-    const user = await User.findByIdAndUpdate(req.params.id, { $inc: { loyalty_points: points } }, { new: true }).select('loyalty_points');
-    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
-    await LoyaltyTransaction.create({ user_id: req.params.id, type: 'adjust', points, description });
-    res.json({ success: true, data: user });
+
+    const existing = await prisma.user.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ success: false, message: 'User not found' });
+
+    // Replaces Mongo's { $inc: { loyalty_points: points } }
+    const user = await prisma.user.update({
+      where: { id: existing.id },
+      data: { loyalty_points: { increment: Number(points) || 0 } },
+      select: { id: true, loyalty_points: true },
+    });
+
+    await prisma.loyaltyTransaction.create({ data: { user_id: req.params.id, type: 'adjust', points, description } });
+    res.json({ success: true, data: withId(user) });
   } catch (err) { next(err); }
 });
 
