@@ -6,6 +6,7 @@ const { withId, foldRelations } = require('../utils/serialize');
 // Phase 5a: MenuRecipe, Ingredient, Delivery.
 // Phase 6.3 Batch B: GiftCard, GiftCardTransaction, LoyaltyTransaction.
 const { protect } = require('../middleware/auth');
+const { normalizeSpiceWord, cleanInstructions } = require('../utils/spice');
 
 // The old Mongoose Order schema generated this in a pre('save') hook; Prisma has no hooks.
 const nextOrderNumber = () => 'BOX-' + Date.now();
@@ -90,9 +91,11 @@ router.post('/', protect, async (req, res, next) => {
       delivery_notes,
       knock_bell,          // true = ring bell/knock, false = do not disturb (delivery only)
       pickup_extra_items,  // extra items requested at pickup (e.g. spoons, sambar)
+      spiceness,           // customer heat preference: word or 0–3
+      special_instructions,// free-text request typed at checkout
       // ── DISCOUNT FIELDS (sent from Checkout.jsx) ──────────────────────────
       coupon_code,         // reward coupon code used
-      coupon_discount: rawCouponDiscount, // discount amount from reward coupon ($200 etc.)
+      coupon_discount: rawCouponDiscount, // discount amount from reward coupon (₹200 etc.)
     } = req.body;
 
     // Validate delivery address
@@ -217,6 +220,8 @@ router.post('/', protect, async (req, res, next) => {
             knock_bell:         order_type === 'delivery' ? (knock_bell !== false) : undefined,
             pickup_extra_items: order_type === 'pickup' ? (pickup_extra_items || '') : null,
             distance_km:        order_type === 'delivery' ? deliveryDistanceKm : null,
+            spiceness:          normalizeSpiceWord(spiceness),
+            special_instructions: cleanInstructions(special_instructions) ?? null,
           },
         });
 

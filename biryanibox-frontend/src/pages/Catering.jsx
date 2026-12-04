@@ -237,7 +237,7 @@ const Catering = () => {
                   <div className="flex items-center gap-2 mb-4">
                     <Users size={14} className="text-text-muted" />
                     <span className="text-xs text-text-muted">{pkg.guests} guests</span>
-                    <span className="ml-auto text-lg font-black text-primary">${pkg.price_per_head}<span className="text-xs text-text-muted font-normal">/head</span></span>
+                    <span className="ml-auto text-lg font-black text-primary">₹{pkg.price_per_head}<span className="text-xs text-text-muted font-normal">/head</span></span>
                   </div>
                   <div className="space-y-1.5">
                     {pkg.items.map(item => (
@@ -297,7 +297,7 @@ const Catering = () => {
                             <p className="font-bold text-white text-sm truncate">{item.name}</p>
                             <p className="text-[10px] text-text-muted">{item.category}</p>
                           </div>
-                          <span className="text-primary font-black text-sm shrink-0">${(item.price || 0).toFixed(0)}</span>
+                          <span className="text-primary font-black text-sm shrink-0">₹{(item.price || 0).toFixed(0)}</span>
                         </div>
                         {item.description && <p className="text-[10px] text-text-muted mb-3 line-clamp-1">{item.description}</p>}
                         {qty === 0 ? (
@@ -347,14 +347,14 @@ const Catering = () => {
                 <p className="text-sm font-black text-green-400">Menu Selection Ready</p>
                 <p className="text-xs text-text-muted mt-0.5">
                   {selectedPackage
-                    ? `${selectedPackage.name} package · $${selectedPackage.price_per_head}/head`
+                    ? `${selectedPackage.name} package · ₹${selectedPackage.price_per_head}/head`
                     : `${totalCustomItems} item type${totalCustomItems !== 1 ? 's' : ''} selected`}
                 </p>
                 {quoteValue > 0 && (
                   <div className="mt-3 pt-3 border-t border-white/10 flex items-center justify-between">
                     <div>
                       <p className="text-[10px] uppercase font-black text-text-muted tracking-widest">Estimated Quote</p>
-                      <p className="text-2xl font-black text-yellow-400">${quoteValue.toLocaleString()}</p>
+                      <p className="text-2xl font-black text-yellow-400">₹{quoteValue.toLocaleString()}</p>
                     </div>
                     <div className="text-right">
                       <p className="text-[10px] uppercase font-black text-text-muted tracking-widest">For</p>
@@ -405,7 +405,7 @@ const Catering = () => {
                 <DollarSign size={16} className="text-yellow-400 shrink-0" />
                 <div>
                   <p className="text-[10px] uppercase font-black text-yellow-400 tracking-widest">Your Estimated Quote</p>
-                  <p className="text-xl font-black text-white">${quoteValue.toLocaleString()} <span className="text-xs text-text-muted font-normal">for {formData.guest_count} guests</span></p>
+                  <p className="text-xl font-black text-white">₹{quoteValue.toLocaleString()} <span className="text-xs text-text-muted font-normal">for {formData.guest_count} guests</span></p>
                 </div>
               </div>
             )}
@@ -440,7 +440,7 @@ const Catering = () => {
                     </div>
                     <div className="flex items-center gap-2 text-text-muted">
                       <DollarSign size={14} className="text-primary" />
-                      {order.total_price ? `$${order.total_price.toFixed(0)}` : order.quote_value ? `Est. $${order.quote_value.toLocaleString()} (pending confirmation)` : 'Quote pending'}
+                      {order.total_price ? `₹${order.total_price.toFixed(0)}` : order.quote_value ? `Est. ₹${order.quote_value.toLocaleString()} (pending confirmation)` : 'Quote pending'}
                     </div>
                   </div>
                 </MotionDiv>

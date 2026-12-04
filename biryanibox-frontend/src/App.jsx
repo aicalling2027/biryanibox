@@ -13,6 +13,7 @@ import Catering          from './pages/Catering';
 import Reservations      from './pages/Reservations';
 import Contact           from './pages/Contact';
 import ProfileHub        from './pages/ProfileHub';
+import DesignSystem       from './pages/DesignSystem';
 import ProtectedRoute    from './components/ProtectedRoute';
 
 // Redirect already-logged-in users away from /login to their dashboard
@@ -50,6 +51,9 @@ function App() {
         <Route path="/reservations" element={<Reservations />} />
         <Route path="/contact"      element={<Contact />} />
         <Route path="/profile"      element={<ProfileHub />} />
+
+        {/* ── Design system reference (static, no auth) ── */}
+        <Route path="/design-system" element={<DesignSystem />} />
 
         {/* ── Staff login — hidden from already-logged-in users ── */}
         <Route path="/customerAuth" element={<LoginGuard><CustomerAuth /></LoginGuard>} />

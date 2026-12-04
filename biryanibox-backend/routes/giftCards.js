@@ -255,7 +255,7 @@ router.post('/redeem', protect, async (req, res, next) => {
         remaining_balance,
         status: updated.status,
         message: remaining_balance > 0
-          ? `$${amount_used.toFixed(2)} redeemed. Remaining balance: $${remaining_balance.toFixed(2)}`
+          ? `₹${amount_used.toFixed(2)} redeemed. Remaining balance: ₹${remaining_balance.toFixed(2)}`
           : 'Gift card fully redeemed.',
       },
     });

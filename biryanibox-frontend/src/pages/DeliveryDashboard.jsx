@@ -336,7 +336,7 @@ const DeliveryCard = ({ delivery, onAccept, onSkip, onPickup, onTransit, onDeliv
           )}
           <div className="flex items-center gap-1.5 bg-green-500/15 border border-green-500/30 rounded-lg px-3 py-1.5">
             <DollarSign size={12} className="text-green-400" />
-            <span className="text-green-400 font-black text-sm">${fee}</span>
+            <span className="text-green-400 font-black text-sm">₹{fee}</span>
             {distKm > 0 && <span className="text-green-400/60 text-[10px]">· {distKm}km</span>}
           </div>
           {distKm > 0 && (
@@ -367,7 +367,7 @@ const DeliveryCard = ({ delivery, onAccept, onSkip, onPickup, onTransit, onDeliv
                 <p className={`text-[10px] mt-0.5 ${isPrepaid ? 'text-green-400/70' : 'text-yellow-400/80'}`}>
                   {isPrepaid
                     ? `Payment done via ${pm.toUpperCase()} — no cash collection needed.`
-                    : `Collect $${orderTotal.toFixed(2)} cash from customer on delivery.`}
+                    : `Collect ₹${orderTotal.toFixed(2)} cash from customer on delivery.`}
                 </p>
               </div>
             </div>
@@ -523,7 +523,7 @@ const DeliveryCard = ({ delivery, onAccept, onSkip, onPickup, onTransit, onDeliv
                     <p className={`text-[10px] mt-0.5 ${isPrepaid ? 'text-green-400/70' : 'text-yellow-400/70'}`}>
                       {isPrepaid
                         ? `Payment was via ${(pm || '').toUpperCase()} — no cash needed. Tap Paid to complete.`
-                        : `Please collect $${orderTotal.toFixed(2)} cash from the customer, then tap Paid.`}
+                        : `Please collect ₹${orderTotal.toFixed(2)} cash from the customer, then tap Paid.`}
                     </p>
                   </div>
                 </div>
@@ -777,7 +777,7 @@ export default function DeliveryDashboard() {
 
         {/* Stats Cards */}
         <div className="grid grid-cols-2 gap-3 mt-5">
-          <StatCard icon={DollarSign} label="Today's Earnings" value={`$${(stats.today_earnings||0).toFixed(2)}`} color="text-green-400" bg="bg-green-500/10" border="border-green-500/20" />
+          <StatCard icon={DollarSign} label="Today's Earnings" value={`₹${(stats.today_earnings||0).toFixed(2)}`} color="text-green-400" bg="bg-green-500/10" border="border-green-500/20" />
           <StatCard icon={Truck} label="Today's Trips" value={stats.today_deliveries||0} color="text-orange-400" bg="bg-orange-500/10" border="border-orange-500/20" />
         </div>
 
@@ -886,7 +886,7 @@ export default function DeliveryDashboard() {
                       </div>
                     </div>
                     <div className="text-right">
-                      <p className={`font-black text-base ${isPaidOrder ? 'text-yellow-400' : 'text-green-400'}`}>+${d.delivery_fee || 0}</p>
+                      <p className={`font-black text-base ${isPaidOrder ? 'text-yellow-400' : 'text-green-400'}`}>+₹{d.delivery_fee || 0}</p>
                       <p className="text-white/20 text-[10px]">{isPaidOrder ? 'Collected' : 'Earned'}</p>
                     </div>
                   </motion.div>
@@ -929,7 +929,7 @@ export default function DeliveryDashboard() {
 
               <div className="grid grid-cols-2 gap-3">
                 <StatCard icon={Truck}      label="Total Deliveries" value={stats.total_deliveries||0}                     color="text-orange-400" bg="bg-orange-500/10" border="border-orange-500/20" />
-                <StatCard icon={DollarSign} label="Total Earned"     value={`$${(stats.total_earnings||0).toFixed(2)}`}    color="text-green-400"  bg="bg-green-500/10"  border="border-green-500/20" />
+                <StatCard icon={DollarSign} label="Total Earned"     value={`₹${(stats.total_earnings||0).toFixed(2)}`}    color="text-green-400"  bg="bg-green-500/10"  border="border-green-500/20" />
                 <StatCard icon={Activity}   label="Today's Trips"    value={stats.today_deliveries||0}                     color="text-blue-400"   bg="bg-blue-500/10"   border="border-blue-500/20" />
                 <StatCard icon={SkipForward}label="Skipped Orders"   value={stats.total_skipped||0}                        color="text-red-400"    bg="bg-red-500/10"    border="border-red-500/20" />
               </div>
@@ -939,11 +939,11 @@ export default function DeliveryDashboard() {
                 <p className="text-xs font-black uppercase tracking-widest text-white/40 mb-4 flex items-center gap-2"><DollarSign size={12} /> Distance-Based Delivery Fees</p>
                 <div className="space-y-2">
                   {[
-                    ['0–2 km',  '$40',  'bg-blue-500/20 text-blue-400'],
-                    ['2–5 km',  '$60',  'bg-green-500/20 text-green-400'],
-                    ['5–10 km', '$80',  'bg-yellow-500/20 text-yellow-400'],
-                    ['10–15 km','$100', 'bg-orange-500/20 text-orange-400'],
-                    ['15+ km',  '$100 + $8/km', 'bg-red-500/20 text-red-400'],
+                    ['0–2 km',  '₹40',  'bg-blue-500/20 text-blue-400'],
+                    ['2–5 km',  '₹60',  'bg-green-500/20 text-green-400'],
+                    ['5–10 km', '₹80',  'bg-yellow-500/20 text-yellow-400'],
+                    ['10–15 km','₹100', 'bg-orange-500/20 text-orange-400'],
+                    ['15+ km',  '₹100 + ₹8/km', 'bg-red-500/20 text-red-400'],
                   ].map(([range, fee, cls]) => (
                     <div key={range} className="flex items-center justify-between">
                       <div className="flex items-center gap-2">

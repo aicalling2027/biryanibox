@@ -9,8 +9,10 @@ const safeLS = {
 
 const getToken = () => safeLS.get('bb_token');
 
-const headers = (extra = {}) => ({
-  'Content-Type': 'application/json',
+const headers = (extra = {}, isFormData = false) => ({
+  // For FormData the browser must own Content-Type so it can append the multipart
+  // boundary — setting it by hand makes the upload unparseable.
+  ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
   ...(getToken() ? { Authorization: `Bearer ${getToken()}` } : {}),
   ...extra,
 });
@@ -27,7 +29,7 @@ const request = async (path, options = {}) => {
   try {
     res = await fetch(`${BASE}${path}`, {
       ...options,
-      headers: headers(options.headers),
+      headers: headers(options.headers, options.body instanceof FormData),
     });
   } catch (networkErr) {
     throw new Error('Network error — is the server running?');
@@ -97,6 +99,12 @@ export const menuAPI = {
   toggleAvailability: (id)         => request(`/menu/${id}/availability`, { method: 'PATCH' }),
   updateStock:        (id, stock)  => request(`/menu/${id}/stock`,  { method: 'PATCH', body: JSON.stringify({ stock }) }),
   delete:             (id)         => request(`/menu/${id}`,        { method: 'DELETE' }),
+  // Multipart upload → Supabase Storage; resolves to { url, path }.
+  uploadImage:        (file)       => {
+    const body = new FormData();
+    body.append('image', file);
+    return request('/menu/upload-image', { method: 'POST', body });
+  },
 };
 
 // ── INGREDIENTS ───────────────────────────────────────────────────
@@ -410,6 +418,8 @@ export const normalizeOrder = (order) => ({
   delivery_notes:            order.delivery_notes   || '',
   knock_bell:                order.knock_bell,
   pickup_extra_items:        order.pickup_extra_items || '',
+  // Free-text kitchen request typed by the customer (or the waiter at the POS)
+  special_instructions:      order.special_instructions || '',
   // Delivery record (attached by orders list route for delivery/pickup/takeaway orders)
   delivery:                  order.delivery || null,
   isNew:                     false,
@@ -442,7 +452,7 @@ export const deliveryPricingAPI = {
   /**
    * Calculate delivery fee for a given destination + cart value.
    * @param {string|{lat:number,lng:number}} destination  Address or coordinates
-   * @param {number} orderValue  Current cart subtotal ($)
+   * @param {number} orderValue  Current cart subtotal (₹)
    * @returns Promise<{distance, distanceKm, duration, deliveryFee, freeDelivery, breakdown}>
    */
   calculate: (destination, orderValue = 0) =>

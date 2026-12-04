@@ -197,7 +197,7 @@ const LiveOrderCard = ({ order, onRefresh }) => {
         </div>
         <div className="flex justify-between items-center border-t border-white/10 pt-3">
           <span className="text-text-muted text-sm font-bold">Total</span>
-          <span className="text-primary text-base font-black">${(order.total || 0).toFixed(2)}</span>
+          <span className="text-primary text-base font-black">₹{(order.total || 0).toFixed(2)}</span>
         </div>
       </div>
 
@@ -655,7 +655,7 @@ const CouponCard = ({ coupon, index }) => {
           <div className="flex items-center gap-2 mb-1">
             <Ticket size={14} className={coupon.is_used || isExpired ? 'text-white/30' : 'text-primary'} />
             <span className={`text-2xl font-black ${coupon.is_used || isExpired ? 'text-white/40' : 'text-primary'}`}>
-              ${coupon.amount} OFF
+              ₹{coupon.amount} OFF
             </span>
           </div>
           <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest">
@@ -742,7 +742,7 @@ const RewardsTab = ({ user }) => {
   const activeCoupons = rewardCoupons.filter(c => !c.is_used && (!c.expires_at || new Date(c.expires_at) >= new Date()));
   const usedOrExpiredCoupons = rewardCoupons.filter(c => c.is_used || (c.expires_at && new Date(c.expires_at) < new Date()));
 
-  // Milestone crossings: which orders pushed the running total past a $1000 mark
+  // Milestone crossings: which orders pushed the running total past a ₹1000 mark
   const milestoneCrossings = new Set();
   orderRows.forEach(({ runningTotal }) => {
     const ms = Math.floor(runningTotal / MILESTONE);
@@ -759,7 +759,7 @@ const RewardsTab = ({ user }) => {
             <div>
               <p className="text-[10px] font-black uppercase tracking-widest text-primary/70 mb-2">Total Loyalty Points</p>
               <p className="text-6xl font-black text-white">{points.toLocaleString()}</p>
-              <p className="text-text-muted text-sm mt-1">≈ ${(points * 0.1).toFixed(0)} redeemable value</p>
+              <p className="text-text-muted text-sm mt-1">≈ ₹{(points * 0.1).toFixed(0)} redeemable value</p>
             </div>
             <div className={`px-4 py-2 rounded-2xl border text-sm font-black flex items-center gap-2 ${currentTier.bg} ${currentTier.color}`}>
               <span>{currentTier.icon}</span> {currentTier.name}
@@ -792,10 +792,10 @@ const RewardsTab = ({ user }) => {
           <div className="flex items-center gap-2">
             <TrendingUp size={16} className="text-primary" />
             <span className="text-[11px] font-black uppercase tracking-widest text-white">
-              Rewards Tracker — ${COUPON_VALUE} at ${MILESTONE.toLocaleString()}
+              Rewards Tracker — ₹{COUPON_VALUE} at ₹{MILESTONE.toLocaleString()}
             </span>
           </div>
-          <span className="text-primary font-black text-sm">${totalSpent.toFixed(2)} spent</span>
+          <span className="text-primary font-black text-sm">₹{totalSpent.toFixed(2)} spent</span>
         </div>
 
         {/* Order rows table */}
@@ -828,7 +828,7 @@ const RewardsTab = ({ user }) => {
                         >
                           <div className="flex-1 h-px bg-primary/40" />
                           <span className="text-[9px] font-black text-primary uppercase tracking-widest px-2 py-1 bg-primary/10 border border-primary/30 rounded-full flex items-center gap-1">
-                            <Ticket size={9} /> ${COUPON_VALUE} Coupon Unlocked!
+                            <Ticket size={9} /> ₹{COUPON_VALUE} Coupon Unlocked!
                           </span>
                           <div className="flex-1 h-px bg-primary/40" />
                         </motion.div>
@@ -843,10 +843,10 @@ const RewardsTab = ({ user }) => {
                           {new Date(order.created_at).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: 'numeric' })}
                         </span>
                         <span className="text-xs font-black text-white text-center">
-                          +${(order.total || 0).toFixed(2)}
+                          +₹{(order.total || 0).toFixed(2)}
                         </span>
                         <span className="text-xs font-black text-primary text-right">
-                          ${runningTotal.toFixed(2)}
+                          ₹{runningTotal.toFixed(2)}
                         </span>
                       </motion.div>
                     </React.Fragment>
@@ -861,10 +861,10 @@ const RewardsTab = ({ user }) => {
         <div className="relative z-10 px-6 pb-6 pt-5">
           <div className="flex items-center justify-between mb-1.5">
             <span className="text-[10px] text-text-muted font-bold">
-              Next reward at ${((earnedMilestones + 1) * MILESTONE).toLocaleString()}
+              Next reward at ₹{((earnedMilestones + 1) * MILESTONE).toLocaleString()}
             </span>
             <span className="text-[10px] text-text-muted font-bold">
-              ${(MILESTONE - spentTowardNext).toFixed(2)} to go
+              ₹{(MILESTONE - spentTowardNext).toFixed(2)} to go
             </span>
           </div>
           <div className="h-2.5 bg-white/10 rounded-full overflow-hidden">
@@ -902,7 +902,7 @@ const RewardsTab = ({ user }) => {
           <Lock size={28} className="mx-auto mb-3 text-white/20" />
           <p className="text-sm font-bold text-white/60 uppercase tracking-widest">No active coupons yet</p>
           <p className="text-xs text-text-muted mt-1">
-            Spend ${(MILESTONE - spentTowardNext).toFixed(0)} more to unlock a ${COUPON_VALUE} coupon!
+            Spend ₹{(MILESTONE - spentTowardNext).toFixed(0)} more to unlock a ₹{COUPON_VALUE} coupon!
           </p>
         </div>
       )}
@@ -913,7 +913,7 @@ const RewardsTab = ({ user }) => {
         <div className="space-y-3">
           {[
             { label: 'Every order placed',    pts: '+10 pts',  icon: ShoppingBag },
-            { label: 'Order above $500',      pts: '+25 pts',  icon: TrendingUp  },
+            { label: 'Order above ₹500',      pts: '+25 pts',  icon: TrendingUp  },
             { label: 'Submit feedback',        pts: '+5 pts',   icon: MessageSquare },
             { label: 'Refer a friend',         pts: '+50 pts',  icon: Gift        },
           ].map(({ label, pts, icon: Icon }) => (
@@ -1108,7 +1108,7 @@ const OrderHistory = () => {
                     </p>
                   </div>
                   <div className="text-right shrink-0">
-                    <p className="text-lg font-bold text-primary mb-1">${(order.total || 0).toFixed(2)}</p>
+                    <p className="text-lg font-bold text-primary mb-1">₹{(order.total || 0).toFixed(2)}</p>
                     <span className={`text-[9px] font-black px-2 py-1 rounded-full uppercase
                       ${order.status === 'paid' ? 'bg-green-500/20 text-green-400' :
                         order.status === 'cancelled' ? 'bg-red-500/20 text-red-400' : 'bg-white/10 text-text-muted'}`}>

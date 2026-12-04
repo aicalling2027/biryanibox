@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { OrderContext } from './contexts';
+import React, { useState, useEffect, useCallback, useContext } from 'react';
+import { AuthContext, OrderContext } from './contexts';
 import { menuAPI, ingredientsAPI, ordersAPI, normalizeIngredient, normalizeOrder } from '../services/api';
 import { MOCK_MENU } from './menuData';
 
 export const OrderProvider = ({ children }) => {
+  const { user } = useContext(AuthContext) || {};
   const [orders, setOrders] = useState([]);
   const [ingredients, setIngredients] = useState([]);
   const [menu, setMenu] = useState([]);
@@ -43,15 +44,21 @@ export const OrderProvider = ({ children }) => {
     });
   }, []);
 
-  // Load ingredients — only for staff (customers don't need ingredient data)
+  // Load ingredients — only for staff (customers don't need ingredient data).
+  // Keyed on the signed-in user: this provider is already mounted when someone
+  // logs in, so a mount-only fetch ran before the token existed and left the
+  // chef's Ingredient Stock panel empty until a hard reload.
   useEffect(() => {
     const token = localStorage.getItem('bb_token');
-    const role = getUserRole();
-    if (!token || role === 'customer' || role === 'delivery') return;
+    const role = user?.role || getUserRole();
+    if (!token || !role || role === 'customer' || role === 'delivery') {
+      setIngredients([]);
+      return;
+    }
     ingredientsAPI.getAll().then(res => {
       setIngredients(res.data.map(normalizeIngredient));
     }).catch(() => {});
-  }, []);
+  }, [user]);
 
   // Load orders — role-aware:
   //   customers  → GET /api/orders/history/:id  (their own orders only)
@@ -124,7 +131,7 @@ export const OrderProvider = ({ children }) => {
       const {
         delivery_address, delivery_notes, distance_km, order_type,
         payment_method, customer_email, customer_phone, customer_name,
-        knock_bell, pickup_extra_items,
+        knock_bell, pickup_extra_items, spiceness, special_instructions,
       } = deliveryParams;
 
       // order_type is now always passed inside deliveryParams from POS
@@ -148,6 +155,9 @@ export const OrderProvider = ({ children }) => {
         // Delivery arrival preference & pickup extras
         knock_bell:          isDelivery ? (knock_bell !== undefined ? knock_bell : true) : undefined,
         pickup_extra_items:  isPickup   ? (pickup_extra_items || undefined) : undefined,
+        // Kitchen preferences — carried for every order type
+        spiceness:           spiceness ?? undefined,
+        special_instructions: special_instructions || undefined,
       };
 
       const res      = await ordersAPI.create(payload);

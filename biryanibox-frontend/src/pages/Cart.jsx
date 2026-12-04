@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 
 import { resolveMenuImage, getLocalMenuImage } from '../utils/menuImage';
+import '../styles/cart-light.css';
 
 const getItemImage = (item) => resolveMenuImage(item);
 
@@ -197,7 +198,7 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
                   )}
                   <div className="border-t border-white/10 pt-1.5 flex justify-between font-black text-xs">
                     <span className="text-white/50">Total</span>
-                    <span className="text-primary">${typeof displayTotal === 'number' ? displayTotal.toFixed(2) : '—'}</span>
+                    <span className="text-primary">₹{typeof displayTotal === 'number' ? displayTotal.toFixed(2) : '—'}</span>
                   </div>
                 </div>
 
@@ -262,7 +263,7 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
 
   // ── FULL PAGE mode (when cart is empty and only tracking is shown) ──────────
   return (
-    <div className="min-h-screen bg-bg-main text-white pt-28 px-6 pb-12 md:px-12">
+    <div className="cart-page min-h-screen pt-28 px-6 pb-12 md:px-12">
       <div className="max-w-2xl mx-auto space-y-8">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -346,7 +347,7 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
           </div>
           <div className="border-t border-white/10 pt-4 flex items-center justify-between">
             <span className="text-white/60 font-bold text-sm">Total</span>
-            <span className="text-primary font-black text-lg">${typeof displayTotal === 'number' ? displayTotal.toFixed(2) : '—'}</span>
+            <span className="text-primary font-black text-lg">₹{typeof displayTotal === 'number' ? displayTotal.toFixed(2) : '—'}</span>
           </div>
         </div>
 
@@ -355,11 +356,11 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
             <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
               className="bg-gradient-to-br from-primary/20 to-yellow-500/10 border border-primary/40 rounded-3xl p-6 space-y-4">
               <div className="text-3xl text-center">🎉</div>
-              <h3 className="text-xl font-black text-white text-center">$200 Reward Unlocked!</h3>
-              <p className="text-text-muted text-sm text-center">You crossed <span className="text-primary font-bold">${REWARD_MILESTONE}</span> in orders!</p>
+              <h3 className="text-xl font-black text-white text-center">₹200 Reward Unlocked!</h3>
+              <p className="text-text-muted text-sm text-center">You crossed <span className="text-primary font-bold">₹{REWARD_MILESTONE}</span> in orders!</p>
               <div className="bg-bg-main/70 border border-primary/30 rounded-2xl p-4 text-center">
                 <p className="text-primary font-black text-lg tracking-widest">{newCoupon.code}</p>
-                <p className="text-text-muted text-xs mt-1">Saves up to ${REWARD_AMOUNT} · One-time use</p>
+                <p className="text-text-muted text-xs mt-1">Saves up to ₹{REWARD_AMOUNT} · One-time use</p>
               </div>
             </motion.div>
           )}
@@ -374,10 +375,10 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
         )}
 
         <div className="flex gap-4">
-          <button onClick={onNewOrder} className="flex-1 py-4 bg-white/5 border border-white/10 rounded-2xl text-white text-xs font-black uppercase tracking-widest hover:bg-white/10 transition-all">
+          <button onClick={onNewOrder} className="flex-1 whitespace-nowrap py-4 bg-white/5 border border-white/10 rounded-2xl text-white text-xs font-black uppercase tracking-widest hover:bg-white/10 transition-all">
             + New Order
           </button>
-          <button onClick={() => navigate(menuHref)} className="flex-1 py-4 btn-primary rounded-2xl text-xs font-black uppercase tracking-widest flex items-center justify-center gap-2">
+          <button onClick={() => navigate(menuHref)} className="flex-1 whitespace-nowrap py-4 btn-primary rounded-2xl text-xs font-black uppercase tracking-widest flex items-center justify-center gap-2">
             Back to Menu <ArrowRight size={14} />
           </button>
         </div>
@@ -419,10 +420,10 @@ const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, 
     )}
 
     <div className="flex gap-3 justify-center mt-4">
-      <button onClick={onTrack} className="px-8 py-3 bg-primary text-white font-black text-xs uppercase tracking-widest rounded-full hover:bg-primary-hover transition-all">
+      <button onClick={onTrack} className="px-8 py-3 whitespace-nowrap bg-primary text-white font-black text-xs uppercase tracking-widest rounded-full hover:bg-primary-hover transition-all">
         Track Order
       </button>
-      <button onClick={onNewOrder} className="px-8 py-3 bg-white/5 border border-white/10 text-white font-black text-xs uppercase tracking-widest rounded-full hover:bg-white/10 transition-all">
+      <button onClick={onNewOrder} className="px-8 py-3 whitespace-nowrap bg-white/5 border border-white/10 text-white font-black text-xs uppercase tracking-widest rounded-full hover:bg-white/10 transition-all">
         New Order
       </button>
     </div>
@@ -838,7 +839,7 @@ const Cart = () => {
   // Show success banner immediately after placing order
   if (showSuccess && placedOrderNum) {
     return (
-      <div className="min-h-screen bg-bg-main text-white flex items-center justify-center p-6">
+      <div className="cart-page min-h-screen flex items-center justify-center p-6">
         <div className="max-w-md w-full">
           <OrderSuccessBanner
             orderNum={placedOrderNum}
@@ -854,7 +855,7 @@ const Cart = () => {
 
   // ── Cart view ────────────────────────────────────────────────────────────────
   return (
-    <div className="min-h-screen bg-bg-main text-white pt-28 px-6 pb-12 md:px-12">
+    <div className="cart-page min-h-screen pt-28 px-6 pb-12 md:px-12">
       <div className="container max-w-4xl mx-auto">
 
         {/* Top navigation row */}
@@ -892,9 +893,9 @@ const Cart = () => {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 text-xs font-black uppercase tracking-widest text-text-muted">
                     <TrendingUp size={14} className="text-primary" />
-                    Rewards Tracker — $200 at ${REWARD_MILESTONE}
+                    Rewards Tracker — ₹200 at ₹{REWARD_MILESTONE}
                   </div>
-                  <span className="text-xs font-black text-primary">${history.runningTotal.toFixed(2)} spent</span>
+                  <span className="text-xs font-black text-primary">₹{history.runningTotal.toFixed(2)} spent</span>
                 </div>
 
                 {(history.entries.length > 0 || total > 0) && (
@@ -905,15 +906,15 @@ const Cart = () => {
                     {history.entries.map((e, i) => (
                       <div key={i} className="grid grid-cols-3 text-[11px]">
                         <span className="text-text-muted">{e.date}</span>
-                        <span className="text-center text-white font-bold">+${e.amount.toFixed(2)}</span>
-                        <span className="text-right text-primary font-bold">${e.runningAfter.toFixed(2)}</span>
+                        <span className="text-center text-white font-bold">+₹{e.amount.toFixed(2)}</span>
+                        <span className="text-right text-primary font-bold">₹{e.runningAfter.toFixed(2)}</span>
                       </div>
                     ))}
                     {total > 0 && (
                       <div className="grid grid-cols-3 text-[11px] border-t border-white/5 pt-2">
                         <span className="text-green-400 font-bold">Now</span>
-                        <span className="text-center text-green-400 font-bold">+${total.toFixed(2)}</span>
-                        <span className="text-right text-green-400 font-bold">${runningTotal.toFixed(2)}</span>
+                        <span className="text-center text-green-400 font-bold">+₹{total.toFixed(2)}</span>
+                        <span className="text-right text-green-400 font-bold">₹{runningTotal.toFixed(2)}</span>
                       </div>
                     )}
                   </div>
@@ -921,8 +922,8 @@ const Cart = () => {
 
                 <div className="space-y-1">
                   <div className="flex justify-between text-[10px] text-text-muted font-bold">
-                    <span>Next reward at ${nextMilestone}</span>
-                    <span>${remainingToNext.toFixed(2)} to go</span>
+                    <span>Next reward at ₹{nextMilestone}</span>
+                    <span>₹{remainingToNext.toFixed(2)} to go</span>
                   </div>
                   <div className="h-1.5 bg-white/10 rounded-full overflow-hidden">
                     <motion.div className="h-full bg-primary rounded-full"
@@ -935,7 +936,7 @@ const Cart = () => {
                 {isUnlocked && activeCoupon && (
                   <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}
                     className="bg-gradient-to-r from-primary/20 to-yellow-500/10 border border-primary/30 rounded-2xl p-4 space-y-2">
-                    <p className="text-[10px] font-black uppercase tracking-widest text-primary">🎉 $200 Reward Unlocked!</p>
+                    <p className="text-[10px] font-black uppercase tracking-widest text-primary">🎉 ₹200 Reward Unlocked!</p>
                     <div className="flex items-center justify-between">
                       <span className="text-primary font-black tracking-widest">{activeCoupon.code}</span>
                       <button onClick={() => handleCopy(activeCoupon.code)} className="text-[10px] font-black text-white/60 hover:text-primary transition-colors flex items-center gap-1">
@@ -985,14 +986,14 @@ const Cart = () => {
                 <AnimatePresence>
                   {cart.map(item => (
                     <motion.div key={item._id || item.id} layout initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }}
-                      className="flex items-center gap-5 bg-secondary/30 border border-white/5 rounded-2xl p-5 hover:border-white/10 transition-all">
-                      <img src={getItemImage(item)} alt={item.name} className="w-20 h-20 rounded-xl object-cover shrink-0" onError={e => { e.currentTarget.onerror = null; e.currentTarget.src = getLocalMenuImage(item); }} />
+                      className="flex flex-wrap items-center gap-4 sm:gap-5 bg-secondary/30 border border-white/5 rounded-2xl p-4 sm:p-5 hover:border-white/10 transition-all">
+                      <img src={getItemImage(item)} alt={item.name} className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover shrink-0" onError={e => { e.currentTarget.onerror = null; e.currentTarget.src = getLocalMenuImage(item); }} />
                       <div className="flex-1 min-w-0">
                         <h3 className="font-black text-white text-base truncate">{item.name}</h3>
                         <p className="text-text-muted text-xs font-bold uppercase tracking-widest">{item.category}</p>
                         <p className="text-text-muted text-xs mt-1">₹{Number(item.price || 0).toFixed(2)} each</p>
                       </div>
-                      <div className="flex items-center gap-3 shrink-0">
+                      <div className="flex items-center justify-between gap-3 w-full sm:w-auto sm:shrink-0">
                         <div className="text-right mr-2">
                           <p className="text-primary font-black">₹{(item.price * item.quantity).toFixed(2)}</p>
                         </div>
@@ -1044,7 +1045,7 @@ const Cart = () => {
                     <div className="flex items-center gap-2 text-xs font-black uppercase tracking-widest text-text-muted">
                       <TrendingUp size={14} className="text-primary" /> Rewards Progress
                     </div>
-                    <span className="text-[10px] font-black text-primary">${runningTotal.toFixed(2)} / ${nextMilestone}</span>
+                    <span className="text-[10px] font-black text-primary">₹{runningTotal.toFixed(2)} / ₹{nextMilestone}</span>
                   </div>
                   <div className="h-1.5 bg-white/10 rounded-full overflow-hidden">
                     <motion.div className="h-full bg-primary rounded-full"
@@ -1052,7 +1053,7 @@ const Cart = () => {
                       animate={{ width: `${Math.min(100, (runningTotal / nextMilestone) * 100)}%` }}
                       transition={{ duration: 0.8 }} />
                   </div>
-                  <p className="text-[10px] text-text-muted">${remainingToNext.toFixed(2)} more to unlock $200 reward</p>
+                  <p className="text-[10px] text-text-muted">₹{remainingToNext.toFixed(2)} more to unlock ₹200 reward</p>
 
                   {/* Reward code input */}
                   {appliedCoupon ? (
@@ -1060,7 +1061,7 @@ const Cart = () => {
                       <div className="flex items-center gap-2">
                         <CheckCircle size={14} className="text-green-400" />
                         <span className="text-green-400 text-xs font-black">{appliedCoupon.code}</span>
-                        <span className="text-green-300 text-xs">-${couponDiscAmt.toFixed(2)}</span>
+                        <span className="text-green-300 text-xs">-₹{couponDiscAmt.toFixed(2)}</span>
                       </div>
                       <button onClick={() => { setAppliedCoupon(null); setCouponInput(''); setCouponError(''); }} className="text-text-muted hover:text-white"><XCircle size={14} /></button>
                     </div>
@@ -1107,7 +1108,7 @@ const Cart = () => {
                       <div className="flex items-center gap-2">
                         <Gift size={14} className="text-blue-400" />
                         <span className="text-blue-400 text-xs font-black">{appliedGift.code}</span>
-                        <span className="text-white/40 text-xs">Balance: ${appliedGift.balance.toFixed(2)}</span>
+                        <span className="text-white/40 text-xs">Balance: ₹{appliedGift.balance.toFixed(2)}</span>
                       </div>
                       <button onClick={() => { setAppliedGift(null); setGiftAmountInput(''); }} className="text-text-muted hover:text-white"><XCircle size={14} /></button>
                     </div>
@@ -1125,28 +1126,28 @@ const Cart = () => {
                           onChange={e => handleGiftAmountChange(e.target.value)}
                           className="flex-1 bg-bg-main border border-white/10 px-3 py-2 rounded-xl text-white text-xs focus:outline-none focus:border-primary transition-all"
                         />
-                        <span className="text-xs text-text-muted self-center font-bold">USD</span>
+                        <span className="text-xs text-text-muted self-center font-bold">INR</span>
                       </div>
                       {/* Quick-pick buttons */}
                       <div className="flex flex-wrap gap-1.5">
                         {[25, 50, 100, 200].filter(v => v <= appliedGift.balance).map(v => (
                           <button key={v} onClick={() => handleGiftAmountChange(String(v))}
                             className={`px-3 py-1 rounded-lg text-[10px] font-black border transition-all ${appliedGift.applied === v ? 'bg-primary border-primary text-white' : 'bg-white/5 border-white/10 text-text-muted hover:text-white hover:border-white/30'}`}>
-                            ${v}
+                            ₹{v}
                           </button>
                         ))}
                         <button onClick={() => handleGiftAmountChange(String(appliedGift.balance))}
                           className={`px-3 py-1 rounded-lg text-[10px] font-black border transition-all ${appliedGift.applied === appliedGift.balance ? 'bg-primary border-primary text-white' : 'bg-white/5 border-white/10 text-text-muted hover:text-white hover:border-white/30'}`}>
-                          Full (${appliedGift.balance})
+                          Full (₹{appliedGift.balance})
                         </button>
                       </div>
                       <div className="flex justify-between text-[11px] pt-1 border-t border-white/5">
                         <span className="text-text-muted">Using this order:</span>
-                        <span className="text-blue-400 font-black">-${appliedGift.applied.toFixed(2)}</span>
+                        <span className="text-blue-400 font-black">-₹{appliedGift.applied.toFixed(2)}</span>
                       </div>
                       <div className="flex justify-between text-[11px]">
                         <span className="text-text-muted">Remaining on card:</span>
-                        <span className="text-white/60 font-bold">${(appliedGift.balance - appliedGift.applied).toFixed(2)}</span>
+                        <span className="text-white/60 font-bold">₹{(appliedGift.balance - appliedGift.applied).toFixed(2)}</span>
                       </div>
                     </div>
                   </div>
@@ -1181,7 +1182,7 @@ const Cart = () => {
                     <span className="text-xs font-black text-primary">{loyaltyTier} · {tierPct}% OFF</span>
                   </div>
                   {tierDiscAmt > 0 && (
-                    <p className="text-xs text-green-400 font-bold mt-2">✓ -${tierDiscAmt.toFixed(2)} auto-applied</p>
+                    <p className="text-xs text-green-400 font-bold mt-2">✓ -₹{tierDiscAmt.toFixed(2)} auto-applied</p>
                   )}
                 </div>
               )}
@@ -1220,7 +1221,7 @@ const Cart = () => {
                       <div className="flex flex-wrap gap-2">
                         {availTables.map(t => (
                           <button key={t._id} onClick={() => setSelectedTable(t.label)}
-                            className={'px-3 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest border transition-all ' + (selectedTable === t.label ? 'bg-primary border-primary text-white' : 'bg-transparent border-white/10 text-text-muted hover:border-white/30 hover:text-white')}>
+                            className={'px-3 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest border transition-all ' + (selectedTable === t.label ? 'bg-primary border-primary text-white' : 'bg-white/5 border-white/10 text-text-muted hover:border-white/30 hover:text-white')}>
                             {t.type === 'vip' && '⭐ '}{t.label}
                           </button>
                         ))}
@@ -1328,29 +1329,29 @@ const Cart = () => {
                             <div className="space-y-1 text-xs text-text-muted">
                               <div className="flex justify-between">
                                 <span>Base (first {3} km)</span>
-                                <span className="text-white">${pricingData.breakdown?.base}</span>
+                                <span className="text-white">₹{pricingData.breakdown?.base}</span>
                               </div>
                               {(pricingData.breakdown?.distanceCharge || 0) > 0 && (
                                 <div className="flex justify-between">
                                   <span>Distance charge</span>
-                                  <span className="text-white">${pricingData.breakdown.distanceCharge}</span>
+                                  <span className="text-white">₹{pricingData.breakdown.distanceCharge}</span>
                                 </div>
                               )}
                               {(pricingData.breakdown?.timeCharge || 0) > 0 && (
                                 <div className="flex justify-between">
                                   <span>{pricingData.breakdown.timeLabel}</span>
-                                  <span className="text-yellow-400">${pricingData.breakdown.timeCharge}</span>
+                                  <span className="text-yellow-400">₹{pricingData.breakdown.timeCharge}</span>
                                 </div>
                               )}
                               {(pricingData.breakdown?.smallOrderFee || 0) > 0 && (
                                 <div className="flex justify-between">
                                   <span>Small order fee</span>
-                                  <span className="text-orange-400">${pricingData.breakdown.smallOrderFee}</span>
+                                  <span className="text-orange-400">₹{pricingData.breakdown.smallOrderFee}</span>
                                 </div>
                               )}
                               <div className="flex justify-between border-t border-white/10 pt-1 font-bold text-primary">
                                 <span>Delivery Fee</span>
-                                <span>${pricingData.deliveryFee}</span>
+                                <span>₹{pricingData.deliveryFee}</span>
                               </div>
                             </div>
                           )}

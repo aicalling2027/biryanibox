@@ -1,0 +1,1 @@
+npm workspace declaring a single shared runtime dependency (`@supabase/server`) used by the backend to validate Supabase auth tokens for API routes consumed by both frontends.

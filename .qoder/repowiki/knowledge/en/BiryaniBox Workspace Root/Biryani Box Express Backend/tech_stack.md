@@ -1,0 +1,1 @@
+Express + Prisma ORM over Supabase Postgres; Resend for transactional email; dotenv for configuration; cors and express.json/urlencoded as shared request parsing.

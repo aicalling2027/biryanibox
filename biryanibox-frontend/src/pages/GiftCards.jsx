@@ -31,14 +31,14 @@ const GiftCardItem = ({ card, copyCode, copied, onRefresh }) => {
   const handleRedeem = async () => {
     const amt = parseFloat(useAmount);
     if (!amt || amt <= 0 || amt > card.balance) {
-      setRedeemMsg('Enter a valid amount (max $' + card.balance + ')');
+      setRedeemMsg('Enter a valid amount (max ₹' + card.balance + ')');
       return;
     }
     setRedeeming(true); setRedeemMsg('');
     try {
       const res = await giftCardsAPI.redeem({ code: card.code, amount_to_use: amt });
       const data = res.data || res;
-      setRedeemMsg(`✓ $${data.amount_used?.toFixed(2)} used. Remaining: $${data.remaining_balance?.toFixed(2)}`);
+      setRedeemMsg(`✓ ₹${data.amount_used?.toFixed(2)} used. Remaining: ₹${data.remaining_balance?.toFixed(2)}`);
       setUseAmount('');
       setShowUse(false);
       setTimeout(() => { setRedeemMsg(''); onRefresh(); }, 2500);
@@ -62,10 +62,10 @@ const GiftCardItem = ({ card, copyCode, copied, onRefresh }) => {
             {isFullyUsed ? 'Gift Card Expired' : 'Available Balance'}
           </p>
           <span className={`text-3xl font-black ${isFullyUsed ? 'text-red-400 line-through' : 'text-primary'}`}>
-            ${card.balance?.toFixed(2)}
+            ₹{card.balance?.toFixed(2)}
           </span>
           {card.denomination && (
-            <span className="text-xs text-text-muted ml-2">/ ${card.denomination} total</span>
+            <span className="text-xs text-text-muted ml-2">/ ₹{card.denomination} total</span>
           )}
         </div>
         <span className={`text-[10px] font-black uppercase tracking-widest px-3 py-1.5 rounded-full border ${statusBadge(card.status, card.balance)}`}>
@@ -81,7 +81,7 @@ const GiftCardItem = ({ card, copyCode, copied, onRefresh }) => {
             <div className="h-full bg-primary rounded-full transition-all"
               style={{ width: `${Math.min(100, (card.balance / card.denomination) * 100)}%` }} />
           </div>
-          <p className="text-[10px] text-text-muted mt-1">${(card.denomination - card.balance).toFixed(2)} used of ${card.denomination}</p>
+          <p className="text-[10px] text-text-muted mt-1">₹{(card.denomination - card.balance).toFixed(2)} used of ₹{card.denomination}</p>
         </div>
       )}
 
@@ -99,7 +99,7 @@ const GiftCardItem = ({ card, copyCode, copied, onRefresh }) => {
       {isFullyUsed ? (
         <div className="flex items-center gap-1.5 bg-red-500/10 border border-red-500/20 rounded-xl px-3 py-2">
           <XCircle size={11} className="text-red-400 shrink-0" />
-          <p className="text-[10px] font-bold text-red-300">This gift card has been fully used (${card.denomination} of ${card.denomination} spent). No balance remaining.</p>
+          <p className="text-[10px] font-bold text-red-300">This gift card has been fully used (₹{card.denomination} of ₹{card.denomination} spent). No balance remaining.</p>
         </div>
       ) : (
         <div className="flex items-center gap-1.5 bg-green-500/10 border border-green-500/20 rounded-xl px-3 py-2">
@@ -123,7 +123,7 @@ const GiftCardItem = ({ card, copyCode, copied, onRefresh }) => {
                   min="1"
                   max={card.balance}
                   step="0.01"
-                  placeholder={`Amount (max $${card.balance})`}
+                  placeholder={`Amount (max ₹${card.balance})`}
                   value={useAmount}
                   onChange={e => setUseAmount(e.target.value)}
                   className="flex-1 bg-bg-main border border-white/10 px-3 py-2 rounded-xl text-white text-xs focus:outline-none focus:border-primary transition-all"
@@ -137,12 +137,12 @@ const GiftCardItem = ({ card, copyCode, copied, onRefresh }) => {
                 {[25, 50, 100].filter(v => v <= card.balance).map(v => (
                   <button key={v} onClick={() => setUseAmount(String(v))}
                     className="px-3 py-1 bg-white/5 border border-white/10 rounded-lg text-[10px] font-black text-text-muted hover:text-primary hover:border-primary/30 transition-all">
-                    ${v}
+                    ₹{v}
                   </button>
                 ))}
                 <button onClick={() => setUseAmount(String(card.balance))}
                   className="px-3 py-1 bg-white/5 border border-white/10 rounded-lg text-[10px] font-black text-text-muted hover:text-primary hover:border-primary/30 transition-all">
-                  Full (${card.balance})
+                  Full (₹{card.balance})
                 </button>
               </div>
               {redeemMsg && <p className={`text-[11px] font-bold ${redeemMsg.startsWith('✓') ? 'text-green-400' : 'text-red-400'}`}>{redeemMsg}</p>}
@@ -313,7 +313,7 @@ const GiftCards = () => {
                 {sentCards.map(card => (
                   <div key={card._id} className="bg-secondary/40 border border-white/10 rounded-3xl p-6">
                     <div className="flex items-center justify-between mb-3">
-                      <span className="text-3xl font-black text-primary">${card.denomination}</span>
+                      <span className="text-3xl font-black text-primary">₹{card.denomination}</span>
                       <span className={`text-[10px] font-black uppercase tracking-widest px-3 py-1.5 rounded-full border ${statusBadge(card.status, card.balance)}`}>
                         {(card.status === 'used' || card.balance === 0) ? '✗ Fully Used' : '✓ Active'}
                       </span>
@@ -356,7 +356,7 @@ const GiftCards = () => {
                   </div>
                   <div>
                     <p className="text-[9px] font-black uppercase tracking-[0.4em] mb-3 opacity-60">Gift Card Value</p>
-                    <h2 className="text-6xl font-black font-heading">${amount}</h2>
+                    <h2 className="text-6xl font-black font-heading">₹{amount}</h2>
                   </div>
                 </div>
               </div>
@@ -392,12 +392,12 @@ const GiftCards = () => {
                       {amounts.map(val => (
                         <button key={val} onClick={() => setAmount(val)}
                           className={`px-6 py-3 rounded-2xl border font-black text-xs uppercase tracking-widest transition-all ${amount === val ? 'bg-primary border-primary text-white shadow-xl' : 'bg-white/5 border-white/10 text-white/40 hover:border-white/30'}`}>
-                          ${val}
+                          ₹{val}
                         </button>
                       ))}
                     </div>
                     <div className="mb-6">
-                      <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Custom amount ($)</label>
+                      <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Custom amount (₹)</label>
                       <input type="number" min="10" max="100000" value={amount}
                         onChange={e => setAmount(Number(e.target.value))}
                         className="w-full bg-white/5 border border-white/10 rounded-2xl px-5 py-3 text-sm text-white focus:outline-none focus:border-primary/50" />
@@ -465,7 +465,7 @@ const GiftCards = () => {
                     <h3 className="text-2xl font-black font-heading mb-8">3. Review & Send</h3>
                     <div className="space-y-3 mb-6">
                       {[
-                        ['Value',         `$${amount}`],
+                        ['Value',         `₹${amount}`],
                         ['From',          `${form.sender_name} (${form.sender_email})`],
                         ['To',            form.receiver_name],
                         ['Send to email', form.receiver_email],

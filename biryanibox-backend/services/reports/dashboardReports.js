@@ -44,6 +44,50 @@ const BUCKETS = {
   month: ['year', 'month'],
 };
 
+// Mongo returned only the buckets that actually had paid orders, so a quiet week
+// came back as a single point and the dashboard drew one dot instead of a line.
+// Pad the gaps with zero-revenue buckets so the chart always spans the range.
+// All-time ranges start in 1970 and would allocate hundreds of buckets, so the
+// fill is capped and the sparse rows are returned unchanged in that case.
+const MAX_FILL_BUCKETS = 62;
+
+function fillBucketGaps(rows, start, end, unit, keys) {
+  if (!(start instanceof Date) || !(end instanceof Date)) return rows;
+
+  const index = new Map();
+  for (const r of rows) index.set(keys.map((k) => r._id[k]).join('|'), r);
+
+  const cursor = new Date(start.getTime());
+  if (unit === 'hour') {
+    cursor.setUTCMinutes(0, 0, 0);
+  } else if (unit === 'day') {
+    cursor.setUTCHours(0, 0, 0, 0);
+  } else {
+    cursor.setUTCHours(0, 0, 0, 0);
+    cursor.setUTCDate(1);
+  }
+
+  const stepped = [];
+  while (cursor <= end && stepped.length <= MAX_FILL_BUCKETS) {
+    const parts = {
+      year: cursor.getUTCFullYear(),
+      month: cursor.getUTCMonth() + 1,
+      day: cursor.getUTCDate(),
+      hour: cursor.getUTCHours(),
+    };
+    const _id = {};
+    for (const k of keys) _id[k] = parts[k];
+    const hit = index.get(keys.map((k) => _id[k]).join('|'));
+    stepped.push(hit || { _id, revenue: 0, orders: 0 });
+
+    if (unit === 'hour') cursor.setUTCHours(cursor.getUTCHours() + 1);
+    else if (unit === 'day') cursor.setUTCDate(cursor.getUTCDate() + 1);
+    else cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+  }
+
+  return stepped.length > MAX_FILL_BUCKETS ? rows : stepped;
+}
+
 async function revenueChart(start, end, unit) {
   const keys = BUCKETS[unit];
   if (!keys) throw new Error(`revenueChart: unsupported bucket "${unit}"`);
@@ -67,11 +111,13 @@ async function revenueChart(start, end, unit) {
     ORDER BY b
   `;
 
-  return rows.map((r) => {
+  const sparse = rows.map((r) => {
     const _id = {};
     for (const key of keys) _id[key] = r[key];
     return { _id, revenue: num(r.revenue), orders: num(r.orders) };
   });
+
+  return fillBucketGaps(sparse, start, end, unit, keys);
 }
 
 // /dashboard/revenue used different windows and an extra "week" bucket.

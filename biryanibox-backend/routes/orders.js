@@ -9,6 +9,7 @@ const { withId, withIds, foldRelations } = require('../utils/serialize');
 const { notify, notifyMany } = require('../utils/notify');
 const { Resend } = require('resend');
 const { protect, optionalProtect, authorize, requireCheckIn } = require('../middleware/auth');
+const { normalizeSpiceWord, cleanInstructions } = require('../utils/spice');
 
 // ── Email (Resend) ─────────────────────────────────────────────────────────
 const resend = new Resend(process.env.RESEND_API_KEY);
@@ -107,18 +108,37 @@ const VALID_TRANSITIONS = {
 router.get('/financials', protect, authorize('owner', 'manager'), async (req, res, next) => {
   try {
     const paidOrders = await prisma.order.findMany({ where: { status: 'paid' } });
-    let revenue = 0, costOfGoods = 0;
-    for (const order of paidOrders) {
-      revenue += order.total;
-      const items = await prisma.orderItem.findMany({ where: { order_id: order.id } });
-      for (const item of items) {
-        const recipes = await prisma.menuRecipe.findMany({
-          where: { menu_item_id: item.menu_item_id },
+    let costOfGoods = 0;
+    const revenue = paidOrders.reduce((sum, order) => sum + (order.total || 0), 0);
+
+    // OrderItem.menu_item_id is nullable (item may be deleted from the menu, the
+    // order keeps its name/price snapshot). Filtering on `null` makes Prisma throw,
+    // so those rows are excluded here and the recipe lookup is batched to avoid an
+    // N+1 query per order item.
+    const orderIds = paidOrders.map((o) => o.id);
+    const items = orderIds.length
+      ? await prisma.orderItem.findMany({
+          where: { order_id: { in: orderIds }, menu_item_id: { not: null } },
+        })
+      : [];
+
+    const menuItemIds = [...new Set(items.map((i) => i.menu_item_id))];
+    const recipes = menuItemIds.length
+      ? await prisma.menuRecipe.findMany({
+          where: { menu_item_id: { in: menuItemIds } },
           include: { ingredient: true },
-        });
-        for (const r of recipes) {
-          if (r.ingredient) costOfGoods += r.qty_per_serving * item.quantity * (r.ingredient.unit_cost || 0);
-        }
+        })
+      : [];
+
+    const recipesByItem = new Map();
+    for (const r of recipes) {
+      if (!recipesByItem.has(r.menu_item_id)) recipesByItem.set(r.menu_item_id, []);
+      recipesByItem.get(r.menu_item_id).push(r);
+    }
+
+    for (const item of items) {
+      for (const r of recipesByItem.get(item.menu_item_id) || []) {
+        if (r.ingredient) costOfGoods += r.qty_per_serving * item.quantity * (r.ingredient.unit_cost || 0);
       }
     }
     const profit = revenue - costOfGoods;
@@ -507,6 +527,8 @@ const createOrder = async (req, res, next) => {
   try {
     const { items, table_number, order_type, payment_method, spiceness,
             delivery_address, delivery_notes, distance_km, knock_bell, pickup_extra_items,
+            // Customer-typed request ("no onions", "pack separately") shown to the kitchen
+            special_instructions,
             // Customer contact details (name + phone mandatory, email optional)
             customer_name, customer_phone, customer_email,
             // Discount fields sent from Cart.jsx frontend
@@ -689,7 +711,8 @@ const createOrder = async (req, res, next) => {
                         : giftDiscount > 0 ? 'gift_card'
                         : (payment_method || 'cash'),
         status: initialStatus,
-        spiceness: spiceness || 'medium',
+        spiceness: normalizeSpiceWord(spiceness),
+        special_instructions: cleanInstructions(special_instructions),
         // Contact details for this order
         customer_name:  contactName  || undefined,
         customer_phone: contactPhone || undefined,
@@ -782,7 +805,7 @@ const createOrder = async (req, res, next) => {
         const riders = await prisma.user.findMany({ where: { role: 'delivery', is_active: true }, select: { id: true } });
         await notifyMany(riders.map(u => ({
           user_id: u.id, type: 'delivery', title: '🚴 New Delivery Order',
-          message: `Order #${order.order_number} — ${order.delivery_address || 'Address not set'}. Fee: $${order.delivery_fee || 0}`,
+          message: `Order #${order.order_number} — ${order.delivery_address || 'Address not set'}. Fee: ₹${order.delivery_fee || 0}`,
         })));
       }
     }

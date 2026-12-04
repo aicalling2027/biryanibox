@@ -10,7 +10,7 @@ const { protect, authorize } = require('../middleware/auth');
 // ── Points config (matches screenshot criteria) ───────────────────────────
 const POINTS_RULES = {
   order_placed:  10,   // every order placed
-  order_above_500: 25, // order total above $500
+  order_above_500: 25, // order total above ₹500
   feedback:       5,   // submit feedback
   referral:      50,   // refer a friend
 };
@@ -122,7 +122,7 @@ router.post('/earn', protect, async (req, res, next) => {
       const bonusTxn = await prisma.loyaltyTransaction.create({
         data: {
           user_id: String(user_id), order_id: orderRef, type: 'earn', points: extraPts,
-          description: 'Bonus: order above $500',
+          description: 'Bonus: order above ₹500',
         },
       });
       txns.push(bonusTxn);

@@ -1,0 +1,1 @@
+Express server that mounts per-domain route modules under /api/*, shares a single Prisma Postgres client and middleware stack, and boots reservation and catering background jobs.

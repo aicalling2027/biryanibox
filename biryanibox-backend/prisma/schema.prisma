@@ -216,6 +216,9 @@ model Order {
   // NB: spelled `spiceness` in the old Mongoose Order schema — kept verbatim so the JSON
   // contract stays byte-identical for the frontend.
   spiceness                String    @default("medium")
+  // Free-text request typed by the customer at checkout ("no onions, extra raita,
+  // pack separately") and shown verbatim to the kitchen and to the waiter.
+  special_instructions     String?
   rating                   Int?
   feedback                 String?
 

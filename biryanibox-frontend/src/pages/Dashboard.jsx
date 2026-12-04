@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 const MotionDiv = motion.div;
 import {
@@ -11,7 +12,7 @@ import {
   Search, LayoutDashboard, TrendingDown, Coffee, MapPin, Phone,
   Mail, User, Shield, AlertTriangle, Play, CheckSquare, Utensils,
   Timer, ToggleLeft, ToggleRight, Hash, Briefcase, CheckCircle, XCircle,
-  Activity, BarChart2, TrendingUp as Trend, Truck, QrCode,
+  Activity, BarChart2, TrendingUp as Trend, Truck, QrCode, Upload,
 } from 'lucide-react';
 import { useAuth, useOrders } from '../context/useContextHooks';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -22,6 +23,10 @@ import {
 } from '../services/api';
 import POS from '../components/POS';
 import TableQRModal, { TableQRThumb } from '../components/TableQR';
+import { SpiceMeter, SpicePicker } from '../components/SpiceMeter';
+import { resolveMenuImage } from '../utils/menuImage';
+import '../styles/admin-theme.css';
+import '../styles/glass-system.css';
 
 // ─── Auto-refresh hook ───────────────────────────────────────────────────────
 // silent=true means background auto-refresh — never shows loading spinner
@@ -36,13 +41,13 @@ const useAutoRefresh = (callback, intervalMs = 30000) => {
 
 // ─── Status config ───────────────────────────────────────────────────────────
 const STATUS_COLORS = {
-  pending_confirmation: 'bg-yellow-500/20 text-yellow-300 border-yellow-400/40',
-  pending:           'bg-yellow-500/10 text-yellow-400 border-yellow-500/20',
-  start_cooking:     'bg-orange-500/10 text-orange-400 border-orange-500/20',
-  completed_cooking: 'bg-blue-500/10 text-blue-400 border-blue-500/20',
-  served:            'bg-green-500/10 text-green-400 border-green-500/20',
-  paid:              'bg-primary/20 text-primary border-primary/30',
-  cancelled:         'bg-red-500/10 text-red-400 border-red-500/20',
+  pending_confirmation: 'bg-amber-50 text-amber-800 border-amber-200',
+  pending:           'bg-amber-50 text-amber-700 border-amber-200',
+  start_cooking:     'bg-orange-50 text-orange-700 border-orange-200',
+  completed_cooking: 'bg-blue-50 text-blue-700 border-blue-200',
+  served:            'bg-emerald-50 text-emerald-700 border-emerald-200',
+  paid:              'bg-amber-100/80 text-amber-800 border-amber-300',
+  cancelled:         'bg-rose-50 text-rose-700 border-rose-200',
 };
 
 const STATUS_LABELS = {
@@ -70,36 +75,45 @@ const Sidebar = React.memo(({ activeTab, setActiveTab, user, unreadAnnouncements
   // A waiter with no assigned tables is a delivery/pickup waiter
   const isDeliveryWaiter = user.role === 'waiter' && (!waiterTableNumbers || waiterTableNumbers.length === 0);
 
+  // Grouped navigation: every item belongs to one headed section, so the panel
+  // reads as "section → its pages" instead of a flat list of 16 links.
   const allItems = [
-    { id: 'overview',      label: 'Command Hub',      icon: PieChart,        roles: ['owner', 'manager'] },
-    { id: 'pos',           label: 'Order Booking',    icon: OrderIcon,       roles: ['owner', 'manager', 'waiter'] },
-    { id: 'orders',        label: 'Orders',      icon: Monitor,         roles: ['owner', 'manager', 'waiter', 'chef'] },
-    { id: 'kitchen',       label: 'My Kitchen',       icon: ChefHat,         roles: ['chef'] },
-    { id: 'menu',          label: 'Menu Master',      icon: FileText,        roles: ['owner', 'manager'] },
-    { id: 'tables',        label: 'Table Status',     icon: LayoutDashboard, roles: ['owner', 'manager', 'waiter'] },
-    { id: 'reservations',  label: 'Reservations',     icon: Calendar,        roles: ['owner', 'manager', 'waiter'] },
-    { id: 'catering',      label: 'Catering Orders',  icon: Utensils,        roles: ['owner', 'manager'] },
-    { id: 'feedback',      label: 'Feedback Box',     icon: MessageSquare,   roles: ['owner', 'manager'] },
-    { id: 'announcements', label: 'Announcements',    icon: Megaphone,       roles: ['owner', 'manager', 'chef', 'waiter'] },
-    { id: 'leaves',        label: 'Leave Module',     icon: Briefcase,       roles: ['owner', 'manager', 'chef', 'waiter'] },
-    { id: 'shifts',        label: 'Shift Logs',       icon: UserCheck,       roles: ['owner', 'manager'] },
-    { id: 'staffmgmt',     label: 'Staff Mgmt',       icon: Users,           roles: ['owner', 'manager'] },
-    { id: 'riders',        label: 'Riders Hub',       icon: Truck,           roles: ['owner', 'manager', 'waiter'] },
-    { id: 'customers',     label: 'Customers',        icon: Users,           roles: ['owner'] },
-    { id: 'finance',       label: 'Finance Center',   icon: DollarSign,      roles: ['owner', 'manager'] },
-    { id: 'my_orders',     label: 'My Orders',        icon: ClipboardList,   roles: ['waiter'] },
-    { id: 'waiter_bonus', label: 'My Bonus',          icon: Award,           roles: ['waiter'] },
-    { id: 'chef_orders',   label: 'Order History',    icon: ClipboardList,   roles: ['chef'] },
-    { id: 'waste_chef',    label: 'Waste Log',        icon: Trash2,          roles: ['chef'] },
-    { id: 'staff',         label: 'My Profile',       icon: User,            roles: ['owner', 'manager', 'waiter', 'chef'] },
+    { id: 'overview',      label: 'Command Hub',      icon: PieChart,        section: 'Overview', roles: ['owner', 'manager'] },
+    { id: 'pos',           label: 'Order Booking',    icon: OrderIcon,       section: 'Orders',   roles: ['owner', 'manager', 'waiter'] },
+    { id: 'orders',        label: 'Orders',           icon: Monitor,         section: 'Orders',   roles: ['owner', 'manager', 'waiter', 'chef'] },
+    { id: 'my_orders',     label: 'My Orders',        icon: ClipboardList,   section: 'Orders',   roles: ['waiter'] },
+    { id: 'chef_orders',   label: 'Order History',    icon: ClipboardList,   section: 'Orders',   roles: ['chef'] },
+    { id: 'tables',        label: 'Table Status',     icon: LayoutDashboard, section: 'Floor',    roles: ['owner', 'manager', 'waiter'] },
+    { id: 'reservations',  label: 'Reservations',     icon: Calendar,        section: 'Floor',    roles: ['owner', 'manager', 'waiter'] },
+    { id: 'catering',      label: 'Catering Orders',  icon: Utensils,        section: 'Floor',    roles: ['owner', 'manager'] },
+    { id: 'kitchen',       label: 'My Kitchen',       icon: ChefHat,         section: 'Kitchen',  roles: ['chef'] },
+    { id: 'waste_chef',    label: 'Waste Log',        icon: Trash2,          section: 'Kitchen',  roles: ['chef'] },
+    { id: 'menu',          label: 'Menu Master',      icon: FileText,        section: 'Menu',     roles: ['owner', 'manager'] },
+    { id: 'staffmgmt',     label: 'Staff Mgmt',       icon: Users,           section: 'Team',     roles: ['owner', 'manager'] },
+    { id: 'shifts',        label: 'Shift Logs',       icon: UserCheck,       section: 'Team',     roles: ['owner', 'manager'] },
+    { id: 'leaves',        label: 'Leave Module',     icon: Briefcase,       section: 'Team',     roles: ['owner', 'manager', 'chef', 'waiter'] },
+    { id: 'announcements', label: 'Announcements',    icon: Megaphone,       section: 'Team',     roles: ['owner', 'manager', 'chef', 'waiter'] },
+    { id: 'riders',        label: 'Riders Hub',       icon: Truck,           section: 'Partners', roles: ['owner', 'manager', 'waiter'] },
+    { id: 'customers',     label: 'Customers',        icon: Users,           section: 'Partners', roles: ['owner'] },
+    { id: 'finance',       label: 'Finance Center',   icon: DollarSign,      section: 'Business', roles: ['owner', 'manager'] },
+    { id: 'feedback',      label: 'Feedback Box',     icon: MessageSquare,   section: 'Business', roles: ['owner', 'manager'] },
+    { id: 'waiter_bonus',  label: 'My Bonus',         icon: Award,           section: 'Account',  roles: ['waiter'] },
+    { id: 'staff',         label: 'My Profile',       icon: User,            section: 'Account',  roles: ['owner', 'manager', 'waiter', 'chef'] },
   ];
-
+  
+  // Render order of sections; a section with no visible item is dropped below
+  const SECTION_ORDER = ['Overview', 'Orders', 'Floor', 'Kitchen', 'Menu', 'Team', 'Partners', 'Business', 'Account'];
+  
   // Hide Riders Hub from dine-in waiters (those with assigned tables)
   const items = allItems.filter(i => {
     if (!i.roles.includes(user.role)) return false;
     if (i.id === 'riders' && user.role === 'waiter' && !isDeliveryWaiter) return false;
     return true;
   });
+  
+  const sections = SECTION_ORDER
+    .map(label => ({ label, items: items.filter(i => i.section === label) }))
+    .filter(s => s.items.length > 0);
 
   const handleNav = (id) => { setActiveTab(id); onClose && onClose(); };
 
@@ -107,46 +121,80 @@ const Sidebar = React.memo(({ activeTab, setActiveTab, user, unreadAnnouncements
     <>
       {/* Mobile backdrop */}
       {open && (
-        <div className="fixed inset-0 bg-black/60 z-40 md:hidden" onClick={onClose} />
+        <div className="fixed inset-0 bg-slate-900/45 backdrop-blur-sm z-40 md:hidden" onClick={onClose} />
       )}
-      <div className={`w-64 bg-bg-main border-r border-white/5 h-screen fixed left-0 top-0 flex flex-col z-50 overflow-y-auto scrollbar-hide shrink-0 transition-transform duration-300
+      {/* The panel never scrolls as a whole — only the nav does, so the account
+          card and Sign Out stay pinned to the bottom of the viewport. */}
+      <aside className={`w-64 bg-white border-r border-slate-200/90 h-screen fixed left-0 top-0 flex flex-col z-50 overflow-hidden shrink-0 shadow-xl md:shadow-none transition-transform duration-300
         ${open ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0`}>
-        <div className="p-5 border-b border-white/5">
-          <div className="flex items-center gap-3 bg-primary/10 p-3 rounded-xl border border-primary/20">
-            <div className="w-9 h-9 bg-primary rounded-lg flex items-center justify-center shrink-0">
-              <Command size={18} className="text-white" />
+        <div className="p-4 border-b border-slate-100 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3 flex-1 min-w-0">
+            <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-[color:var(--gl-accent)] text-white">
+              <Command size={17} />
             </div>
             <div className="min-w-0">
-              <p className="text-white font-bold text-sm">BIRYANI BOX</p>
-              <p className="text-primary text-[10px] font-bold uppercase tracking-widest">SYSTEM.v2</p>
+              <p className="text-slate-900 font-extrabold text-[13px] tracking-tight truncate">AOTMS</p>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">Restaurant ERP</p>
             </div>
           </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close sidebar"
+            className="md:hidden w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600 shrink-0"
+          >
+            <X size={16} />
+          </button>
         </div>
-        <nav className="flex-1 px-3 py-3 space-y-1">
-          {items.map(item => (
-            <button key={item.id} onClick={() => handleNav(item.id)}
-              className={`w-full flex items-center justify-between gap-3 p-3 rounded-xl text-xs font-bold transition-all ${activeTab === item.id ? 'bg-primary text-white shadow-lg shadow-primary/20' : 'text-text-muted hover:bg-white/5 hover:text-white'}`}>
-              <div className="flex items-center gap-3">
-                <item.icon size={16} className={activeTab === item.id ? 'text-white' : 'text-primary'} />
-                {item.label}
+        <nav className="flex-1 min-h-0 overflow-y-auto scrollbar-hide px-3 py-2.5" aria-label="Main navigation">
+          {sections.map((section, si) => (
+            <div key={section.label} style={{ marginTop: si === 0 ? 0 : 10 }}>
+              {/* Section heading — a label, not a link */}
+              <p className="px-3 pb-0.5 text-[9px] font-extrabold uppercase leading-none tracking-[0.14em] text-slate-400 select-none">
+                {section.label}
+              </p>
+              <div className="ml-3 pl-1.5 border-l border-slate-200/80 space-y-0.5">
+                {section.items.map(item => {
+                  const isActive = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleNav(item.id)}
+                      aria-current={isActive ? 'page' : undefined}
+                      className={`w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl text-[13px] font-medium tracking-normal transition-colors ${
+                        isActive
+                          ? 'bg-[color:var(--gl-accent-soft)] text-[color:var(--gl-accent-hover)]'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <item.icon size={16} className={isActive ? 'text-[color:var(--gl-accent)] shrink-0' : 'text-slate-400 shrink-0'} />
+                        <span className="truncate">{item.label}</span>
+                      </div>
+                      {item.id === 'announcements' && unreadAnnouncements > 0 && (
+                        <span className="bg-rose-500 text-white text-[9px] px-1.5 py-0.5 rounded-full font-bold admin-on-solid">{unreadAnnouncements}</span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
-              {item.id === 'announcements' && unreadAnnouncements > 0 && (
-                <span className="bg-red-500 text-white text-[9px] px-1.5 py-0.5 rounded-full font-bold">{unreadAnnouncements}</span>
-              )}
-            </button>
+            </div>
           ))}
         </nav>
-        <div className="p-3 border-t border-white/5">
-          <div className="bg-white/5 rounded-xl p-3 mb-2 text-xs text-text-muted">
-            <p className="font-bold text-white truncate">{user.name}</p>
-            <p className="text-primary uppercase tracking-wider text-[10px]">{user.role}</p>
+        <div className="p-3 border-t border-slate-200/70">
+          <div className="rounded-xl p-3 mb-2 border border-slate-200/80 bg-white/70">
+            <p className="font-medium text-slate-900 text-[13px] truncate">{user.name}</p>
+            <p className="text-[color:var(--gl-accent)] font-semibold uppercase tracking-wider text-[10px] mt-0.5">{user.role}</p>
           </div>
-          <button onClick={onLogout}
-            className="w-full flex items-center gap-2 p-3 rounded-xl text-xs font-bold text-red-400 hover:bg-red-500/10 transition-all">
+          <button
+            onClick={onLogout}
+            className="w-full flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold text-rose-600 bg-rose-50/60 hover:bg-rose-500 hover:text-white border border-rose-200/70 transition-all"
+          >
             <LogOut size={14} /> Sign Out
           </button>
         </div>
-      </div>
+      </aside>
     </>
   );
 });
@@ -185,15 +233,14 @@ const NotificationBell = ({ userId }) => {
   };
 
   const NOTIF_ICON = { new_order: '🛒', order_ready: '✅', cooking: '🔥', delivery: '🚴', reservation: '📅', catering: '🍽️', info: '🔔' };
-  const NOTIF_COLOR = { new_order: 'border-primary/40 bg-primary/5', order_ready: 'border-green-500/30 bg-green-500/5', cooking: 'border-orange-500/30 bg-orange-500/5', delivery: 'border-blue-500/30 bg-blue-500/5', reservation: 'border-purple-500/30 bg-purple-500/5', catering: 'border-yellow-500/30 bg-yellow-500/5', info: 'border-white/10 bg-white/5' };
 
   return (
     <div className="relative" ref={bellRef}>
       <button onClick={() => { setOpen(o => !o); if (!open) load(); }}
-        className="relative w-9 h-9 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-text-muted hover:text-primary transition-all">
+        className="relative w-9 h-9 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-600 hover:text-amber-600 hover:border-amber-300 shadow-sm transition-all">
         <Bell size={16} />
         {unread > 0 && (
-          <span className="absolute -top-1 -right-1 w-5 h-5 bg-red-500 text-white text-[9px] font-black rounded-full flex items-center justify-center border-2 border-bg-main">
+          <span className="absolute -top-1 -right-1 w-5 h-5 bg-rose-500 text-white text-[9px] font-black rounded-full flex items-center justify-center border-2 border-white admin-on-solid">
             {unread > 9 ? '9+' : unread}
           </span>
         )}
@@ -201,27 +248,27 @@ const NotificationBell = ({ userId }) => {
       <AnimatePresence>
         {open && (
           <MotionDiv initial={{ opacity: 0, y: 8, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.97 }}
-            className="absolute right-0 top-full mt-3 w-72 sm:w-80 bg-secondary border border-white/10 rounded-2xl shadow-2xl z-[9999] overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
-              <span className="text-xs font-black uppercase tracking-widest text-white/60">Notifications</span>
+            className="absolute right-0 top-full mt-3 w-72 sm:w-80 bg-white border border-slate-200 rounded-2xl shadow-xl z-[9999] overflow-hidden">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 bg-slate-50/70">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-slate-600">Notifications</span>
               {unread > 0 && (
-                <button onClick={markAllRead} className="text-[10px] text-primary hover:underline font-bold">Mark all read</button>
+                <button onClick={markAllRead} className="text-[11px] text-amber-600 hover:text-amber-700 hover:underline font-bold">Mark all read</button>
               )}
             </div>
             <div className="max-h-80 overflow-y-auto">
               {notifs.length === 0 ? (
-                <div className="py-10 text-center text-text-muted text-xs font-bold">No notifications</div>
+                <div className="py-10 text-center text-slate-400 text-xs font-semibold">No notifications</div>
               ) : (
                 notifs.slice(0, 20).map(n => (
                   <div key={n._id} onClick={() => markOne(n._id)}
-                    className={`flex items-start gap-3 px-4 py-3 border-b border-white/5 cursor-pointer hover:bg-white/5 transition-all ${!n.is_read ? 'bg-primary/3' : ''}`}>
+                    className={`flex items-start gap-3 px-4 py-3 border-b border-slate-100 cursor-pointer hover:bg-slate-50 transition-all ${!n.is_read ? 'bg-amber-50/50' : ''}`}>
                     <span className="text-base mt-0.5 flex-shrink-0">{NOTIF_ICON[n.type] || '🔔'}</span>
                     <div className="flex-1 min-w-0">
-                      <p className={`text-xs font-black ${!n.is_read ? 'text-white' : 'text-white/60'}`}>{n.title}</p>
-                      <p className="text-[10px] text-text-muted mt-0.5 leading-relaxed">{n.message}</p>
-                      <p className="text-[9px] text-white/20 mt-1">{new Date(n.created_at).toLocaleString()}</p>
+                      <p className={`text-xs font-bold ${!n.is_read ? 'text-slate-900' : 'text-slate-600'}`}>{n.title}</p>
+                      <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">{n.message}</p>
+                      <p className="text-[10px] text-slate-400 mt-1">{new Date(n.created_at).toLocaleString()}</p>
                     </div>
-                    {!n.is_read && <span className="w-2 h-2 bg-primary rounded-full flex-shrink-0 mt-1" />}
+                    {!n.is_read && <span className="w-2 h-2 bg-amber-500 rounded-full flex-shrink-0 mt-1.5" />}
                   </div>
                 ))
               )}
@@ -234,48 +281,63 @@ const NotificationBell = ({ userId }) => {
 };
 
 const Header = ({ title, onRefresh, loading, onMenuToggle }) => {
-  const { user, logout } = useAuth();
-  const navigate = useNavigate();
+  const { user } = useAuth();
   return (
-    <div className="h-16 flex items-center justify-between px-4 md:px-8 border-b border-white/5 bg-bg-main/95 backdrop-blur-xl sticky top-0 z-40 shrink-0">
-      <div className="flex items-center gap-3">
+    <header className="h-16 flex items-center justify-between px-4 md:px-8 border-b border-slate-200/80 bg-white/95 backdrop-blur-md sticky top-0 z-40 shrink-0">
+      <div className="flex items-center gap-3 min-w-0">
         {/* Hamburger — mobile only */}
-        <button onClick={onMenuToggle}
-          className="md:hidden w-9 h-9 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-text-muted hover:text-primary transition-all shrink-0">
+        <button
+          type="button"
+          onClick={onMenuToggle}
+          aria-label="Open navigation"
+          className="md:hidden w-9 h-9 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 hover:text-amber-600 hover:bg-amber-50 transition-all shrink-0"
+        >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
         </button>
-        <h2 className="text-sm md:text-lg font-bold text-white truncate max-w-[140px] sm:max-w-none">{title}</h2>
+        <div className="min-w-0">
+          <h2 className="text-base md:text-lg font-extrabold text-slate-900 truncate">{title}</h2>
+        </div>
       </div>
-      <div className="flex items-center gap-2 md:gap-3">
+      <div className="flex items-center gap-2 md:gap-3 shrink-0">
         <NotificationBell userId={user?.id} />
-        <button onClick={onRefresh}
-          className={`w-9 h-9 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-text-muted hover:text-primary transition-all ${loading ? 'animate-spin' : ''}`}>
+        <button
+          type="button"
+          onClick={onRefresh}
+          title="Refresh data"
+          className={`w-9 h-9 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-600 hover:text-amber-600 hover:border-amber-300 shadow-sm transition-all ${loading ? 'animate-spin' : ''}`}
+        >
           <RefreshCw size={14} />
         </button>
-        <div className="flex items-center gap-2 md:gap-3 pl-2 md:pl-3 border-l border-white/10">
+        <div className="flex items-center gap-2.5 pl-2.5 md:pl-3.5 border-l border-slate-200">
           <div className="text-right hidden sm:block">
-            <p className="text-sm font-bold text-white uppercase tracking-wider">{user.name}</p>
-            <p className="text-[10px] text-primary font-bold uppercase tracking-widest leading-none mt-1">{user.role}</p>
+            <p className="text-xs font-extrabold text-slate-900 leading-tight">{user.name}</p>
+            <p className="text-[10px] text-amber-700 font-bold uppercase tracking-wider leading-none mt-1">{user.role}</p>
           </div>
-          <div className="w-9 h-9 rounded-full overflow-hidden border-2 border-primary/40 shrink-0 shadow-md shadow-primary/20">
+          <div className="w-9 h-9 rounded-xl overflow-hidden border border-amber-300 bg-amber-50 shrink-0 shadow-sm">
             <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${user.role}`} alt="Profile" className="w-full h-full" />
           </div>
         </div>
       </div>
-    </div>
+    </header>
   );
 };
 
 // ─── Flash message ───────────────────────────────────────────────────────────
 const Flash = ({ msg }) => msg.text ? (
   <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-    className={`px-5 py-3 rounded-xl text-sm font-bold border ${msg.type === 'error' ? 'bg-red-500/10 border-red-500/30 text-red-400' : 'bg-green-500/10 border-green-500/30 text-green-400'}`}>
+    className={`px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold border shadow-sm ${
+      msg.type === 'error'
+        ? 'bg-rose-50 border-rose-200 text-rose-700'
+        : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+    }`}>
     {msg.text}
   </motion.div>
 ) : null;
 
 // ─── Shift Check-in/out Badge (shown on every module page) ──────────────────
-const ShiftCheckinBadge = () => {
+// onShiftChange lets the hosting page unlock the check-in gate immediately
+// instead of waiting for its own 15s poll to notice the new shift.
+const ShiftCheckinBadge = ({ onShiftChange }) => {
   const [activeShift, setActiveShift] = useState(null);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState('');
@@ -291,24 +353,30 @@ const ShiftCheckinBadge = () => {
 
   const handleCheckIn = async () => {
     setLoading(true);
-    try { await shiftsAPI.checkIn(); flash('Checked in!'); load(false); } catch (e) { flash(e.message); }
+    try { await shiftsAPI.checkIn(); flash('Checked in!'); onShiftChange?.(true); load(false); }
+    catch (e) { flash(e.message); }
     finally { setLoading(false); }
   };
   const handleCheckOut = async () => {
     if (!activeShift) return;
     setLoading(true);
-    try { await shiftsAPI.checkOut(activeShift._id); flash('Checked out!'); load(false); } catch (e) { flash(e.message); }
+    try { await shiftsAPI.checkOut(activeShift._id); flash('Checked out!'); onShiftChange?.(false); load(false); }
+    catch (e) { flash(e.message); }
     finally { setLoading(false); }
   };
 
   return (
-    <div className={`flex items-center gap-3 px-4 py-2.5 rounded-xl border text-xs font-bold ${activeShift ? 'bg-green-500/10 border-green-500/30 text-green-400' : 'bg-white/5 border-white/10 text-text-muted'}`}>
-      <div className={`w-2 h-2 rounded-full ${activeShift ? 'bg-green-400 animate-pulse' : 'bg-gray-500'}`} />
+    <div className={`flex items-center gap-2.5 px-3.5 py-2 rounded-xl border text-xs font-bold shadow-sm ${
+      activeShift
+        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+        : 'bg-white border-slate-200 text-slate-600'
+    }`}>
+      <div className={`w-2 h-2 rounded-full ${activeShift ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`} />
       {activeShift ? (
         <>
           <span>On Shift · {new Date(activeShift.check_in).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
           <button onClick={handleCheckOut} disabled={loading}
-            className="ml-1 px-3 py-1 bg-red-500/20 text-red-400 rounded-lg hover:bg-red-500 hover:text-white transition-all text-[10px] font-black uppercase">
+            className="ml-1 px-2.5 py-1 bg-rose-100 text-rose-700 rounded-lg hover:bg-rose-600 hover:text-white transition-all text-[10px] font-extrabold uppercase">
             {loading ? '...' : 'Check Out'}
           </button>
         </>
@@ -316,12 +384,12 @@ const ShiftCheckinBadge = () => {
         <>
           <span>Not Checked In</span>
           <button onClick={handleCheckIn} disabled={loading}
-            className="ml-1 px-3 py-1 bg-green-500/20 text-green-400 rounded-lg hover:bg-green-500 hover:text-white transition-all text-[10px] font-black uppercase">
+            className="ml-1 px-2.5 py-1 bg-emerald-100 text-emerald-700 rounded-lg hover:bg-emerald-600 hover:text-white transition-all text-[10px] font-extrabold uppercase">
             {loading ? '...' : 'Check In'}
           </button>
         </>
       )}
-      {msg && <span className="text-primary text-[10px]">{msg}</span>}
+      {msg && <span className="text-amber-700 text-[10px]">{msg}</span>}
     </div>
   );
 };
@@ -335,28 +403,32 @@ const KitchenFlowBar = ({ orders }) => {
   if (pending + cooking + ready === 0) return null;
 
   return (
-    <div className="flex items-center gap-3 p-4 bg-secondary/40 rounded-2xl border border-white/5 mb-6">
-      <div className="flex items-center gap-2 shrink-0">
-        <ChefHat size={16} className="text-primary" />
-        <span className="text-[10px] font-black uppercase tracking-widest text-text-muted">Kitchen Flow</span>
+    <div className="gl-card mb-5 flex flex-wrap sm:flex-nowrap items-center gap-3" style={{ padding: 14 }}>
+      <div className="flex items-center gap-2 shrink-0 pr-2 sm:border-r sm:border-slate-200">
+        <div className="w-7 h-7 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
+          <ChefHat size={15} />
+        </div>
+        <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">Kitchen Flow</span>
       </div>
-      <div className="flex-1 flex items-center gap-3 overflow-x-auto">
+      {/* Wraps on small screens: the bar used to hide a scrollbar and look
+          like its trailing content was cut off at the card edge. */}
+      <div className="flex-1 flex flex-wrap sm:flex-nowrap items-center gap-2 sm:overflow-x-auto scrollbar-hide">
         {[
-          { label: 'Pending',  count: pending, color: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30' },
-          { label: 'Cooking',  count: cooking, color: 'bg-orange-500/20 text-orange-400 border-orange-500/30' },
-          { label: 'Ready',    count: ready,   color: 'bg-blue-500/20 text-blue-400 border-blue-500/30' },
+          { label: 'Pending',  count: pending, color: 'bg-amber-50 text-amber-800 border-amber-200' },
+          { label: 'Cooking',  count: cooking, color: 'bg-orange-50 text-orange-700 border-orange-200' },
+          { label: 'Ready',    count: ready,   color: 'bg-blue-50 text-blue-700 border-blue-200' },
         ].map(({ label, count, color }) => (
           <div key={label} className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border ${color} shrink-0`}>
-            <span className="text-[10px] font-black uppercase tracking-widest">{label}</span>
-            <span className="text-sm font-black">{count}</span>
+            <span className="text-[10px] font-extrabold uppercase tracking-wider">{label}</span>
+            <span className="text-xs font-black">{count}</span>
           </div>
         ))}
         {/* Show ready-to-serve order numbers */}
         {ready > 0 && (
-          <div className="flex items-center gap-2 ml-2">
-            <span className="text-[10px] text-text-muted font-bold">Ready:</span>
+          <div className="flex flex-wrap items-center gap-1.5 ml-1">
+            <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Ready:</span>
             {orders.filter(o => o.status === 'completed_cooking').slice(0, 4).map(o => (
-              <span key={o._id} className="text-[10px] font-black px-2 py-1 bg-blue-500/20 text-blue-400 rounded-lg border border-blue-500/30">
+              <span key={o._id} className="text-[10px] font-extrabold px-2 py-1 bg-blue-50 text-blue-700 rounded-lg border border-blue-200">
                 {o.order_number || `#${(o._id || '').slice(-4).toUpperCase()}`}
               </span>
             ))}
@@ -395,22 +467,22 @@ const CookDurationCell = ({ order }) => {
     const m = Math.floor(elapsed / 60), s = elapsed % 60;
     const over = elapsed > estimate * 60;
     return (
-      <span className={`flex items-center gap-1 font-black text-[11px] ${over ? 'text-red-400' : 'text-orange-400'}`}>
-        <span className={`w-1.5 h-1.5 rounded-full animate-pulse inline-block ${over ? 'bg-red-400' : 'bg-orange-400'}`} />
+      <span className="flex items-center gap-1 font-black text-[11px]" style={{ color: over ? 'var(--gl-error)' : 'var(--gl-accent-hover)' }}>
+        <span className={`w-1.5 h-1.5 rounded-full animate-pulse inline-block`} style={{ background: over ? 'var(--gl-error)' : 'var(--gl-accent)' }} />
         {String(m).padStart(2,'0')}:{String(s).padStart(2,'0')}
-        <span className="text-[9px] text-text-muted font-bold" title="Chef's ETA">/ {estimate}m</span>
+        <span className="text-[9px] font-bold" style={{ color: 'var(--gl-ink-faint)' }} title="Chef's ETA">/ {estimate}m</span>
       </span>
     );
   }
   const mins = getCookMins(order);
   if (['completed_cooking', 'served', 'paid'].includes(order.status) && mins != null) {
     return (
-      <span className="text-green-400 font-bold text-[11px]" title="Time the chef took to cook">
+      <span className="font-bold text-[11px]" style={{ color: '#15803d' }} title="Time the chef took to cook">
         👨‍🍳 {mins}m
       </span>
     );
   }
-  return <span className="text-text-muted text-[11px]">—</span>;
+  return <span className="text-[11px]" style={{ color: 'var(--gl-ink-faint)' }}>—</span>;
 };
 
 // ─── Chef Prep-Time Adjuster (−10 / +10 min while cooking) ───────────────────
@@ -431,12 +503,16 @@ const ChefPrepTime = ({ order, onEstimate }) => {
   };
 
   return (
-    <div className={`rounded-2xl border px-4 py-3 space-y-2 ${overdue ? 'bg-red-500/10 border-red-500/40' : 'bg-orange-500/10 border-orange-500/30'}`}>
+    <div className="space-y-2" style={{
+      borderRadius: 'var(--gl-r-md)', padding: '12px 16px',
+      background: overdue ? 'var(--gl-error-soft)' : 'var(--gl-warning-soft)',
+      border: `1px solid ${overdue ? 'rgba(220,38,38,.26)' : 'rgba(217,119,6,.26)'}`,
+    }}>
       <div className="flex items-center justify-between">
-        <span className="text-[9px] font-black uppercase tracking-widest text-text-muted flex items-center gap-1">
+        <span className="flex items-center gap-1" style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-muted)' }}>
           <Timer size={11} /> Prep Time
         </span>
-        <span className={`text-[10px] font-black ${overdue ? 'text-red-400' : 'text-orange-400'}`}>
+        <span style={{ fontSize: 10, fontWeight: 800, color: overdue ? 'var(--gl-error)' : '#b45309' }}>
           {remainingSec == null
             ? 'Cooking'
             : overdue
@@ -446,21 +522,23 @@ const ChefPrepTime = ({ order, onEstimate }) => {
       </div>
       <div className="flex items-center gap-2">
         <button onClick={() => nudge(-10)} disabled={busy || estimate <= 5}
-          className="w-14 h-10 shrink-0 rounded-xl bg-white/5 border border-white/15 text-white font-black text-[11px] hover:bg-white/10 active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed transition-all">
+          className="gl-btn gl-btn-secondary shrink-0" style={{ width: 56, height: 40, padding: 0, fontSize: 11, fontWeight: 800 }}>
           −10
         </button>
         <div className="flex-1 text-center">
-          <p className="text-xl font-black text-white leading-none">{estimate}<span className="text-[10px] text-text-muted font-bold"> min</span></p>
-          <p className="text-[9px] text-text-muted font-bold mt-1">
+          <p style={{ fontSize: 20, fontWeight: 800, lineHeight: 1, color: 'var(--gl-ink-strong)' }}>
+            {estimate}<span style={{ fontSize: 10, fontWeight: 700, color: 'var(--gl-ink-faint)' }}> min</span>
+          </p>
+          <p style={{ fontSize: 9, fontWeight: 700, marginTop: 4, color: 'var(--gl-ink-faint)' }}>
             {etaMs ? `ETA ${new Date(etaMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'ETA from start'}
           </p>
         </div>
         <button onClick={() => nudge(10)} disabled={busy || estimate >= 240}
-          className="w-14 h-10 shrink-0 rounded-xl bg-white/5 border border-white/15 text-white font-black text-[11px] hover:bg-white/10 active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed transition-all">
+          className="gl-btn gl-btn-secondary shrink-0" style={{ width: 56, height: 40, padding: 0, fontSize: 11, fontWeight: 800 }}>
           +10
         </button>
       </div>
-      <div className="flex items-center justify-between text-[9px] font-bold text-text-muted">
+      <div className="flex items-center justify-between" style={{ fontSize: 9, fontWeight: 700, color: 'var(--gl-ink-faint)' }}>
         <span>Elapsed {Math.floor(elapsed / 60)}m {String(elapsed % 60).padStart(2, '0')}s</span>
         <span className="uppercase tracking-widest">Adjust in 10-min steps</span>
       </div>
@@ -473,8 +551,8 @@ const CookTimeBadge = ({ order, className = '' }) => {
   const estimate = order.estimated_cooking_minutes || 20;
   if (order.status === 'start_cooking' && order.cooking_started_at) {
     return (
-      <span className={`inline-flex items-center gap-1 text-[10px] font-black text-orange-400 ${className}`}>
-        <span className="w-1.5 h-1.5 rounded-full bg-orange-400 animate-pulse inline-block" />
+      <span className={`inline-flex items-center gap-1 text-[10px] font-black ${className}`} style={{ color: '#c2410c' }}>
+        <span className="w-1.5 h-1.5 rounded-full animate-pulse inline-block" style={{ background: 'var(--gl-accent)' }} />
         Cooking · ETA {estimate}m
       </span>
     );
@@ -482,7 +560,7 @@ const CookTimeBadge = ({ order, className = '' }) => {
   const mins = getCookMins(order);
   if (mins != null) {
     return (
-      <span className={`inline-flex items-center gap-1 text-[10px] font-black text-green-400 ${className}`} title="Time the chef took to cook">
+      <span className={`inline-flex items-center gap-1 text-[10px] font-black ${className}`} style={{ color: '#15803d' }} title="Time the chef took to cook">
         👨‍🍳 Chef took {mins} min
       </span>
     );
@@ -493,24 +571,28 @@ const CookTimeBadge = ({ order, className = '' }) => {
 // ─── Order Detail Card (click an order's items to inspect them) ──────────────
 const DetailRow = ({ label, value, className = '' }) => (
   <div className="flex items-center justify-between gap-3">
-    <span className="text-[11px] text-text-muted">{label}</span>
-    <span className={`text-[11px] font-bold ${className || 'text-white'}`}>{value}</span>
+    <span className="gl-muted" style={{ fontSize: 11 }}>{label}</span>
+    <span style={{ fontSize: 11, fontWeight: 700, color: className ? undefined : 'var(--gl-ink-strong)' }} className={className}>{value}</span>
   </div>
 );
 
 const InfoTile = ({ icon: Icon, label, value, className = '' }) => (
-  <div className={`bg-white/5 rounded-2xl px-3 py-2.5 ${className}`}>
-    <p className="text-[8px] font-black uppercase tracking-widest text-text-muted flex items-center gap-1 mb-1">
+  <div className={className} style={{
+    background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)',
+    borderRadius: 'var(--gl-r-sm)', padding: '8px 10px',
+  }}>
+    <p style={{ fontSize: 8, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)' }}
+      className="flex items-center gap-1" >
       {Icon && <Icon size={10} />} {label}
     </p>
-    <p className="text-[11px] font-bold text-white break-words">{value}</p>
+    <p style={{ fontSize: 11, fontWeight: 700, color: 'var(--gl-ink-strong)', marginTop: 2 }} className="break-words">{value}</p>
   </div>
 );
 
 const OrderDetailModal = ({ order, onClose }) => {
   if (!order) return null;
   const items = order.items || [];
-  const money = (n) => `$${(Number(n) || 0).toFixed(2)}`;
+  const money = (n) => `₹${(Number(n) || 0).toFixed(2)}`;
   const fmt = (d) => (d ? new Date(d).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
   const cookMins = getCookMins(order);
   const estimate = order.estimated_cooking_minutes || 20;
@@ -525,30 +607,32 @@ const OrderDetailModal = ({ order, onClose }) => {
     : ['pickup', 'takeaway'].includes(order.order_type) ? '📦 Takeaway'
     : (order.table_number ? formatTableLabel(order.table_number) : 'Dine-In');
 
-  return (
+  return createPortal(
     <MotionDiv initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-      className="fixed inset-0 bg-black/75 backdrop-blur-sm z-[9998] flex items-center justify-center p-3 sm:p-4"
+      className="gl-modal-backdrop"
       onClick={onClose}>
       <MotionDiv initial={{ scale: 0.95, y: 14 }} animate={{ scale: 1, y: 0 }}
         onClick={(e) => e.stopPropagation()}
-        className="bg-[#161616] border border-white/10 rounded-3xl w-full max-w-lg max-h-[90vh] overflow-y-auto shadow-2xl">
+        className="gl-modal" style={{ maxWidth: 520, padding: 0, maxHeight: '90vh', overflowY: 'auto' }}>
 
-        {/* Header */}
-        <div className="sticky top-0 bg-[#161616] border-b border-white/10 px-5 py-4 flex items-start justify-between gap-3 z-10">
+        {/* Header — solid surface so it stays legible over the blurred backdrop. */}
+        <div className="sticky top-0 px-5 py-4 flex items-start justify-between gap-3 z-10"
+          style={{ background: '#ffffff', borderBottom: '1px solid var(--gl-line)' }}>
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="text-lg font-black text-white">{order.order_number || 'Order'}</h3>
-              <span className={`text-[9px] font-black px-2.5 py-1 rounded-full uppercase border ${STATUS_COLORS[order.status] || 'bg-white/5 text-text-muted border-white/10'}`}>
+              <h3 className="gl-h3" style={{ fontSize: 17 }}>{order.order_number || 'Order'}</h3>
+              <span className={`text-[9px] font-black px-2.5 py-1 rounded-full uppercase border ${STATUS_COLORS[order.status] || 'bg-slate-100 text-slate-500 border-slate-200'}`}>
                 {STATUS_LABELS[order.status] || order.status}
               </span>
             </div>
-            <p className="text-[11px] text-text-muted mt-1">
-              {placeLabel}
-              {order.spiceness ? ` · 🌶 ${order.spiceness}` : ''}
+            <p className="gl-muted flex items-center flex-wrap" style={{ fontSize: 11, marginTop: 4, gap: 6 }}>
+              <span>{placeLabel}</span>
+              <SpiceMeter level={order.spiceness} size={12} showLabel />
             </p>
           </div>
           <button onClick={onClose} aria-label="Close"
-            className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-text-muted hover:text-white transition-all shrink-0">
+            className="p-2 rounded-xl shrink-0 transition-all"
+            style={{ background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)', color: 'var(--gl-ink-muted)' }}>
             <X size={16} />
           </button>
         </div>
@@ -556,21 +640,22 @@ const OrderDetailModal = ({ order, onClose }) => {
         <div className="px-5 py-4 space-y-4">
           {/* Items */}
           <div>
-            <p className="text-[10px] font-black uppercase tracking-widest text-text-muted mb-2">
+            <p className="gl-eyebrow" style={{ marginBottom: 8 }}>
               Items ({items.reduce((a, i) => a + (i.quantity || 1), 0)})
             </p>
-            <div className="bg-white/5 rounded-2xl divide-y divide-white/5">
-              {items.length === 0 && <p className="text-xs text-text-muted px-4 py-3">No items recorded</p>}
+            <div style={{ background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-md)', overflow: 'hidden' }}>
+              {items.length === 0 && <p className="gl-muted" style={{ fontSize: 12, padding: '12px 16px' }}>No items recorded</p>}
               {items.map((item, i) => {
                 const price = item.price ?? item.unit_price ?? 0;
                 const qty = item.quantity || 1;
                 return (
-                  <div key={i} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                  <div key={i} className="flex items-center justify-between gap-3 px-4 py-2.5"
+                    style={{ borderTop: i === 0 ? 'none' : '1px solid var(--gl-line)' }}>
                     <div className="min-w-0">
-                      <p className="text-sm text-white truncate">{item.name}</p>
-                      <p className="text-[10px] text-text-muted">{qty} × {money(price)}</p>
+                      <p className="truncate" style={{ fontSize: 13, fontWeight: 600, color: 'var(--gl-ink-strong)' }}>{item.name}</p>
+                      <p className="gl-muted" style={{ fontSize: 10 }}>{qty} × {money(price)}</p>
                     </div>
-                    <span className="text-sm font-black text-primary shrink-0">{money(price * qty)}</span>
+                    <span style={{ fontSize: 13, fontWeight: 800, color: 'var(--gl-accent-hover)' }} className="shrink-0">{money(price * qty)}</span>
                   </div>
                 );
               })}
@@ -578,13 +663,15 @@ const OrderDetailModal = ({ order, onClose }) => {
           </div>
 
           {/* Money */}
-          <div className="bg-white/5 rounded-2xl px-4 py-3 space-y-1.5">
-            <DetailRow label="Subtotal" value={money(subtotal)} />
-            {discounts > 0 && <DetailRow label="Discounts" value={`−${money(discounts)}`} className="text-green-400" />}
-            {(order.delivery_fee || 0) > 0 && <DetailRow label="Delivery fee" value={money(order.delivery_fee)} />}
-            <div className="flex items-center justify-between pt-1.5 border-t border-white/10">
-              <span className="text-[10px] font-black uppercase tracking-widest text-text-muted">Total</span>
-              <span className="text-base font-black text-primary">{money(order.total)}</span>
+          <div style={{ background: 'var(--gl-surface-subtle)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-md)', padding: '12px 16px' }}>
+            <div className="space-y-1.5">
+              <DetailRow label="Subtotal" value={money(subtotal)} />
+              {discounts > 0 && <DetailRow label="Discounts" value={`−${money(discounts)}`} className="text-green-600" />}
+              {(order.delivery_fee || 0) > 0 && <DetailRow label="Delivery fee" value={money(order.delivery_fee)} />}
+            </div>
+            <div className="flex items-center justify-between" style={{ paddingTop: 8, marginTop: 8, borderTop: '1px solid var(--gl-line-strong)' }}>
+              <span className="gl-eyebrow" style={{ marginBottom: 0 }}>Total</span>
+              <span style={{ fontSize: 16, fontWeight: 800, color: 'var(--gl-accent-hover)' }}>{money(order.total)}</span>
             </div>
           </div>
 
@@ -607,46 +694,55 @@ const OrderDetailModal = ({ order, onClose }) => {
           </div>
 
           {/* Notes */}
-          {(order.delivery_address || order.pickup_extra_items || order.delivery_notes || order.order_type === 'delivery' || order.feedback) && (
+          {(order.special_instructions || order.delivery_address || order.pickup_extra_items || order.delivery_notes || order.order_type === 'delivery' || order.feedback) && (
             <div className="space-y-2">
+              {order.special_instructions && (
+                <div style={{ background: 'var(--gl-accent-soft)', border: '1px solid var(--gl-accent-line)', borderRadius: 'var(--gl-r-md)', padding: '8px 12px' }}>
+                  <p style={{ fontSize: 8, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-accent-hover)', marginBottom: 2, display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <MessageSquare size={9} /> Customer Instructions
+                  </p>
+                  <p style={{ fontSize: 11, color: 'var(--gl-ink)' }}>{order.special_instructions}</p>
+                </div>
+              )}
               {order.delivery_address && (
-                <div className="bg-blue-500/10 border border-blue-500/30 rounded-2xl px-3 py-2">
-                  <p className="text-[8px] font-black uppercase tracking-widest text-blue-400 mb-1">Delivery Address</p>
-                  <p className="text-[11px] text-white/80">{order.delivery_address}</p>
+                <div style={{ background: 'var(--gl-info-soft)', border: '1px solid rgba(37,99,235,.24)', borderRadius: 'var(--gl-r-md)', padding: '8px 12px' }}>
+                  <p style={{ fontSize: 8, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: '#1d4ed8', marginBottom: 2 }}>Delivery Address</p>
+                  <p style={{ fontSize: 11, color: 'var(--gl-ink)' }}>{order.delivery_address}</p>
                 </div>
               )}
               {order.pickup_extra_items && (
-                <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-2xl px-3 py-2">
-                  <p className="text-[8px] font-black uppercase tracking-widest text-yellow-400 mb-1">📦 Customer Extras</p>
-                  <p className="text-[11px] text-white/80">{order.pickup_extra_items}</p>
+                <div style={{ background: 'var(--gl-warning-soft)', border: '1px solid rgba(217,119,6,.26)', borderRadius: 'var(--gl-r-md)', padding: '8px 12px' }}>
+                  <p style={{ fontSize: 8, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: '#b45309', marginBottom: 2 }}>📦 Customer Extras</p>
+                  <p style={{ fontSize: 11, color: 'var(--gl-ink)' }}>{order.pickup_extra_items}</p>
                 </div>
               )}
               {order.order_type === 'delivery' && (
-                <div className="bg-white/5 rounded-2xl px-3 py-2">
-                  <p className={`text-[8px] font-black uppercase tracking-widest mb-1 ${order.knock_bell === false ? 'text-purple-400' : 'text-blue-400'}`}>
+                <div style={{ background: 'var(--gl-surface-subtle)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-md)', padding: '8px 12px' }}>
+                  <p style={{ fontSize: 8, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', marginBottom: 2, color: order.knock_bell === false ? '#7e22ce' : '#1d4ed8' }}>
                     {order.knock_bell === false ? '🤫 Do Not Disturb' : '🔔 Ring Bell / Knock'}
                   </p>
-                  {order.delivery_notes && <p className="text-[11px] text-white/80">{order.delivery_notes}</p>}
+                  {order.delivery_notes && <p style={{ fontSize: 11, color: 'var(--gl-ink)' }}>{order.delivery_notes}</p>}
                 </div>
               )}
               {order.feedback && (
-                <div className="bg-white/5 rounded-2xl px-3 py-2">
-                  <p className="text-[8px] font-black uppercase tracking-widest text-text-muted mb-1">
+                <div style={{ background: 'var(--gl-surface-subtle)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-md)', padding: '8px 12px' }}>
+                  <p style={{ fontSize: 8, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)', marginBottom: 2 }}>
                     Feedback{order.rating ? ` · ${'⭐'.repeat(order.rating)}` : ''}
                   </p>
-                  <p className="text-[11px] text-white/80">{order.feedback}</p>
+                  <p style={{ fontSize: 11, color: 'var(--gl-ink)' }}>{order.feedback}</p>
                 </div>
               )}
             </div>
           )}
 
           <button onClick={onClose}
-            className="w-full py-3 bg-white/5 border border-white/10 rounded-xl text-[10px] font-black uppercase tracking-widest text-text-muted hover:bg-white/10 hover:text-white transition-all">
+            className="gl-btn gl-btn-secondary gl-btn-block">
             Close
           </button>
         </div>
       </MotionDiv>
-    </MotionDiv>
+    </MotionDiv>,
+    document.body
   );
 };
 
@@ -654,32 +750,39 @@ const OrderDetailModal = ({ order, onClose }) => {
 // Usage: <ConfirmDialog open={open} title="..." message="..." onConfirm={fn} onCancel={fn} danger />
 const ConfirmDialog = ({ open, title, message, confirmText = 'Confirm', cancelText = 'Cancel', onConfirm, onCancel, danger = true }) => {
   if (!open) return null;
-  return (
+  return createPortal(
     <AnimatePresence>
       <MotionDiv initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-        className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[9999] flex items-center justify-center p-3 sm:p-4"
+        className="gl-modal-backdrop"
         onClick={onCancel}>
         <MotionDiv initial={{ scale: 0.9, y: 16 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.9 }}
           onClick={e => e.stopPropagation()}
-          className={`bg-[#1a1a1a] border ${danger ? 'border-red-500/40' : 'border-yellow-500/40'} rounded-3xl p-8 max-w-sm w-full shadow-2xl`}>
-          <div className={`w-14 h-14 rounded-2xl ${danger ? 'bg-red-500/10' : 'bg-yellow-500/10'} flex items-center justify-center mx-auto mb-5`}>
-            <AlertTriangle size={28} className={danger ? 'text-red-400' : 'text-yellow-400'} />
+          className="gl-modal" style={{ maxWidth: 384, textAlign: 'center' }}>
+          <div style={{
+            width: 56, height: 56, margin: '0 auto 20px', borderRadius: 16,
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            background: danger ? 'var(--gl-error-soft)' : 'var(--gl-warning-soft)',
+            border: `1px solid ${danger ? 'rgba(220,38,38,.22)' : 'rgba(217,119,6,.26)'}`,
+            color: danger ? 'var(--gl-error)' : '#b45309',
+          }}>
+            <AlertTriangle size={28} />
           </div>
-          <h3 className="text-xl font-black text-white text-center mb-2">{title}</h3>
-          <p className="text-text-muted text-sm text-center mb-6 leading-relaxed">{message}</p>
+          <h3 className="gl-h3" style={{ textAlign: 'center', marginBottom: 6 }}>{title}</h3>
+          <p className="gl-muted" style={{ fontSize: 13, lineHeight: 1.6, textAlign: 'center', marginBottom: 22 }}>{message}</p>
           <div className="flex gap-3">
             <button onClick={onCancel}
-              className="flex-1 py-3 border border-white/20 rounded-xl text-xs font-black uppercase tracking-widest text-text-muted hover:bg-white/5 transition-all">
+              className="gl-btn gl-btn-secondary gl-btn-block">
               {cancelText}
             </button>
             <button onClick={onConfirm}
-              className={`flex-1 py-3 ${danger ? 'bg-red-500 hover:bg-red-600' : 'bg-yellow-500 hover:bg-yellow-400 text-black'} text-white rounded-xl text-xs font-black uppercase tracking-widest transition-all shadow-lg`}>
+              className={`gl-btn gl-btn-block ${danger ? 'gl-btn-danger' : 'gl-btn-primary'}`}>
               {confirmText}
             </button>
           </div>
         </MotionDiv>
       </MotionDiv>
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 };
 
@@ -801,38 +904,41 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
   };
 
   return (
-    <div className="overflow-x-auto rounded-2xl -mx-1 md:mx-0">
-      <table className="w-full text-xs min-w-[640px]">
+    <div className="overflow-x-auto">
+      <table className="gl-table gl-table--sticky-actions min-w-[1100px]">
         <thead>
-          <tr className="text-text-muted uppercase tracking-widest border-b border-white/5">
-            <th className="text-left px-4 py-3 font-bold">Order</th>
-            <th className="text-left px-4 py-3 font-bold">Table</th>
-            <th className="text-left px-4 py-3 font-bold">Items</th>
-            <th className="text-left px-4 py-3 font-bold">Total</th>
-            <th className="text-left px-4 py-3 font-bold">Status</th>
-            <th className="text-left px-4 py-3 font-bold">Served By</th>
-            <th className="text-left px-4 py-3 font-bold">Spice</th>
-            <th className="text-left px-4 py-3 font-bold">Customer Req.</th>
-            <th className="text-left px-4 py-3 font-bold">Time</th>
-            <th className="text-left px-4 py-3 font-bold">Cook Duration</th>
-            <th className="text-right px-4 py-3 font-bold">Actions</th>
+          <tr>
+            <th>Order</th>
+            <th>Table</th>
+            <th>Items</th>
+            <th>Total</th>
+            <th>Status</th>
+            <th>Served By</th>
+            <th>Notes</th>
+            <th>Time</th>
+            <th className="gl-table__actions">Actions</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-white/5">
+        <tbody>
           {orders.map(ord => {
             const id = ord._id || ord.id;
             const items = ord.items || [];
             const total = typeof ord.total === 'number' ? ord.total : 0;
             const inZone = isWaiterOrderInZone(ord);
             return (
-              <tr key={id} className={`hover:bg-white/3 transition-all group ${user.role === 'waiter' && !inZone ? 'opacity-60' : ''}`}>
+              <tr key={id} className={user.role === 'waiter' && !inZone ? 'opacity-60' : undefined}>
                 <td className="px-4 py-3">
-                  <p className="font-bold text-white">{ord.order_number || `#${id?.slice(-6).toUpperCase()}`}</p>
-                  <p className="text-text-muted text-[10px]">{ord.customerName || 'Walk-in'}</p>
+                  {/* Long order numbers wrap after the dash rather than forcing the
+                      whole table into horizontal scroll. */}
+                  <p className="font-bold text-slate-900">{ord.order_number || `#${id?.slice(-6).toUpperCase()}`}</p>
+                  <p className="gl-muted" style={{ fontSize: 10 }}>{ord.customerName || 'Walk-in'}</p>
                 </td>
                 <td className="px-4 py-3">
                   <div className="flex flex-col gap-1">
-                    <span className="px-2 py-1 bg-white/5 rounded text-white border border-white/10">
+                    <span className="px-2 py-1 rounded" style={{
+                      background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)',
+                      color: 'var(--gl-ink-strong)', fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap',
+                    }}>
                       {(() => {
                         const raw = String(ord.table_number || '');
                         const n = parseInt(raw);
@@ -849,16 +955,16 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
                     {/* Zone indicator for waiters */}
                     {user.role === 'waiter' && (
                       inZone
-                        ? <span className="text-[8px] font-black text-green-400 uppercase tracking-widest">✓ Your Zone</span>
-                        : <span className="text-[8px] font-black text-red-400/60 uppercase tracking-widest">🔒 Other Zone</span>
+                        ? <span className="text-[8px] font-black uppercase tracking-widest" style={{ color: '#15803d' }}>✓ Your Zone</span>
+                        : <span className="text-[8px] font-black uppercase tracking-widest" style={{ color: '#b91c1c', opacity: 0.75 }}>🔒 Other Zone</span>
                     )}
                   </div>
                 </td>
-                <td className="px-4 py-3 max-w-[180px]">
+                <td className="px-4 py-3" style={{ maxWidth: 155 }}>
                   <button onClick={() => setDetailOrder(ord)} title="View order details"
-                    className="w-full text-left rounded-lg px-1 -mx-1 py-0.5 hover:bg-white/5 transition-all group/items">
+                    className="w-full text-left rounded-lg px-1 -mx-1 py-0.5 hover:bg-slate-100 transition-all group/items">
                     {items.slice(0, 2).map((item, i) => (
-                      <p key={i} className="text-white/70 truncate">{item.quantity}× {item.name}</p>
+                      <p key={i} className="text-slate-600 truncate">{item.quantity}× {item.name}</p>
                     ))}
                     {items.length > 2 && <p className="text-primary">+{items.length - 2} more</p>}
                     <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-widest text-primary/60 group-hover/items:text-primary transition-colors">
@@ -866,9 +972,9 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
                     </span>
                   </button>
                 </td>
-                <td className="px-4 py-3 font-bold text-primary">${total.toFixed(0)}</td>
+                <td className="px-4 py-3 font-bold text-primary">₹{total.toFixed(0)}</td>
                 <td className="px-4 py-3">
-                  <span className={`px-2 py-1 rounded-full uppercase border font-bold text-[9px] ${statusColors[ord.status] || ''}`}>
+                  <span className={`px-2 py-1 rounded-full uppercase border font-bold text-[9px] whitespace-nowrap ${statusColors[ord.status] || ''}`}>
                     {STATUS_LABELS[ord.status] || ord.status}
                   </span>
                 </td>
@@ -901,47 +1007,55 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
                             <div className="w-5 h-5 rounded-full overflow-hidden border border-primary/20 shrink-0">
                               <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${waiterName}`} alt="" />
                             </div>
-                            <span className="text-white/70 text-[11px] font-bold">{waiterName}</span>
+                            <span className="text-slate-600 text-[11px] font-bold">{waiterName}</span>
                           </>
                         ) : (
-                          <span className="text-white/20 text-[11px]">—</span>
+                          <span className="text-slate-400 text-[11px]">—</span>
                         )}
                       </div>
                     );
                   })()}
                 </td>
-                <td className="px-4 py-3">
-                  <span className="text-text-muted capitalize">{ord.spiceness || '—'}</span>
-                </td>
-                <td className="px-4 py-3 max-w-[160px]">
-                  {ord.order_type === 'pickup' && ord.pickup_extra_items ? (
-                    <div className="flex flex-col gap-1">
-                      <span className="text-[8px] font-black text-yellow-400 uppercase tracking-widest">📦 Pickup Extras</span>
-                      <span className="text-[10px] text-white/80 break-words">{ord.pickup_extra_items}</span>
-                    </div>
-                  ) : ord.order_type === 'delivery' ? (
-                    <div className="flex flex-col gap-1">
-                      <span className={`text-[8px] font-black uppercase tracking-widest ${ord.knock_bell === false ? 'text-purple-400' : 'text-blue-400'}`}>
-                        {ord.knock_bell === false ? '🤫 Do Not Disturb' : '🔔 Ring Bell/Knock'}
+                <td className="px-4 py-3" style={{ maxWidth: 120 }}>
+                  <div className="flex flex-col gap-1">
+                    {/* Spice preference and the order note live in one cell so the
+                        table stays readable without horizontal scrolling. */}
+                    <SpiceMeter level={ord.spiceness} size={11} showLabel />
+                    {ord.special_instructions && (
+                      <span className="text-[10px] text-slate-700 break-words" title={ord.special_instructions}>
+                        {ord.special_instructions}
                       </span>
-                      {ord.delivery_notes && (
-                        <span className="text-[10px] text-white/80 break-words">{ord.delivery_notes}</span>
-                      )}
-                    </div>
-                  ) : (
-                    <span className="text-text-muted text-[10px]">—</span>
-                  )}
+                    )}
+                    {ord.order_type === 'pickup' && ord.pickup_extra_items && (
+                      <>
+                        <span className="text-[8px] font-black text-amber-600 uppercase tracking-widest">📦 Pickup Extras</span>
+                        <span className="text-[10px] text-slate-700 break-words">{ord.pickup_extra_items}</span>
+                      </>
+                    )}
+                    {ord.order_type === 'delivery' && (
+                      <>
+                        <span className={`text-[8px] font-black uppercase tracking-widest ${ord.knock_bell === false ? 'text-purple-600' : 'text-blue-600'}`}>
+                          {ord.knock_bell === false ? '🤫 Do Not Disturb' : '🔔 Ring Bell/Knock'}
+                        </span>
+                        {ord.delivery_notes && (
+                          <span className="text-[10px] text-slate-700 break-words">{ord.delivery_notes}</span>
+                        )}
+                      </>
+                    )}
+                  </div>
                 </td>
-                <td className="px-4 py-3 text-text-muted">
-                  {new Date(ord.created_at || ord.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                <td className="px-4 py-3 whitespace-nowrap">
+                  <div className="flex flex-col gap-1">
+                    <span className="text-slate-500">
+                      {new Date(ord.created_at || ord.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                    <CookDurationCell order={ord} />
+                  </div>
                 </td>
                 <td className="px-4 py-3">
-                  <CookDurationCell order={ord} />
-                </td>
-                <td className="px-4 py-3">
-                  <div className="flex items-center justify-end gap-2">
+                  <div className="flex items-center justify-end gap-1.5">
                     <button onClick={() => setDetailOrder(ord)} title="View order details"
-                      className="p-1.5 text-text-muted hover:text-white hover:bg-white/10 border border-white/10 rounded-lg transition-all">
+                      className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 rounded-lg transition-all">
                       <Eye size={13} />
                     </button>
                     {/* pending_confirmation: Accept / Reject (owner + manager + dine-in waiter for their tables) */}
@@ -953,11 +1067,11 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
                       return (
                         <>
                           <button onClick={() => onConfirmOrder(id, 'accept')}
-                            className="px-3 py-1.5 bg-green-500/20 text-green-400 border border-green-500/30 rounded-lg text-[10px] font-black uppercase hover:bg-green-500 hover:text-white transition-all">
+                            className="px-2 py-1 bg-green-50 text-green-700 border border-green-200 rounded-lg text-[9px] font-black uppercase hover:bg-green-600 hover:text-white transition-all">
                             ✓ Accept
                           </button>
                           <button onClick={() => onConfirmOrder(id, 'reject')}
-                            className="px-3 py-1.5 bg-red-500/20 text-red-400 border border-red-500/30 rounded-lg text-[10px] font-black uppercase hover:bg-red-500 hover:text-white transition-all">
+                            className="px-2 py-1 bg-red-50 text-red-700 border border-red-200 rounded-lg text-[9px] font-black uppercase hover:bg-red-600 hover:text-white transition-all">
                             ✗ Reject
                           </button>
                         </>
@@ -978,10 +1092,10 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
                         return (
                           <div className="flex flex-col items-end gap-1">
                             <button disabled
-                              className="px-3 py-1.5 rounded-lg text-[10px] font-black uppercase bg-white/5 text-text-muted border border-white/10 cursor-not-allowed opacity-60">
+                              className="px-3 py-1.5 rounded-lg text-[10px] font-black uppercase bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed opacity-60">
                               🚗 Dispatch
                             </button>
-                            <span className="text-[8px] text-yellow-400 font-bold uppercase tracking-widest">
+                            <span className="text-[8px] text-amber-600 font-bold uppercase tracking-widest">
                               ⏳ Awaiting rider
                             </span>
                           </div>
@@ -989,28 +1103,28 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
                       }
                       // Color the button based on next status and order type
                       const btnClass = (() => {
-                        if (nextSt === 'dispatched') return 'bg-blue-500/20 text-blue-400 border border-blue-500/30 hover:bg-blue-500 hover:text-white';
-                        if (nextSt === 'served')     return 'bg-green-500/20 text-green-400 border border-green-500/30 hover:bg-green-500 hover:text-white';
-                        if (nextSt === 'paid' && isDelivery) return 'bg-yellow-500/20 text-yellow-500 border border-yellow-500/30 hover:bg-yellow-500 hover:text-black';
-                        if (nextSt === 'paid' && isPickup)   return 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500 hover:text-white';
-                        if (nextSt === 'paid') return 'bg-yellow-500/20 text-yellow-500 border border-yellow-500/30 hover:bg-yellow-500 hover:text-black';
+                        if (nextSt === 'dispatched') return 'bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-600 hover:text-white';
+                        if (nextSt === 'served')     return 'bg-green-50 text-green-700 border border-green-200 hover:bg-green-600 hover:text-white';
+                        if (nextSt === 'paid' && isDelivery) return 'bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-500 hover:text-white';
+                        if (nextSt === 'paid' && isPickup)   return 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-600 hover:text-white';
+                        if (nextSt === 'paid') return 'bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-500 hover:text-white';
                         return 'bg-primary text-white hover:bg-primary-hover';
                       })();
                       return (
                         <button onClick={() => onStatusUpdate(id, nextSt)}
-                          className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all ${btnClass}`}>
+                          className={`px-2.5 py-1 rounded-lg text-[9px] font-black uppercase transition-all whitespace-nowrap ${btnClass}`}>
                           {getActionLabel(ord)}
                         </button>
                       );
                     })()}
                     {/* Out-of-zone indicator for dine-in waiters only */}
                     {user.role === 'waiter' && !inZone && !isDeliveryWaiter && canAdvance(ord) && (
-                      <span className="text-[9px] text-text-muted px-2 py-1 bg-white/5 rounded-lg border border-white/10 uppercase tracking-widest">
+                      <span className="text-[9px] text-slate-500 px-2 py-1 bg-slate-100 rounded-lg border border-slate-200 uppercase tracking-widest">
                         🔒 Other Zone
                       </span>
                     )}
                     {user.role === 'owner' && (
-                      <button onClick={() => onDelete(id)} className="p-1.5 text-red-400 hover:bg-red-500/10 rounded-lg transition-all">
+                      <button onClick={() => onDelete(id)} className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg transition-all">
                         <Trash2 size={13} />
                       </button>
                     )}
@@ -1020,9 +1134,9 @@ const OrderTable = ({ orders, user, onStatusUpdate, onConfirmOrder, onDelete, st
             );
           })}
           {orders.length === 0 && (
-            <tr><td colSpan={11} className="py-20 text-center text-text-muted">
-              <AlertCircle size={32} className="mx-auto mb-3 opacity-20" />
-              <p className="font-bold uppercase tracking-widest text-sm">No orders found</p>
+            <tr><td colSpan={9} style={{ padding: '56px 16px', textAlign: 'center', color: 'var(--gl-ink-muted)' }}>
+              <AlertCircle size={30} style={{ margin: '0 auto 10px', opacity: 0.35 }} />
+              <p style={{ fontSize: 14, fontWeight: 700, color: 'var(--gl-ink)' }}>No orders found</p>
             </td></tr>
           )}
         </tbody>
@@ -1085,48 +1199,59 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate 
 
   return (
     <div className="space-y-8">
-      <div className="flex items-start justify-between flex-wrap gap-4">
+      <div className="gl-section-head" style={{ marginBottom: 0 }}>
         <div>
-          <h2 className="text-2xl md:text-4xl font-black text-white flex items-center gap-3"><ChefHat size={32} className="text-primary" />My Kitchen</h2>
-          <p className="text-text-muted mt-1 text-sm">Your active cooking queue</p>
-          <div className="flex items-center gap-2 mt-2 px-3 py-1.5 bg-orange-500/10 border border-orange-500/20 rounded-xl w-fit">
-            <ChefHat size={11} className="text-orange-400" />
-            <span className="text-[10px] text-orange-400 font-black uppercase tracking-widest">Chef ID: CHF-{chefId?.slice(-6).toUpperCase()}</span>
+          <span className="gl-eyebrow">Cooking line</span>
+          <h2 className="gl-h2" style={{ marginTop: 2, display: 'flex', alignItems: 'center', gap: 10 }}>
+            <ChefHat size={26} style={{ color: 'var(--gl-accent)' }} />My Kitchen
+          </h2>
+          <p className="gl-muted">Your active cooking queue</p>
+          <div className="flex items-center gap-2" style={{
+            marginTop: 8, padding: '6px 12px', width: 'fit-content',
+            background: 'var(--gl-accent-soft)', border: '1px solid var(--gl-accent-line)', borderRadius: 'var(--gl-r-sm)',
+          }}>
+            <ChefHat size={11} style={{ color: 'var(--gl-accent)' }} />
+            <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-accent-hover)' }}>Chef ID: CHF-{chefId?.slice(-6).toUpperCase()}</span>
           </div>
         </div>
-        <div className="flex items-center gap-2 bg-primary/10 border border-primary/20 px-5 py-3 rounded-xl">
-          <span className="w-2.5 h-2.5 bg-primary rounded-full animate-pulse" />
-          <span className="text-xs font-black text-primary uppercase tracking-widest">{activeOrders.length} ACTIVE</span>
+        <div className="flex items-center gap-2" style={{
+          padding: '12px 20px', background: 'var(--gl-accent-soft)',
+          border: '1px solid var(--gl-accent-line)', borderRadius: 'var(--gl-r-md)',
+        }}>
+          <span className="w-2.5 h-2.5 rounded-full animate-pulse" style={{ background: 'var(--gl-accent)' }} />
+          <span style={{ fontSize: 12, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-accent-hover)' }}>{activeOrders.length} active</span>
         </div>
       </div>
 
       {/* Stats */}
       <div className="grid grid-cols-3 gap-2 md:gap-4">
         {[
-          { label: 'Pending', value: orders.filter(o => o.status === 'pending').length, color: 'text-yellow-400', bg: 'bg-yellow-500/10' },
-          { label: 'Cooking', value: orders.filter(o => o.status === 'start_cooking').length, color: 'text-orange-400', bg: 'bg-orange-500/10' },
-          { label: 'Completed Orders', value: orders.filter(o => o.status === 'completed_cooking' || o.status === 'served' || o.status === 'paid').length, color: 'text-green-400', bg: 'bg-green-500/10' },
-        ].map((s, i) => (
-          <div key={i} className={`${s.bg} rounded-2xl border border-white/5 p-5 text-center`}>
-            <p className={`text-2xl md:text-4xl font-black ${s.color}`}>{s.value}</p>
-            <p className="text-[10px] text-text-muted uppercase tracking-widest font-bold mt-1">{s.label}</p>
+          { label: 'Pending', value: orders.filter(o => o.status === 'pending').length, color: '#b45309', bg: 'var(--gl-warning-soft)', icon: Clock },
+          { label: 'Cooking', value: orders.filter(o => o.status === 'start_cooking').length, color: 'var(--gl-accent-hover)', bg: 'var(--gl-accent-soft)', icon: Flame },
+          { label: 'Completed orders', value: orders.filter(o => o.status === 'completed_cooking' || o.status === 'served' || o.status === 'paid').length, color: '#15803d', bg: 'var(--gl-success-soft)', icon: CheckCircle2 },
+        ].map(({ label, value, color, bg, icon: Icon }) => (
+          <div key={label} className="gl-card" style={{ background: bg, textAlign: 'center' }}>
+            <Icon size={14} style={{ color, margin: '0 auto 6px' }} />
+            <p style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-.02em', color }}>{value}</p>
+            <p style={{ fontSize: 10, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-muted)', marginTop: 2 }}>{label}</p>
           </div>
         ))}
       </div>
 
       {/* Status filter */}
-      <div className="flex gap-2 bg-white/5 p-1.5 rounded-xl border border-white/5 w-fit">
+      <div className="flex gap-1.5 flex-wrap">
         {[['active', 'All Active'], ['pending', 'Pending'], ['cooking', 'Cooking']].map(([val, label]) => (
           <button key={val} onClick={() => setStatusFilter(val)}
-            className={`px-5 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${statusFilter === val ? 'bg-primary text-white' : 'text-text-muted hover:text-white'}`}>{label}</button>
+            className={`gl-chip gl-chip--interactive ${statusFilter === val ? 'is-active' : ''}`}>{label}</button>
         ))}
       </div>
 
       {/* Order cards */}
       {filtered.length === 0 ? (
-        <div className="py-32 text-center bg-white/5 rounded-3xl border border-dashed border-white/10">
-          <ChefHat size={56} className="mx-auto mb-4 text-text-muted opacity-20" />
-          <p className="text-sm font-bold uppercase tracking-widest text-text-muted">Kitchen is clear!</p>
+        <div className="gl-empty">
+          <ChefHat size={44} style={{ opacity: 0.25, marginBottom: 6 }} />
+          <p className="gl-empty__title">Kitchen is clear!</p>
+          <p className="gl-muted" style={{ fontSize: 12 }}>New orders will appear here the moment they're placed.</p>
         </div>
       ) : (
         <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-6">
@@ -1136,19 +1261,20 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate 
             const isCooking = ord.status === 'start_cooking';
             return (
               <MotionDiv key={id} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}
-                className={`rounded-3xl border p-6 space-y-4 ${isPending ? 'bg-yellow-500/5 border-yellow-500/30' : 'bg-orange-500/5 border-orange-500/30'}`}>
+                className="gl-card space-y-4" style={{
+                  background: isPending ? 'var(--gl-warning-soft)' : 'var(--gl-accent-soft)',
+                  borderColor: isPending ? 'rgba(217,119,6,.26)' : 'var(--gl-accent-line)',
+                }}>
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest">{ord.table_number ? formatTableLabel(ord.table_number) : 'Takeaway'}</p>
-                    <h3 className="text-xl font-black text-white">{ord.order_number || `#${id?.slice(-5).toUpperCase()}`}</h3>
+                    <p className="gl-eyebrow" style={{ marginBottom: 2 }}>{ord.table_number ? formatTableLabel(ord.table_number) : 'Takeaway'}</p>
+                    <h3 className="gl-h3" style={{ fontSize: 18 }}>{ord.order_number || `#${id?.slice(-5).toUpperCase()}`}</h3>
                   </div>
                   <div className="flex flex-col items-end gap-1">
-                    <span className={`text-[9px] font-black px-3 py-1.5 rounded-full uppercase ${isPending ? 'bg-yellow-500/20 text-yellow-400' : 'bg-orange-500/20 text-orange-400'}`}>
+                    <span className={`gl-badge ${isPending ? 'gl-badge--warning' : 'gl-badge--accent'}`}>
                       {STATUS_LABELS[ord.status]}
                     </span>
-                    {ord.spiceness && (
-                      <span className="text-[9px] text-text-muted capitalize">🌶 {ord.spiceness}</span>
-                    )}
+                    <SpiceMeter level={ord.spiceness} size={11} />
                   </div>
                 </div>
                 <div
@@ -1159,69 +1285,96 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate 
                     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setDetailOrder(ord); }
                   }}
                   title="Tap to view order details"
-                  className="bg-white/5 hover:bg-white/10 border border-transparent hover:border-primary/30 rounded-2xl p-4 space-y-2 cursor-pointer transition-all group/items"
+                  className="space-y-2 cursor-pointer transition-all group/items"
+                  style={{
+                    background: 'var(--gl-surface)', border: '1px solid var(--gl-line)',
+                    borderRadius: 'var(--gl-r-md)', padding: 16,
+                  }}
                 >
                   {(ord.items || []).map((item, i) => (
                     <div key={i} className="flex justify-between items-center">
-                      <span className="text-sm text-white/80">{item.name}</span>
-                      <span className="text-sm font-black text-primary">×{item.quantity}</span>
+                      <span style={{ fontSize: 13, color: 'var(--gl-ink)' }}>{item.name}</span>
+                      <span style={{ fontSize: 13, fontWeight: 800, color: 'var(--gl-accent-hover)' }}>×{item.quantity}</span>
                     </div>
                   ))}
-                  <p className="text-[9px] font-black uppercase tracking-widest text-primary/60 group-hover/items:text-primary transition-colors flex items-center gap-1 pt-1">
+                  <p className="flex items-center gap-1 group-hover/items:text-primary transition-colors"
+                    style={{ paddingTop: 4, fontSize: 9, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)' }}>
                     <Eye size={10} /> Tap for item details
                   </p>
                 </div>
-                <div className="text-[10px] text-text-muted flex items-center justify-between">
+                <div className="flex items-center justify-between" style={{ fontSize: 10, color: 'var(--gl-ink-faint)' }}>
                   <span><Clock size={10} className="inline mr-1" />{new Date(ord.created_at || ord.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                   {ord.cooking_started_at && <span>Started: {new Date(ord.cooking_started_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
                 </div>
                 {/* Prep time — chef can nudge the ETA up/down while cooking */}
                 {isCooking && <ChefPrepTime order={ord} onEstimate={onEstimate} />}
-                {/* Customer Requirements — pickup extras or delivery arrival preference */}
+                {/* Customer Requirements — instructions, pickup extras, arrival preference */}
+                {ord.special_instructions && (
+                  <div className="flex flex-col gap-0.5" style={{
+                    background: 'var(--gl-accent-soft)', border: '1px solid var(--gl-accent-line)',
+                    borderRadius: 'var(--gl-r-sm)', padding: '8px 12px',
+                  }}>
+                    <span style={{ fontSize: 8, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-accent-hover)' }}>Customer Instructions</span>
+                    <span style={{ fontSize: 12, color: 'var(--gl-ink)' }}>{ord.special_instructions}</span>
+                  </div>
+                )}
                 {(ord.order_type === 'pickup' && ord.pickup_extra_items) && (
-                  <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-xl px-3 py-2 flex flex-col gap-0.5">
-                    <span className="text-[8px] font-black text-yellow-400 uppercase tracking-widest">📦 Customer Extras (Pickup)</span>
-                    <span className="text-xs text-white/80">{ord.pickup_extra_items}</span>
+                  <div className="flex flex-col gap-0.5" style={{
+                    background: 'var(--gl-warning-soft)', border: '1px solid rgba(217,119,6,.26)',
+                    borderRadius: 'var(--gl-r-sm)', padding: '8px 12px',
+                  }}>
+                    <span style={{ fontSize: 8, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: '#b45309' }}>📦 Customer Extras (Pickup)</span>
+                    <span style={{ fontSize: 12, color: 'var(--gl-ink)' }}>{ord.pickup_extra_items}</span>
                   </div>
                 )}
                 {ord.order_type === 'delivery' && (ord.delivery_notes || ord.knock_bell !== undefined) && (
-                  <div className="bg-blue-500/10 border border-blue-500/30 rounded-xl px-3 py-2 flex flex-col gap-0.5">
-                    <span className={`text-[8px] font-black uppercase tracking-widest ${ord.knock_bell === false ? 'text-purple-400' : 'text-blue-400'}`}>
+                  <div className="flex flex-col gap-0.5" style={{
+                    background: 'var(--gl-info-soft)', border: '1px solid rgba(37,99,235,.24)',
+                    borderRadius: 'var(--gl-r-sm)', padding: '8px 12px',
+                  }}>
+                    <span style={{ fontSize: 8, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: ord.knock_bell === false ? '#7e22ce' : '#1d4ed8' }}>
                       {ord.knock_bell === false ? '🤫 Do Not Disturb' : '🔔 Ring Bell / Knock'}
                     </span>
-                    {ord.delivery_notes && <span className="text-xs text-white/80">{ord.delivery_notes}</span>}
+                    {ord.delivery_notes && <span style={{ fontSize: 12, color: 'var(--gl-ink)' }}>{ord.delivery_notes}</span>}
                   </div>
                 )}
-                <div className="pt-2 border-t border-white/10">
+                <div style={{ paddingTop: 8, borderTop: '1px solid var(--gl-line)' }}>
                   {isPending && (() => {
                     // If another chef has already claimed this order (race condition guard)
                     const ordChefId = ord.chef_id?._id || ord.chef_id;
                     const isClaimedByOther = ordChefId && ordChefId.toString() !== chefId?.toString();
                     if (isClaimedByOther) return (
-                      <div className="w-full py-3 bg-red-500/10 border border-red-500/30 text-red-400 rounded-xl text-xs font-black uppercase tracking-widest text-center">
+                      <div className="gl-btn gl-btn-block" style={{
+                        background: 'var(--gl-error-soft)', border: '1px solid rgba(220,38,38,.26)',
+                        color: '#b91c1c', pointerEvents: 'none',
+                      }}>
                         🔒 Claimed by Another Chef
                       </div>
                     );
                     return (
                       <button onClick={() => updateOrderStatus(id, 'start_cooking')}
-                        className="w-full py-3 bg-orange-500 hover:bg-orange-600 text-white text-xs font-black uppercase tracking-widest rounded-xl transition-all flex items-center justify-center gap-2">
+                        className="gl-btn gl-btn-primary gl-btn-block">
                         <Play size={14} /> Start Cooking
                       </button>
                     );
                   })()}
                   {isCooking && (
                     <button onClick={() => updateOrderStatus(id, 'completed_cooking')}
-                      className="w-full py-3 bg-green-500 hover:bg-green-600 text-white text-xs font-black uppercase tracking-widest rounded-xl transition-all flex items-center justify-center gap-2">
+                      className="gl-btn gl-btn-block"
+                      style={{ background: '#16a34a', color: '#ffffff', boxShadow: '0 10px 22px -14px rgba(22,163,74,.9)' }}>
                       <CheckSquare size={14} /> Mark Cooking Done ✓
                     </button>
                   )}
                   {ord.status === 'completed_cooking' && (
-                    <div className="w-full py-3 bg-blue-500/20 border border-blue-500/40 text-blue-400 rounded-xl text-xs font-black uppercase tracking-widest text-center">
+                    <div className="gl-btn gl-btn-block" style={{
+                      background: 'var(--gl-info-soft)', border: '1px solid rgba(37,99,235,.26)',
+                      color: '#1d4ed8', pointerEvents: 'none',
+                    }}>
                       ✓ Ready — Waiting for Service
                     </div>
                   )}
                   {ord.status === 'completed_cooking' && getCookMins(ord) != null && (
-                    <p className="text-[10px] text-green-400 font-bold text-center mt-2">👨‍🍳 Cooked in {getCookMins(ord)} min</p>
+                    <p style={{ fontSize: 10, fontWeight: 700, color: '#15803d', textAlign: 'center', marginTop: 8 }}>👨‍🍳 Cooked in {getCookMins(ord)} min</p>
                   )}
                 </div>
               </MotionDiv>
@@ -1232,41 +1385,59 @@ const ChefKitchenModule = ({ orders, updateOrderStatus, ingredients, onEstimate 
 
       {/* Ingredients section in chef page */}
       {localIngredients.length > 0 && (
-        <div className="mt-8">
-          <h3 className="text-xl font-bold text-white mb-1 flex items-center gap-2"><Package size={20} className="text-primary" />Ingredient Stock</h3>
-          <p className="text-text-muted text-xs mb-4">Tap <span className="text-primary font-bold">Reduce</span> to deduct stock after use</p>
-          {stockMsg && <p className="text-xs text-primary font-bold px-3 py-2 bg-primary/10 border border-primary/20 rounded-xl mb-3">{stockMsg}</p>}
-          <div className="grid md:grid-cols-3 xl:grid-cols-4 gap-3">
+        <div className="gl-panel">
+          <div className="gl-panel-head">
+            <div>
+              <h3 className="gl-h3" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Package size={18} style={{ color: 'var(--gl-accent)' }} />Ingredient Stock
+              </h3>
+              <p className="gl-muted">Tap <span style={{ color: 'var(--gl-accent-hover)', fontWeight: 700 }}>Reduce</span> to deduct stock after use</p>
+            </div>
+            {lowStockIngredients.length > 0 && (
+              <span className="gl-badge gl-badge--warning">{lowStockIngredients.length} low on stock</span>
+            )}
+          </div>
+          {stockMsg && (
+            <p className="gl-badge gl-badge--accent" style={{ display: 'block', padding: '8px 12px', marginBottom: 12, marginTop: 12 }}>{stockMsg}</p>
+          )}
+          <div className="grid md:grid-cols-3 xl:grid-cols-4 gap-3" style={{ marginTop: 12 }}>
             {localIngredients.slice(0, 20).map(ing => {
               const id = ing._id || ing.id;
               const isReducing = reducingId === id;
+              const isLow = ing.stock < ing.min_stock;
               return (
-                <div key={id} className={`p-4 rounded-xl border ${ing.stock < ing.min_stock ? 'bg-red-500/5 border-red-500/30' : 'bg-white/3 border-white/10'}`}>
-                  <div className="flex items-center justify-between mb-1">
-                    <p className="text-sm font-bold text-white truncate">{ing.name}</p>
-                    {ing.stock < ing.min_stock && <AlertTriangle size={12} className="text-red-400 shrink-0" />}
+                <div key={id} style={{
+                  padding: 16, borderRadius: 'var(--gl-r-sm)',
+                  background: isLow ? 'var(--gl-error-soft)' : 'var(--gl-surface-sunken)',
+                  border: `1px solid ${isLow ? 'rgba(220,38,38,.26)' : 'var(--gl-line)'}`,
+                }}>
+                  <div className="flex items-center justify-between" style={{ marginBottom: 2 }}>
+                    <p className="truncate" style={{ fontSize: 13, fontWeight: 700, color: 'var(--gl-ink-strong)' }}>{ing.name}</p>
+                    {isLow && <AlertTriangle size={12} style={{ color: 'var(--gl-error)', flexShrink: 0 }} />}
                   </div>
-                  <p className="text-xs text-text-muted mb-2">{ing.stock} {ing.unit} <span className="text-text-muted/60">/ min {ing.min_stock}</span></p>
-                  <div className="mb-3 h-1.5 bg-white/10 rounded-full overflow-hidden">
-                    <div className={`h-full rounded-full ${ing.stock < ing.min_stock ? 'bg-red-500' : 'bg-green-500'}`}
-                      style={{ width: `${Math.min(100, (ing.stock / Math.max(ing.min_stock * 2, 1)) * 100)}%` }} />
+                  <p style={{ fontSize: 11, color: 'var(--gl-ink-muted)', marginBottom: 8 }}>
+                    {ing.stock} {ing.unit} <span style={{ color: 'var(--gl-ink-faint)' }}>/ min {ing.min_stock}</span>
+                  </p>
+                  <div style={{ marginBottom: 12, height: 6, background: 'var(--gl-line)', borderRadius: 999, overflow: 'hidden' }}>
+                    <div style={{ height: '100%', borderRadius: 999, background: isLow ? '#dc2626' : '#16a34a', width: `${Math.min(100, (ing.stock / Math.max(ing.min_stock * 2, 1)) * 100)}%` }} />
                   </div>
                   {isReducing ? (
                     <div className="flex gap-1">
                       <input
                         type="number" min="0.01" step="0.01" placeholder="Qty"
                         value={reduceQty} onChange={e => setReduceQty(e.target.value)}
-                        className="flex-1 min-w-0 bg-bg-main border border-primary/40 p-1.5 rounded-lg text-white text-xs outline-none focus:border-primary"
+                        className="gl-input flex-1 min-w-0" style={{ height: 30, padding: '0 8px', fontSize: 11 }}
+                        aria-label={`Quantity of ${ing.name} to deduct`}
                         autoFocus
                       />
-                      <button onClick={() => handleReduceStock(ing)}
-                        className="px-2 py-1 bg-primary text-white rounded-lg text-[10px] font-black">✓</button>
-                      <button onClick={() => { setReducingId(null); setReduceQty(''); }}
-                        className="px-2 py-1 bg-white/10 text-white rounded-lg text-[10px] font-black">✗</button>
+                      <button onClick={() => handleReduceStock(ing)} aria-label="Confirm reduction"
+                        className="gl-btn gl-btn-primary gl-btn-sm" style={{ padding: 0, width: 30 }}>✓</button>
+                      <button onClick={() => { setReducingId(null); setReduceQty(''); }} aria-label="Cancel reduction"
+                        className="gl-btn gl-btn-secondary gl-btn-sm" style={{ padding: 0, width: 30 }}>✗</button>
                     </div>
                   ) : (
                     <button onClick={() => { setReducingId(id); setReduceQty(''); }}
-                      className="w-full py-1.5 bg-primary/10 border border-primary/20 text-primary rounded-lg text-[10px] font-black uppercase tracking-widest hover:bg-primary hover:text-white transition-all">
+                      className="gl-btn gl-btn-secondary gl-btn-sm gl-btn-block">
                       − Reduce Stock
                     </button>
                   )}
@@ -1313,16 +1484,19 @@ const ChefOrderHistory = ({ user, allOrders }) => {
   }), [orders]);
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between flex-wrap gap-4">
+    <div className="space-y-5">
+      <div className="gl-section-head" style={{ marginBottom: 0 }}>
         <div>
-          <h2 className="text-2xl md:text-3xl font-black text-white flex items-center gap-3"><ClipboardList size={28} className="text-primary" />My Order History</h2>
-          <p className="text-text-muted text-sm mt-1">All orders you have cooked</p>
+          <span className="gl-eyebrow">Kitchen log</span>
+          <h2 className="gl-h2" style={{ marginTop: 2, display: 'flex', alignItems: 'center', gap: 10 }}>
+            <ClipboardList size={26} style={{ color: 'var(--gl-accent)' }} />My Order History
+          </h2>
+          <p className="gl-muted">Everything you have cooked in this period</p>
         </div>
-        <div className="flex gap-2 bg-white/5 p-1.5 rounded-xl border border-white/5">
+        <div className="flex gap-1.5 flex-wrap">
           {['today', 'weekly', 'monthly'].map(p => (
             <button key={p} onClick={() => setPeriod(p)}
-              className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${period === p ? 'bg-primary text-white' : 'text-text-muted hover:text-white'}`}>{p}</button>
+              className={`gl-chip gl-chip--interactive capitalize ${period === p ? 'is-active' : ''}`}>{p}</button>
           ))}
         </div>
       </div>
@@ -1330,28 +1504,34 @@ const ChefOrderHistory = ({ user, allOrders }) => {
       {/* Stats */}
       <div className="grid grid-cols-3 gap-2 md:gap-4">
         {[
-          { label: 'Orders Cooked', value: stats.total, color: 'text-primary' },
-          { label: 'Total Items', value: stats.items, color: 'text-orange-400' },
-          { label: 'Fully Paid', value: stats.paid, color: 'text-green-400' },
-        ].map((s, i) => (
-          <div key={i} className="bg-secondary/40 rounded-2xl border border-white/5 p-5 text-center">
-            <p className={`text-3xl font-black ${s.color}`}>{s.value}</p>
-            <p className="text-[10px] text-text-muted uppercase tracking-widest font-bold mt-1">{s.label}</p>
+          { label: 'Orders cooked', value: stats.total, icon: ClipboardList, ink: 'var(--gl-accent-hover)', soft: 'var(--gl-accent-soft)' },
+          { label: 'Total items',   value: stats.items, icon: Utensils,      ink: '#b45309',                soft: 'var(--gl-warning-soft)' },
+          { label: 'Fully paid',    value: stats.paid,  icon: CheckCircle2,  ink: '#15803d',                soft: 'var(--gl-success-soft)' },
+        ].map(({ label, value, icon: Icon, ink, soft }) => (
+          <div key={label} className="gl-kpi" style={{ minWidth: 0 }}>
+            <div className="gl-row" style={{ justifyContent: 'space-between', gap: 8, flexWrap: 'nowrap' }}>
+              <span className="gl-kpi__label" style={{ minWidth: 0 }}>{label}</span>
+              {/* Icon chips eat the label's width in a 3-up grid on phones */}
+              <span className="hidden sm:flex" style={{ width: 26, height: 26, borderRadius: 'var(--gl-r-xs)', background: soft, color: ink, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Icon size={14} />
+              </span>
+            </div>
+            <span className="gl-kpi__value" style={{ color: ink }}>{value}</span>
           </div>
         ))}
       </div>
 
-      <div className="space-y-4">
+      <div className="space-y-3">
           {orders.map(ord => (
-            <div key={ord._id || ord.id} className="bg-secondary/40 rounded-2xl border border-white/5 p-5 hover:border-primary/20 transition-all">
-              <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-                <div>
-                  <p className="font-black text-white">{ord.order_number || `#${(ord._id || '').slice(-6).toUpperCase()}`}</p>
-                  <p className="text-[10px] text-text-muted mt-0.5">
+            <div key={ord._id || ord.id} className="gl-card" style={{ padding: 18 }}>
+              <div className="flex items-start justify-between mb-3 flex-wrap gap-2">
+                <div style={{ minWidth: 0 }}>
+                  <p style={{ fontSize: 15, fontWeight: 800, color: 'var(--gl-ink-strong)' }}>{ord.order_number || `#${(ord._id || '').slice(-6).toUpperCase()}`}</p>
+                  <p className="gl-muted" style={{ fontSize: 11, marginTop: 2 }}>
                     Table {ord.table_number || '—'} · {new Date(ord.created_at || ord.timestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
                   </p>
                 </div>
-                <span className={`text-[10px] font-black px-3 py-1.5 rounded-full uppercase border ${STATUS_COLORS[ord.status] || 'bg-white/5 text-text-muted border-white/10'}`}>
+                <span className={`gl-badge border ${STATUS_COLORS[ord.status] || 'gl-badge--neutral'}`}>
                   {STATUS_LABELS[ord.status] || ord.status}
                 </span>
               </div>
@@ -1364,33 +1544,42 @@ const ChefOrderHistory = ({ user, allOrders }) => {
                   if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setDetailOrder(ord); }
                 }}
                 title="Tap to view order details"
-                className="bg-bg-main/50 hover:bg-bg-main/80 border border-transparent hover:border-primary/30 rounded-xl p-3 space-y-1.5 cursor-pointer transition-all group/items">
-                <p className="text-[10px] text-text-muted font-black uppercase tracking-widest mb-2">Items Prepared</p>
-                {(ord.items || []).map((item, i) => (
-                  <div key={i} className="flex justify-between items-center text-sm">
-                    <span className="text-white/80">{item.name}</span>
-                    <div className="flex items-center gap-3">
-                      <span className="text-primary font-black">×{item.quantity}</span>
-                      <span className="text-text-muted text-[10px]">${((item.unit_price || item.price || 0) * item.quantity).toFixed(0)}</span>
+                className="cursor-pointer group/items hover:border-[color:var(--gl-accent-line)]"
+                style={{ background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-md)', padding: '10px 12px' }}>
+                <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.07em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)', marginBottom: 7 }}>Items prepared</p>
+                <div className="space-y-1.5">
+                  {(ord.items || []).map((item, i) => (
+                    <div key={i} className="flex justify-between items-center" style={{ fontSize: 13, gap: 12 }}>
+                      <span className="truncate" style={{ color: 'var(--gl-ink)' }}>{item.name}</span>
+                      <div className="flex items-center shrink-0" style={{ gap: 10 }}>
+                        <span style={{ fontWeight: 800, color: 'var(--gl-accent-hover)' }}>×{item.quantity}</span>
+                        <span style={{ fontSize: 11, color: 'var(--gl-ink-muted)' }}>₹{((item.unit_price || item.price || 0) * item.quantity).toFixed(2)}</span>
+                      </div>
                     </div>
-                  </div>
-                ))}
-                <p className="text-[9px] font-black uppercase tracking-widest text-primary/60 group-hover/items:text-primary transition-colors flex items-center gap-1 pt-1">
-                  <Eye size={10} /> Tap for item details
+                  ))}
+                </div>
+                <p className="flex items-center gap-1 group-hover/items:text-[color:var(--gl-accent)] transition-colors"
+                  style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)', paddingTop: 7 }}>
+                  <Eye size={10} /> View order details
                 </p>
               </div>
-              {ord.cooking_started_at && ord.cooking_completed_at && (
-                <p className="text-[10px] text-text-muted mt-2">
-                  <Timer size={10} className="inline mr-1" />
-                  Cook time: {Math.round((new Date(ord.cooking_completed_at) - new Date(ord.cooking_started_at)) / 60000)} min
-                </p>
-              )}
+              {ord.cooking_started_at && ord.cooking_completed_at && (() => {
+                // Sub-minute cooks round to 0 — say "< 1 min" instead of a bare 0
+                const mins = Math.round((new Date(ord.cooking_completed_at) - new Date(ord.cooking_started_at)) / 60000);
+                return (
+                  <p className="flex items-center gap-1.5 gl-muted" style={{ fontSize: 11, marginTop: 10 }}>
+                    <Timer size={11} style={{ color: 'var(--gl-accent)' }} />
+                    Cook time: {mins < 1 ? '< 1 min' : `${mins} min`}
+                  </p>
+                );
+              })()}
             </div>
           ))}
           {orders.length === 0 && (
-            <div className="py-20 text-center text-text-muted bg-secondary/20 rounded-3xl border border-white/5">
-              <ChefHat size={40} className="mx-auto mb-3 opacity-20" />
-              <p className="font-bold text-sm uppercase tracking-widest">No cooked orders for this period</p>
+            <div className="gl-empty">
+              <ChefHat size={40} style={{ opacity: 0.25 }} />
+              <p className="gl-empty__title">No cooked orders for this period</p>
+              <p className="gl-muted" style={{ fontSize: 12 }}>Switch the period above, or wait for the next ticket to clear the line.</p>
             </div>
           )}
         </div>
@@ -1401,11 +1590,12 @@ const ChefOrderHistory = ({ user, allOrders }) => {
 
 // ─── WAITER MY ORDERS ────────────────────────────────────────────────────────
 // ─── WAITER BONUS MODULE ─────────────────────────────────────────────────────
+// Light tints only — these values sit on white panels, not the old dark cards
 const BONUS_TIERS = [
-  { key: 'bronze', label: 'Bronze',   min: 0,    max: 500,  pct: 3,  color: 'text-amber-600',  bg: 'bg-amber-700/10', border: 'border-amber-700/30',   glow: 'shadow-amber-700/20',   icon: '🥉', badge: 'from-amber-700 to-amber-500' },
-  { key: 'silver', label: 'Silver',   min: 500,  max: 1500, pct: 5,  color: 'text-slate-300',  bg: 'bg-slate-500/10', border: 'border-slate-500/30',   glow: 'shadow-slate-400/20',   icon: '🥈', badge: 'from-slate-500 to-slate-300' },
-  { key: 'gold',   label: 'Gold',     min: 1500, max: 3000, pct: 8,  color: 'text-yellow-400', bg: 'bg-yellow-500/10',border: 'border-yellow-500/30',  glow: 'shadow-yellow-400/20',  icon: '🥇', badge: 'from-yellow-500 to-yellow-300' },
-  { key: 'diamond',label: 'Diamond',  min: 3000, max: Infinity, pct: 12, color: 'text-cyan-400', bg: 'bg-cyan-500/10', border: 'border-cyan-500/30', glow: 'shadow-cyan-400/20', icon: '💎', badge: 'from-cyan-500 to-cyan-300' },
+  { key: 'bronze', label: 'Bronze',   min: 0,    max: 500,      pct: 3,  icon: '🥉', ink: '#b45309', soft: '#fffbeb', line: '#fde68a', grad: 'linear-gradient(90deg,#b45309,#f59e0b)' },
+  { key: 'silver', label: 'Silver',   min: 500,  max: 1500,     pct: 5,  icon: '🥈', ink: '#475569', soft: '#f8fafc', line: '#e2e8f0', grad: 'linear-gradient(90deg,#64748b,#cbd5e1)' },
+  { key: 'gold',   label: 'Gold',     min: 1500, max: 3000,     pct: 8,  icon: '🥇', ink: '#a16207', soft: '#fefce8', line: '#fef08a', grad: 'linear-gradient(90deg,#ca8a04,#facc15)' },
+  { key: 'diamond',label: 'Diamond',  min: 3000, max: Infinity, pct: 12, icon: '💎', ink: '#0e7490', soft: '#ecfeff', line: '#a5f3fc', grad: 'linear-gradient(90deg,#0891b2,#67e8f9)' },
 ];
 
 const getTier = (revenue) => BONUS_TIERS.find(t => revenue >= t.min && revenue < t.max) || BONUS_TIERS[0];
@@ -1469,198 +1659,226 @@ const WaiterBonusModule = ({ user, allOrders, waiterTableNumbers }) => {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between flex-wrap gap-4">
+      <div className="gl-section-head" style={{ marginBottom: 0 }}>
         <div>
-          <h2 className="text-2xl md:text-3xl font-black text-white flex items-center gap-3">
-            <Award size={28} className="text-yellow-400" />My Bonus
+          <span className="gl-eyebrow">Incentives</span>
+          <h2 className="gl-h2" style={{ marginTop: 2, display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Award size={26} style={{ color: 'var(--gl-accent)' }} />My Bonus
           </h2>
-          <p className="text-text-muted text-sm mt-1">
-            {isDeliveryWaiter ? 'Delivery & Pickup orders' : `Tables ${waiterTableNumbers.map(n => `Table ${n}`).join(', ')}`}
+          <p className="gl-muted">
+            {isDeliveryWaiter ? 'Delivery & Pickup orders' : waiterTableNumbers.map(n => `Table ${n}`).join(' · ')}
           </p>
         </div>
-        <div className="flex gap-2 bg-white/5 p-1.5 rounded-xl border border-white/5">
+        <div className="flex gap-1.5 flex-wrap">
           {['today','weekly','monthly','yearly'].map(p => (
             <button key={p} onClick={() => setPeriod(p)}
-              className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${period === p ? 'bg-primary text-white' : 'text-text-muted hover:text-white'}`}>{p}</button>
+              className={`gl-chip gl-chip--interactive capitalize${period === p ? ' is-active' : ''}`}>{p}</button>
           ))}
         </div>
       </div>
 
       {/* Current Tier Hero Card */}
-      <div className={`relative overflow-hidden rounded-3xl border p-8 ${tier.bg} ${tier.border} shadow-2xl ${tier.glow}`}>
-        <div className="absolute inset-0 opacity-10" style={{ background: `radial-gradient(ellipse at 80% 50%, ${tier.key === 'gold' ? '#eab308' : tier.key === 'silver' ? '#94a3b8' : tier.key === 'diamond' ? '#06b6d4' : '#b45309'}, transparent 60%)` }} />
-        <div className="relative z-10 flex items-center justify-between flex-wrap gap-6">
-          <div>
-            <div className="flex items-center gap-3 mb-2">
-              <span className="text-5xl">{tier.icon}</span>
-              <div>
-                <p className={`text-xs font-black uppercase tracking-widest ${tier.color}`}>{tier.label} Tier Waiter</p>
-                <p className="text-[10px] text-text-muted">{tier.pct}% bonus rate · {periodLabel[period]}</p>
+      <div className="gl-panel" style={{ position: 'relative', overflow: 'hidden' }}>
+        <div aria-hidden="true" style={{
+          position: 'absolute', inset: 0, pointerEvents: 'none',
+          background: `radial-gradient(520px 240px at 88% 0%, ${tier.soft} 0%, transparent 72%)`,
+        }} />
+        <div className="relative" style={{ zIndex: 1 }}>
+          <div className="flex items-start justify-between gap-6 flex-wrap">
+            <div style={{ minWidth: 0 }}>
+              <div className="flex items-center gap-3" style={{ marginBottom: 10 }}>
+                <span style={{
+                  width: 42, height: 42, borderRadius: 'var(--gl-r-md)', flexShrink: 0,
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 21,
+                  background: tier.soft, border: `1px solid ${tier.line}`,
+                }}>{tier.icon}</span>
+                <div style={{ minWidth: 0 }}>
+                  <p style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.12em', textTransform: 'uppercase', color: tier.ink }}>{tier.label} Tier Waiter</p>
+                  <p className="gl-muted" style={{ fontSize: 12 }}>{tier.pct}% bonus rate · {periodLabel[period]}</p>
+                </div>
               </div>
+              <p style={{ fontSize: 40, fontWeight: 800, letterSpacing: '-0.035em', lineHeight: 1, color: tier.ink, fontVariantNumeric: 'tabular-nums' }}>
+                ₹{bonusAmt.toFixed(2)}
+              </p>
+              <p className="gl-muted" style={{ marginTop: 8 }}>
+                From <strong style={{ color: 'var(--gl-ink-strong)' }}>₹{revenue.toFixed(0)}</strong> revenue ·{' '}
+                <strong style={{ color: 'var(--gl-ink-strong)' }}>{zoneOrders.length}</strong> paid orders
+              </p>
             </div>
-            <p className={`text-6xl font-black ${tier.color} leading-none`}>${bonusAmt.toFixed(2)}</p>
-            <p className="text-text-muted text-sm mt-2">Bonus from <span className="text-white font-bold">${revenue.toFixed(0)}</span> revenue · <span className="text-white font-bold">{zoneOrders.length}</span> paid orders</p>
+            <div style={{ textAlign: 'right' }}>
+              <p style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)' }}>Bonus Rate</p>
+              <p style={{ fontSize: 32, fontWeight: 800, letterSpacing: '-0.03em', lineHeight: 1.15, color: tier.ink, fontVariantNumeric: 'tabular-nums' }}>{tier.pct}%</p>
+              <p className="gl-muted" style={{ fontSize: 11 }}>of total revenue</p>
+            </div>
           </div>
-          <div className="text-right">
-            <p className="text-[10px] text-text-muted uppercase font-bold tracking-widest mb-1">Bonus Rate</p>
-            <p className={`text-3xl md:text-5xl font-black ${tier.color}`}>{tier.pct}%</p>
-            <p className="text-[10px] text-text-muted mt-1">of total revenue</p>
-          </div>
-        </div>
 
-        {/* Progress to next tier */}
-        {nextTier && (
-          <div className="relative z-10 mt-6">
-            <div className="flex justify-between text-[10px] font-bold text-text-muted mb-1.5">
-              <span>{tier.icon} {tier.label} (${tier.min.toFixed(0)})</span>
-              <span className={tier.color}>${toNextTier.toFixed(0)} to {nextTier.icon} {nextTier.label}</span>
-              <span>{nextTier.icon} {nextTier.label} (${nextTier.min.toFixed(0)})</span>
+          {/* Progress to next tier */}
+          {nextTier ? (
+            <div style={{ marginTop: 22 }}>
+              <div className="flex justify-between items-center" style={{ gap: 10, marginBottom: 8 }}>
+                <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--gl-ink-muted)' }}>{tier.label} · ₹{tier.min.toFixed(0)}</span>
+                <span style={{ fontSize: 11, fontWeight: 800, color: tier.ink }}>₹{toNextTier.toFixed(0)} to {nextTier.label}</span>
+                <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--gl-ink-faint)' }}>{nextTier.label} · ₹{nextTier.min.toFixed(0)}</span>
+              </div>
+              <div style={{ height: 8, borderRadius: 'var(--gl-r-pill)', background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)', overflow: 'hidden' }}>
+                <div style={{ height: '100%', width: `${progressPct}%`, borderRadius: 'var(--gl-r-pill)', background: tier.grad, transition: 'width 700ms var(--gl-ease)' }} />
+              </div>
+              <p className="gl-muted" style={{ fontSize: 11, marginTop: 8, textAlign: 'center' }}>
+                Reach {nextTier.label} tier → earn {nextTier.pct}% bonus (+{nextTier.pct - tier.pct}% more)
+              </p>
             </div>
-            <div className="h-3 bg-black/30 rounded-full overflow-hidden">
-              <div className={`h-full rounded-full bg-gradient-to-r ${tier.badge} transition-all duration-700`}
-                style={{ width: `${progressPct}%` }} />
-            </div>
-            <p className="text-[10px] text-text-muted mt-1 text-center">
-              Reach {nextTier.icon} {nextTier.label} tier → earn {nextTier.pct}% bonus (+{nextTier.pct - tier.pct}% more)
+          ) : (
+            <p style={{ marginTop: 20, fontSize: 13, fontWeight: 700, color: tier.ink, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <CheckCircle2 size={15} style={{ flexShrink: 0 }} />Highest tier reached — maximum {tier.pct}% bonus.
             </p>
-          </div>
-        )}
-        {!nextTier && (
-          <div className="relative z-10 mt-6 text-center">
-            <p className={`text-sm font-black ${tier.color}`}>🎉 You've reached the highest tier! Maximum {tier.pct}% bonus.</p>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {[
-          { label: 'Paid Orders',   value: zoneOrders.length,            color: 'text-primary',    bg: 'bg-primary/10',    icon: ClipboardList },
-          { label: 'Revenue',       value: `$${revenue.toFixed(0)}`,     color: 'text-green-400',  bg: 'bg-green-500/10',  icon: TrendingUp },
-          { label: 'Bonus Earned',  value: `$${bonusAmt.toFixed(2)}`,    color: tier.color,         bg: tier.bg,            icon: Award },
-          { label: 'Avg Per Order', value: zoneOrders.length ? `$${(revenue/zoneOrders.length).toFixed(0)}` : '—', color: 'text-blue-400', bg: 'bg-blue-500/10', icon: DollarSign },
-        ].map(({ label, value, color, bg, icon: Icon }) => (
-          <div key={label} className={`${bg} rounded-2xl border border-white/5 p-5 flex items-center gap-3`}>
-            <div className={`w-10 h-10 rounded-xl bg-white/5 flex items-center justify-center shrink-0 ${color}`}>
-              <Icon size={18} />
+          { label: 'Paid Orders',   value: zoneOrders.length,            ink: 'var(--gl-ink-strong)',   soft: 'var(--gl-surface-sunken)', icon: ClipboardList },
+          { label: 'Revenue',       value: `₹${revenue.toFixed(0)}`,     ink: '#15803d',                soft: 'var(--gl-success-soft)',   icon: TrendingUp },
+          { label: 'Bonus Earned',  value: `₹${bonusAmt.toFixed(2)}`,    ink: tier.ink,                 soft: tier.soft,                  icon: Award },
+          { label: 'Avg Per Order', value: zoneOrders.length ? `₹${(revenue/zoneOrders.length).toFixed(0)}` : '—', ink: 'var(--gl-info)', soft: 'var(--gl-info-soft)', icon: DollarSign },
+        ].map(({ label, value, ink: valueInk, soft, icon: Icon }) => (
+          <div key={label} className="gl-kpi" style={{ minWidth: 0 }}>
+            <div className="gl-row" style={{ justifyContent: 'space-between', gap: 8, flexWrap: 'nowrap' }}>
+              <span className="gl-kpi__label" style={{ minWidth: 0 }}>{label}</span>
+              {/* Icon chips eat the label's width in a 2-up grid on phones */}
+              <span className="hidden sm:flex" style={{ width: 26, height: 26, borderRadius: 'var(--gl-r-xs)', background: soft, color: valueInk, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Icon size={14} />
+              </span>
             </div>
-            <div>
-              <p className={`text-2xl font-black ${color}`}>{value}</p>
-              <p className="text-[10px] text-text-muted uppercase font-bold tracking-widest">{label}</p>
-            </div>
+            <span className="gl-kpi__value" style={{ color: valueInk }}>{value}</span>
           </div>
         ))}
       </div>
 
       {/* All Tiers Reference Table */}
-      <div className="bg-secondary/40 rounded-3xl border border-white/10 overflow-hidden">
-        <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between">
-          <h3 className="text-sm font-black text-white uppercase tracking-widest flex items-center gap-2">
-            <Star size={15} className="text-yellow-400" /> Bonus Tier Structure
+      <div className="gl-panel" style={{ padding: 0, overflow: 'hidden' }}>
+        <div className="gl-panel-head" style={{ padding: '16px 22px', marginBottom: 0 }}>
+          <h3 className="gl-h3" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 15 }}>
+            <Star size={15} style={{ color: 'var(--gl-accent)', flexShrink: 0 }} />Bonus Tier Structure
           </h3>
-          <p className="text-[10px] text-text-muted">Based on paid revenue per period</p>
+          <p className="gl-muted" style={{ fontSize: 12 }}>Based on paid revenue per period</p>
         </div>
-        <div className="divide-y divide-white/5">
-          {BONUS_TIERS.map((t) => {
-            const isCurrentTier = t.key === tier.key;
-            return (
-              <div key={t.key} className={`flex items-center px-6 py-4 gap-4 transition-all ${isCurrentTier ? `${t.bg} ring-1 ring-inset ${t.border}` : 'hover:bg-white/3'}`}>
-                <span className="text-2xl w-8 text-center">{t.icon}</span>
-                <div className="flex-1">
-                  <div className="flex items-center gap-2">
-                    <p className={`font-black text-sm ${t.color}`}>{t.label}</p>
-                    {isCurrentTier && <span className={`text-[9px] font-black px-2 py-0.5 rounded-full bg-gradient-to-r ${t.badge} text-white`}>CURRENT</span>}
-                  </div>
-                  <p className="text-[10px] text-text-muted">
-                    Revenue: ${t.min.toFixed(0)}{t.max === Infinity ? '+' : ` – $${t.max.toFixed(0)}`}
-                  </p>
+        {BONUS_TIERS.map((t, i) => {
+          const isCurrentTier = t.key === tier.key;
+          return (
+            <div key={t.key} className="flex items-center gap-4"
+              style={{
+                padding: '13px 22px',
+                borderTop: i === 0 ? 'none' : '1px solid var(--gl-line)',
+                background: isCurrentTier ? t.soft : 'transparent',
+              }}>
+              <span style={{ fontSize: 20, width: 28, textAlign: 'center', flexShrink: 0 }}>{t.icon}</span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div className="flex items-center gap-2" style={{ flexWrap: 'wrap' }}>
+                  <p style={{ fontSize: 13, fontWeight: 800, color: t.ink }}>{t.label}</p>
+                  {isCurrentTier && (
+                    <span className="gl-badge" style={{ background: 'var(--gl-surface)', borderColor: t.line, color: t.ink }}>Current</span>
+                  )}
                 </div>
-                <div className="text-right">
-                  <p className={`text-2xl font-black ${t.color}`}>{t.pct}%</p>
-                  <p className="text-[10px] text-text-muted">bonus rate</p>
-                </div>
-                <div className="text-right w-24">
-                  <p className="text-xs font-bold text-white">
-                    {isCurrentTier ? `$${bonusAmt.toFixed(2)}` : `$${(revenue * t.pct / 100).toFixed(2)}`}
-                  </p>
-                  <p className="text-[10px] text-text-muted">on ${revenue.toFixed(0)}</p>
-                </div>
+                <p className="gl-muted" style={{ fontSize: 11 }}>
+                  ₹{t.min.toFixed(0)}{t.max === Infinity ? '+' : ` – ₹${t.max.toFixed(0)}`} revenue
+                </p>
               </div>
-            );
-          })}
-        </div>
+              <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                <p style={{ fontSize: 17, fontWeight: 800, color: t.ink, lineHeight: 1.2, fontVariantNumeric: 'tabular-nums' }}>{t.pct}%</p>
+                <p className="gl-muted" style={{ fontSize: 10 }}>rate</p>
+              </div>
+              <div className="hidden sm:block" style={{ textAlign: 'right', width: 92, flexShrink: 0 }}>
+                <p style={{ fontSize: 12, fontWeight: 800, color: 'var(--gl-ink-strong)', fontVariantNumeric: 'tabular-nums' }}>
+                  {isCurrentTier ? `₹${bonusAmt.toFixed(2)}` : `₹${(revenue * t.pct / 100).toFixed(2)}`}
+                </p>
+                <p className="gl-muted" style={{ fontSize: 10 }}>on ₹{revenue.toFixed(0)}</p>
+              </div>
+            </div>
+          );
+        })}
       </div>
 
       {/* All-time stats */}
-      <div className={`rounded-3xl border p-6 ${allTimeTier.bg} ${allTimeTier.border}`}>
-        <div className="flex items-center gap-3 mb-4">
-          <span className="text-3xl">{allTimeTier.icon}</span>
-          <div>
-            <p className="text-sm font-black text-white">All-Time Performance</p>
-            <p className="text-[10px] text-text-muted">Based on your total lifetime revenue in your zone</p>
+      <div className="gl-panel" style={{ background: allTimeTier.soft, borderColor: allTimeTier.line }}>
+        <div className="flex items-center gap-3" style={{ marginBottom: 16 }}>
+          <span style={{ fontSize: 24, flexShrink: 0 }}>{allTimeTier.icon}</span>
+          <div style={{ minWidth: 0 }}>
+            <p className="gl-h3" style={{ fontSize: 15 }}>All-Time Performance</p>
+            <p className="gl-muted" style={{ fontSize: 11 }}>Based on your total lifetime revenue in your zone</p>
           </div>
         </div>
-        <div className="grid grid-cols-3 gap-2 md:gap-4">
+        <div className="grid grid-cols-3 gap-2 md:gap-3">
           {[
-            { label: 'All-Time Revenue',  value: `$${allTimeRevenue.toFixed(0)}`,                           color: 'text-white' },
-            { label: 'Lifetime Tier',     value: `${allTimeTier.icon} ${allTimeTier.label}`,                 color: allTimeTier.color },
-            { label: 'Lifetime Bonus',    value: `$${(allTimeRevenue * allTimeTier.pct / 100).toFixed(2)}`,  color: 'text-green-400' },
-          ].map(({ label, value, color }) => (
-            <div key={label} className="bg-black/20 rounded-2xl p-4 text-center">
-              <p className={`text-xl font-black ${color}`}>{value}</p>
-              <p className="text-[10px] text-text-muted uppercase font-bold tracking-widest mt-1">{label}</p>
+            { label: 'All-Time Revenue', value: `₹${allTimeRevenue.toFixed(0)}`,                          ink: 'var(--gl-ink-strong)' },
+            { label: 'Lifetime Tier',    value: `${allTimeTier.icon} ${allTimeTier.label}`,                ink: allTimeTier.ink },
+            { label: 'Lifetime Bonus',   value: `₹${(allTimeRevenue * allTimeTier.pct / 100).toFixed(2)}`, ink: '#15803d' },
+          ].map(({ label, value, ink: tileInk }) => (
+            <div key={label} style={{ minWidth: 0, padding: '14px 10px', textAlign: 'center', background: 'var(--gl-surface)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-md)' }}>
+              <p style={{ fontSize: 'clamp(14px, 4.2vw, 17px)', fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.3, color: tileInk, fontVariantNumeric: 'tabular-nums' }} className="whitespace-nowrap">{value}</p>
+              <p style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.07em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)', marginTop: 4 }}>{label}</p>
             </div>
           ))}
         </div>
       </div>
 
       {/* Order Breakdown */}
-      <div className="bg-secondary/40 rounded-3xl border border-white/10 overflow-hidden">
-        <button onClick={() => setShowBreakdown(b => !b)}
-          className="w-full flex items-center justify-between px-6 py-4 hover:bg-white/5 transition-all">
-          <h3 className="text-sm font-black text-white uppercase tracking-widest flex items-center gap-2">
-            <FileText size={14} className="text-primary" /> Order Breakdown — {periodLabel[period]}
+      <div className="gl-panel" style={{ padding: 0, overflow: 'hidden' }}>
+        <button type="button" onClick={() => setShowBreakdown(b => !b)}
+          className="w-full flex items-center justify-between"
+          style={{ padding: '16px 22px', gap: 12, textAlign: 'left' }}>
+          <h3 className="gl-h3" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 15, minWidth: 0 }}>
+            <FileText size={15} style={{ color: 'var(--gl-accent)', flexShrink: 0 }} />
+            <span className="truncate">Order Breakdown — {periodLabel[period]}</span>
           </h3>
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] text-text-muted">{zoneOrders.length} orders</span>
-            <ChevronDown size={14} className={`text-text-muted transition-transform ${showBreakdown ? 'rotate-180' : ''}`} />
+          <div className="flex items-center gap-2" style={{ flexShrink: 0 }}>
+            <span className="gl-badge gl-badge--neutral">{zoneOrders.length}</span>
+            <ChevronDown size={14} style={{ color: 'var(--gl-ink-faint)', transition: 'transform 200ms var(--gl-ease)', transform: showBreakdown ? 'rotate(180deg)' : 'none' }} />
           </div>
         </button>
         <AnimatePresence>
           {showBreakdown && (
-            <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }}
-              className="overflow-hidden border-t border-white/5">
+            <MotionDiv initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }}
+              style={{ overflow: 'hidden', borderTop: '1px solid var(--gl-line)' }}>
               {zoneOrders.length === 0 ? (
-                <div className="py-10 text-center text-text-muted">
-                  <Award size={32} className="mx-auto mb-2 opacity-20" />
-                  <p className="text-sm font-bold">No paid orders this {period === 'today' ? 'day' : period === 'weekly' ? 'week' : period === 'monthly' ? 'month' : 'year'}</p>
+                <div className="gl-empty" style={{ margin: 18 }}>
+                  <Award size={26} style={{ color: 'var(--gl-ink-faint)' }} />
+                  <p className="gl-empty__title" style={{ fontSize: 13 }}>
+                    No paid orders this {period === 'today' ? 'day' : period === 'weekly' ? 'week' : period === 'monthly' ? 'month' : 'year'}
+                  </p>
                 </div>
               ) : (
-                <div className="divide-y divide-white/5 max-h-80 overflow-y-auto">
-                  {zoneOrders.map(o => {
+                <div style={{ maxHeight: 330, overflowY: 'auto' }}>
+                  {zoneOrders.map((o, i) => {
                     const tableRaw = String(o.table_number || '');
                     const match = tableRaw.match(/\d+/);
                     const tableLabel = match ? `Table ${match[0]}` : (o.order_type || '—');
                     return (
-                      <div key={o._id || o.id} className="flex items-center px-6 py-3 hover:bg-white/3 transition-all">
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-bold text-white">{o.order_number || `#${String(o._id || '').slice(-6).toUpperCase()}`}</p>
-                          <p className="text-[10px] text-text-muted">{tableLabel} · {new Date(o.created_at || o.timestamp).toLocaleDateString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</p>
+                      <div key={o._id || o.id} className="flex items-center gap-3"
+                        style={{ padding: '11px 22px', borderTop: i === 0 ? 'none' : '1px solid var(--gl-line)' }}>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <p style={{ fontSize: 13, fontWeight: 700, color: 'var(--gl-ink-strong)' }} className="truncate">
+                            {o.order_number || `#${String(o._id || '').slice(-6).toUpperCase()}`}
+                          </p>
+                          <p className="gl-muted" style={{ fontSize: 11 }}>
+                            {tableLabel} · {new Date(o.created_at || o.timestamp).toLocaleDateString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                          </p>
                         </div>
-                        <div className="text-right shrink-0">
-                          <p className="text-sm font-black text-white">${(o.total || 0).toFixed(0)}</p>
-                          <p className={`text-[10px] font-bold ${tier.color}`}>+${((o.total || 0) * tier.pct / 100).toFixed(2)} bonus</p>
+                        <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                          <p style={{ fontSize: 13, fontWeight: 800, color: 'var(--gl-ink-strong)', fontVariantNumeric: 'tabular-nums' }}>₹{(o.total || 0).toFixed(0)}</p>
+                          <p style={{ fontSize: 10, fontWeight: 700, color: tier.ink }}>+₹{((o.total || 0) * tier.pct / 100).toFixed(2)} bonus</p>
                         </div>
                       </div>
                     );
                   })}
                 </div>
               )}
-              <div className="px-6 py-3 bg-white/3 border-t border-white/5 flex justify-between text-xs font-bold">
-                <span className="text-text-muted">{zoneOrders.length} orders · ${revenue.toFixed(0)} total</span>
-                <span className={tier.color}>${bonusAmt.toFixed(2)} bonus @ {tier.pct}%</span>
+              <div className="flex justify-between" style={{ padding: '12px 22px', gap: 10, flexWrap: 'wrap', background: 'var(--gl-surface-sunken)', borderTop: '1px solid var(--gl-line)' }}>
+                <span className="gl-muted" style={{ fontSize: 11, fontWeight: 600 }}>{zoneOrders.length} orders · ₹{revenue.toFixed(0)} total</span>
+                <span style={{ fontSize: 11, fontWeight: 800, color: tier.ink }}>₹{bonusAmt.toFixed(2)} bonus @ {tier.pct}%</span>
               </div>
-            </motion.div>
+            </MotionDiv>
           )}
         </AnimatePresence>
       </div>
@@ -1719,10 +1937,8 @@ const WaiterMyOrders = ({ user, allOrders, waiterTableNumbers }) => {
   const stats = useMemo(() => {
     const paidOrders = orders.filter(o => o.status === 'paid');
     const revenue = paidOrders.reduce((s, o) => s + (o.total || 0), 0);
-    // Tiered bonus: Bronze <$500→3%, Silver $500-$1500→5%, Gold >$1500→8%
-    const bonusPct = revenue >= 1500 ? 0.08 : revenue >= 500 ? 0.05 : 0.03;
-    const bonusTier = revenue >= 1500 ? 'Gold' : revenue >= 500 ? 'Silver' : 'Bronze';
-    const bonusTierColor = revenue >= 1500 ? 'text-yellow-400' : revenue >= 500 ? 'text-slate-300' : 'text-amber-600';
+    // Same tier table as My Bonus, so both waiter screens quote one rate
+    const tier = getTier(revenue);
     return {
       total: orders.length,
       active: orders.filter(o => !['paid', 'cancelled'].includes(o.status)).length,
@@ -1730,167 +1946,194 @@ const WaiterMyOrders = ({ user, allOrders, waiterTableNumbers }) => {
       paid: paidOrders.length,
       revenue,
       items: orders.reduce((s, o) => s + (o.items || []).reduce((a, i) => a + (i.quantity || 1), 0), 0),
-      bonusAmt: revenue * bonusPct,
-      bonusPct: (bonusPct * 100).toFixed(0),
-      bonusTier,
-      bonusTierColor,
+      bonusAmt: revenue * (tier.pct / 100),
+      tier,
     };
   }, [orders]);
 
+  const tierStyle = stats.tier;
+
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between flex-wrap gap-4">
+    <div className="space-y-5">
+      <div className="gl-section-head" style={{ marginBottom: 0 }}>
         <div>
-          <h2 className="text-2xl md:text-3xl font-black text-white flex items-center gap-3"><ClipboardList size={28} className="text-primary" />My Orders</h2>
-          <p className="text-text-muted text-sm mt-1">All orders you have served</p>
-          {/* Zone badge */}
-          {waiterTableNumbers && waiterTableNumbers.length > 0 ? (
-            <div className="flex items-center gap-2 mt-2 px-3 py-1.5 bg-green-500/10 border border-green-500/20 rounded-xl w-fit">
-              <span className="text-green-400 text-sm">🪑</span>
-              <span className="text-[10px] text-green-400 font-black uppercase tracking-widest">
-                Zone: {waiterTableNumbers.map(n => `Table ${n}`).join(' · ')}
-              </span>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 mt-2 px-3 py-1.5 bg-blue-500/10 border border-blue-500/20 rounded-xl w-fit">
-              <span className="text-blue-400 text-sm">🚗</span>
-              <span className="text-[10px] text-blue-400 font-black uppercase tracking-widest">Zone: Delivery & Pickup</span>
-            </div>
-          )}
+          <span className="gl-eyebrow">Service log</span>
+          <h2 className="gl-h2" style={{ marginTop: 2, display: 'flex', alignItems: 'center', gap: 10 }}>
+            <ClipboardList size={26} style={{ color: 'var(--gl-accent)' }} />My Orders
+          </h2>
+          <p className="gl-muted" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            Orders you have served
+            <span className="gl-badge gl-badge--neutral">
+              {(waiterTableNumbers && waiterTableNumbers.length > 0)
+                ? `🪑 ${waiterTableNumbers.map(n => `Table ${n}`).join(' · ')}`
+                : '🚗 Delivery & Pickup'}
+            </span>
+          </p>
         </div>
-        <div className="flex gap-2 bg-white/5 p-1.5 rounded-xl border border-white/5">
+        <div className="flex gap-1.5 flex-wrap">
           {['today', 'weekly', 'monthly'].map(p => (
             <button key={p} onClick={() => setPeriod(p)}
-              className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${period === p ? 'bg-primary text-white' : 'text-text-muted hover:text-white'}`}>{p}</button>
+              className={`gl-chip gl-chip--interactive capitalize ${period === p ? 'is-active' : ''}`}>{p}</button>
           ))}
         </div>
       </div>
 
       {/* Status sub-filter */}
-      <div className="flex gap-2 bg-white/5 p-1.5 rounded-xl border border-white/5 w-fit">
+      <div className="flex gap-1.5 flex-wrap">
         {[['all','All'],['active','Active'],['completed','Completed']].map(([val,lbl]) => (
           <button key={val} onClick={() => setStatusFilter(val)}
-            className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${statusFilter === val ? 'bg-primary text-white' : 'text-text-muted hover:text-white'}`}>{lbl}</button>
+            className={`gl-chip gl-chip--interactive ${statusFilter === val ? 'is-active' : ''}`}>{lbl}</button>
         ))}
       </div>
 
-      {/* Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      {/* KPIs */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2 md:gap-4">
         {[
-          { label: 'Total Orders',  value: stats.total,                    color: 'text-white',      bg: 'bg-white/5' },
-          { label: 'Active',        value: stats.active,                   color: 'text-orange-400', bg: 'bg-orange-500/10' },
-          { label: 'Items Served',  value: stats.items,                  color: 'text-orange-400', bg: 'bg-orange-500/10' },
-          { label: 'Revenue',       value: `$${stats.revenue.toFixed(0)}`, color: 'text-primary', bg: 'bg-primary/10' },
-        ].map((s, i) => (
-          <div key={i} className={`${s.bg} rounded-2xl border border-white/5 p-5 text-center`}>
-            <p className={`text-3xl font-black ${s.color}`}>{s.value}</p>
-            <p className="text-[10px] text-text-muted uppercase tracking-widest font-bold mt-1">{s.label}</p>
-          </div>
-        ))}
-      </div>
-
-      {/* Bonus Banner */}
-      <div className="relative overflow-hidden rounded-3xl border border-yellow-500/30 bg-gradient-to-r from-yellow-500/10 via-amber-500/5 to-yellow-500/10 p-6">
-        <div className="absolute top-0 right-0 w-40 h-40 bg-yellow-400/10 blur-3xl rounded-full pointer-events-none" />
-        <div className="flex items-center justify-between flex-wrap gap-4 relative z-10">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
-              <Award size={20} className="text-yellow-400" />
-              <span className="text-[10px] font-black uppercase tracking-widest text-yellow-400">Performance Bonus</span>
-              <span className={`text-[10px] font-black px-2 py-0.5 rounded-full border border-yellow-500/30 bg-yellow-500/10 ${stats.bonusTierColor}`}>
-                {stats.bonusTier} Tier · {stats.bonusPct}%
+          { label: 'Total Orders', value: stats.total,                     icon: ClipboardList, ink: 'var(--gl-ink-strong)',   soft: 'var(--gl-surface-sunken)' },
+          { label: 'Active',       value: stats.active,                    icon: Clock,         ink: '#b45309',                 soft: 'var(--gl-warning-soft)' },
+          { label: 'Items Served', value: stats.items,                     icon: Utensils,      ink: 'var(--gl-accent-hover)',  soft: 'var(--gl-accent-soft)' },
+          { label: 'Revenue',      value: `₹${stats.revenue.toFixed(0)}`,  icon: TrendingUp,    ink: '#15803d',                 soft: 'var(--gl-success-soft)' },
+        ].map(({ label, value, icon: Icon, ink, soft }) => (
+          <div key={label} className="gl-kpi" style={{ minWidth: 0 }}>
+            <div className="gl-row" style={{ justifyContent: 'space-between', gap: 8, flexWrap: 'nowrap' }}>
+              <span className="gl-kpi__label" style={{ minWidth: 0 }}>{label}</span>
+              {/* Icon chips eat the label's width in a 2-up grid on phones */}
+              <span className="hidden sm:flex" style={{ width: 26, height: 26, borderRadius: 'var(--gl-r-xs)', background: soft, color: ink, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Icon size={14} />
               </span>
             </div>
-            <p className="text-2xl md:text-4xl font-black text-white">${stats.bonusAmt.toFixed(2)}</p>
-            <p className="text-text-muted text-xs mt-1">Based on ${stats.revenue.toFixed(0)} revenue generated · {period}</p>
+            <span className="gl-kpi__value" style={{ color: ink }}>{value}</span>
           </div>
-          <div className="space-y-1 text-right">
-            {[['Bronze','< $500','3%','text-amber-600'],['Silver','$500–$1500','5%','text-slate-300'],['Gold','> $1500','8%','text-yellow-400']].map(([tier, range, pct, col]) => (
-              <div key={tier} className={`flex items-center gap-2 text-[10px] font-bold ${stats.bonusTier === tier ? col : 'text-text-muted'}`}>
-                <span className={`w-2 h-2 rounded-full ${stats.bonusTier === tier ? 'bg-current' : 'bg-white/10'}`} />
-                {tier}: {range} → {pct} bonus
+        ))}
+      </div>
+
+      {/* Bonus summary */}
+      <div className="gl-panel" style={{ position: 'relative', overflow: 'hidden' }}>
+        <div aria-hidden="true" style={{
+          position: 'absolute', inset: 0, pointerEvents: 'none',
+          background: `radial-gradient(480px 220px at 92% 0%, ${tierStyle.soft} 0%, transparent 74%)`,
+        }} />
+        <div className="relative" style={{ zIndex: 1 }}>
+          <div className="flex items-start justify-between gap-5 flex-wrap">
+            <div style={{ minWidth: 0 }}>
+              <div className="flex items-center gap-2" style={{ flexWrap: 'wrap', marginBottom: 8 }}>
+                <Award size={15} style={{ color: tierStyle.ink, flexShrink: 0 }} />
+                <span className="gl-eyebrow" style={{ color: 'var(--gl-ink-muted)' }}>Performance bonus</span>
+                <span className="gl-badge" style={{ background: tierStyle.soft, borderColor: tierStyle.line, color: tierStyle.ink }}>
+                  {tierStyle.icon} {tierStyle.label} · {tierStyle.pct}%
+                </span>
               </div>
-            ))}
+              <p style={{ fontSize: 36, fontWeight: 800, letterSpacing: '-0.035em', lineHeight: 1, color: tierStyle.ink, fontVariantNumeric: 'tabular-nums' }}>
+                ₹{stats.bonusAmt.toFixed(2)}
+              </p>
+              <p className="gl-muted" style={{ marginTop: 8 }}>
+                On <strong style={{ color: 'var(--gl-ink-strong)' }}>₹{stats.revenue.toFixed(0)}</strong> paid revenue ·{' '}
+                <strong style={{ color: 'var(--gl-ink-strong)' }}>{stats.paid}</strong> paid orders · {period}
+              </p>
+            </div>
+            <div style={{ minWidth: 172 }}>
+              {BONUS_TIERS.map(t => {
+                const current = t.key === tierStyle.key;
+                return (
+                  <div key={t.key} className="flex items-center justify-between gap-2"
+                    style={{ padding: '5px 0', borderTop: t.key === BONUS_TIERS[0].key ? 'none' : '1px solid var(--gl-line)' }}>
+                    <span className="flex items-center gap-1.5" style={{ fontSize: 11, fontWeight: current ? 800 : 600, color: current ? t.ink : 'var(--gl-ink-muted)' }}>
+                      <span style={{ width: 6, height: 6, borderRadius: 'var(--gl-r-pill)', background: current ? t.ink : 'var(--gl-line-strong)', flexShrink: 0 }} />
+                      {t.label}
+                    </span>
+                    <span style={{ fontSize: 11, fontWeight: 800, color: current ? t.ink : 'var(--gl-ink-faint)', fontVariantNumeric: 'tabular-nums' }}>{t.pct}%</span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>
 
       <div className="space-y-3">
-          {filtered.length === 0 && (
-            <div className="py-16 text-center text-text-muted">
-              <ClipboardList size={36} className="mx-auto mb-3 opacity-20" />
-              <p className="font-bold text-sm uppercase tracking-widest">No orders found</p>
-              <p className="text-xs mt-1">Try changing the time period or status filter</p>
-            </div>
-          )}
-          {filtered.map(ord => {
-            const isExpanded = expandedOrder === (ord._id || ord.id);
-            return (
-              <div key={ord._id || ord.id}
-                className="bg-secondary/40 rounded-2xl border border-white/5 hover:border-primary/20 transition-all overflow-hidden">
-                {/* Order row */}
-                <button
-                  className="w-full flex items-center px-5 py-4 gap-4 text-left"
-                  onClick={() => setExpandedOrder(isExpanded ? null : (ord._id || ord.id))}>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-3 flex-wrap">
-                      <p className="font-black text-white text-sm">
-                        {ord.order_number || `#${(ord._id || '').slice(-6).toUpperCase()}`}
-                      </p>
-                      <span className={`text-[9px] font-black px-2.5 py-1 rounded-full uppercase border ${STATUS_COLORS[ord.status] || 'bg-white/5 text-text-muted border-white/10'}`}>
-                        {STATUS_LABELS[ord.status] || ord.status}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-text-muted mt-0.5">
-                      {formatTableLabel(ord.table_number)} · {ord.customerName || 'Walk-in'} · {(ord.items || []).reduce((a, i) => a + (i.quantity || 1), 0)} items
-                      <CookTimeBadge order={ord} className="mt-1" />
+        {/* Only shown when a filter hid the orders — the period empty state covers zero orders */}
+        {filtered.length === 0 && orders.length > 0 && (
+          <div className="gl-empty">
+            <ClipboardList size={34} style={{ opacity: 0.25 }} />
+            <p className="gl-empty__title">No orders found</p>
+            <p className="gl-muted" style={{ fontSize: 12 }}>Try changing the time period or status filter.</p>
+          </div>
+        )}
+        {filtered.map(ord => {
+          const isExpanded = expandedOrder === (ord._id || ord.id);
+          const itemCount = (ord.items || []).reduce((a, i) => a + (i.quantity || 1), 0);
+          return (
+            <div key={ord._id || ord.id} className="gl-card" style={{ padding: 0, overflow: 'hidden' }}>
+              {/* Order row */}
+              <button
+                className="w-full flex items-center px-4 sm:px-5 py-4 gap-3 text-left"
+                onClick={() => setExpandedOrder(isExpanded ? null : (ord._id || ord.id))}>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p style={{ fontSize: 14, fontWeight: 800, color: 'var(--gl-ink-strong)' }}>
+                      {ord.order_number || `#${(ord._id || '').slice(-6).toUpperCase()}`}
                     </p>
+                    <span className={`gl-badge border ${STATUS_COLORS[ord.status] || 'gl-badge--neutral'}`}>
+                      {STATUS_LABELS[ord.status] || ord.status}
+                    </span>
                   </div>
-                  <div className="text-right shrink-0">
-                    <p className="text-sm font-black text-primary">${(ord.total || 0).toFixed(0)}</p>
-                    <p className="text-[10px] text-text-muted">{new Date(ord.created_at || ord.timestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</p>
-                  </div>
-                  <ChevronDown size={16} className={`text-text-muted transition-transform shrink-0 ${isExpanded ? 'rotate-180' : ''}`} />
-                </button>
+                  <p className="gl-muted" style={{ fontSize: 11, marginTop: 3 }}>
+                    {formatTableLabel(ord.table_number)} · {ord.customerName || 'Walk-in'} · {itemCount} item{itemCount === 1 ? '' : 's'}
+                  </p>
+                  <CookTimeBadge order={ord} className="mt-1" />
+                </div>
+                <div className="text-right shrink-0">
+                  <p style={{ fontSize: 15, fontWeight: 800, color: 'var(--gl-accent-hover)', fontVariantNumeric: 'tabular-nums' }}>₹{(ord.total || 0).toFixed(0)}</p>
+                  <p className="gl-muted" style={{ fontSize: 10 }}>{new Date(ord.created_at || ord.timestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</p>
+                </div>
+                <ChevronDown size={16} style={{ color: 'var(--gl-ink-faint)', flexShrink: 0, transition: 'transform 200ms var(--gl-ease)', transform: isExpanded ? 'rotate(180deg)' : 'none' }} />
+              </button>
 
                 {/* Expanded item detail */}
                 <AnimatePresence>
                   {isExpanded && (
-                    <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }}
-                      className="overflow-hidden border-t border-white/5">
-                      <div className="px-5 py-4 bg-bg-main/40 space-y-2">
-                        <p className="text-[10px] text-text-muted font-black uppercase tracking-widest mb-3">Order Items</p>
+                    <MotionDiv initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }}
+                      style={{ overflow: 'hidden', borderTop: '1px solid var(--gl-line)' }}>
+                      <div style={{ padding: '14px 20px', background: 'var(--gl-surface-sunken)' }}>
+                        <p className="gl-eyebrow" style={{ color: 'var(--gl-ink-faint)', marginBottom: 10 }}>Order items</p>
                         {(ord.items || []).map((item, i) => (
-                          <div key={i} className="flex justify-between items-center text-sm py-1.5 border-b border-white/5 last:border-0">
-                            <span className="text-white/80">{item.name}</span>
-                            <div className="flex items-center gap-4">
-                              <span className="text-primary font-black">×{item.quantity}</span>
-                              <span className="text-text-muted text-xs">${((item.unit_price || item.price || 0) * item.quantity).toFixed(0)}</span>
+                          <div key={i} className="flex justify-between items-center"
+                            style={{ fontSize: 13, padding: '6px 0', borderTop: i === 0 ? 'none' : '1px solid var(--gl-line)' }}>
+                            <span className="truncate" style={{ color: 'var(--gl-ink)' }}>{item.name}</span>
+                            <div className="flex items-center shrink-0" style={{ gap: 12 }}>
+                              <span style={{ fontWeight: 800, color: 'var(--gl-accent-hover)' }}>×{item.quantity}</span>
+                              <span style={{ fontSize: 11, color: 'var(--gl-ink-muted)', fontVariantNumeric: 'tabular-nums' }}>₹{((item.unit_price || item.price || 0) * item.quantity).toFixed(0)}</span>
                             </div>
                           </div>
                         ))}
-                        <div className="flex justify-between pt-2 font-black text-sm">
-                          <span className="text-text-muted">Total</span>
-                          <span className="text-primary">${(ord.total || 0).toFixed(0)}</span>
+                        <div className="flex justify-between" style={{ paddingTop: 10, marginTop: 4, borderTop: '1px solid var(--gl-line)', fontSize: 14, fontWeight: 800 }}>
+                          <span style={{ color: 'var(--gl-ink-muted)' }}>Total</span>
+                          <span style={{ color: 'var(--gl-ink-strong)', fontVariantNumeric: 'tabular-nums' }}>₹{(ord.total || 0).toFixed(0)}</span>
                         </div>
-                        {ord.spiceness && (
-                          <p className="text-[10px] text-text-muted">Spice: {ord.spiceness}</p>
+                        <div className="flex items-center justify-between" style={{ marginTop: 6 }}>
+                          <span className="gl-muted" style={{ fontSize: 10 }}>Spice</span>
+                          <SpiceMeter level={ord.spiceness} size={11} showLabel />
+                        </div>
+                        {ord.special_instructions && (
+                          <p className="gl-muted" style={{ fontSize: 10, marginTop: 4 }}>Note: {ord.special_instructions}</p>
                         )}
                         <button onClick={() => setDetailOrder(ord)}
-                          className="w-full mt-2 py-2.5 bg-white/5 border border-white/10 rounded-xl text-[10px] font-black uppercase tracking-widest text-text-muted hover:bg-primary/15 hover:border-primary/30 hover:text-primary transition-all flex items-center justify-center gap-1.5">
-                          <Eye size={12} /> View Full Details
+                          className="gl-btn gl-btn-ghost w-full"
+                          style={{ marginTop: 10, justifyContent: 'center', fontSize: 11 }}>
+                          <Eye size={12} /> View full details
                         </button>
                       </div>
-                    </motion.div>
+                    </MotionDiv>
                   )}
                 </AnimatePresence>
               </div>
             );
           })}
           {orders.length === 0 && (
-            <div className="py-20 text-center text-text-muted bg-secondary/20 rounded-3xl border border-white/5">
-              <ClipboardList size={40} className="mx-auto mb-3 opacity-20" />
-              <p className="font-bold text-sm uppercase tracking-widest">No orders served in this period</p>
+            <div className="gl-empty">
+              <ClipboardList size={38} style={{ opacity: 0.25 }} />
+              <p className="gl-empty__title">No orders served in this period</p>
+              <p className="gl-muted" style={{ fontSize: 12 }}>Switch the period above, or serve your next table.</p>
             </div>
           )}
         </div>
@@ -2077,90 +2320,306 @@ const TableStatus = ({ user }) => {
     } finally { setSavingEdit(false); }
   };
 
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [typeFilter, setTypeFilter] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
+
   const tableConfig = {
-    available:     { bg: 'bg-green-500/10 border-green-500/30', badge: 'bg-green-500/20 text-green-400', dot: 'bg-green-400' },
-    occupied:      { bg: 'bg-red-500/10 border-red-500/30',     badge: 'bg-red-500/20 text-red-400',     dot: 'bg-red-400'   },
-    reserved:      { bg: 'bg-yellow-500/10 border-yellow-500/30', badge: 'bg-yellow-500/20 text-yellow-400', dot: 'bg-yellow-400' },
-    not_available: { bg: 'bg-white/5 border-white/10',          badge: 'bg-white/10 text-text-muted',   dot: 'bg-gray-500'  },
+    available: {
+      label: 'Available',
+      shortLabel: 'Free',
+      accentBar: 'bg-emerald-500',
+      badge: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      dot: 'bg-emerald-500',
+      ring: 'ring-emerald-500/35 border-emerald-400',
+      kpiIconBg: 'bg-emerald-50 text-emerald-600 border-emerald-200',
+      activeBtn: 'bg-emerald-600 text-white border-emerald-600 shadow-sm shadow-emerald-600/20 admin-on-solid',
+    },
+    occupied: {
+      label: 'Occupied',
+      shortLabel: 'Busy',
+      accentBar: 'bg-rose-500',
+      badge: 'bg-rose-50 text-rose-700 border-rose-200',
+      dot: 'bg-rose-500',
+      ring: 'ring-rose-500/35 border-rose-400',
+      kpiIconBg: 'bg-rose-50 text-rose-600 border-rose-200',
+      activeBtn: 'bg-rose-600 text-white border-rose-600 shadow-sm shadow-rose-600/20 admin-on-solid',
+    },
+    reserved: {
+      label: 'Reserved',
+      shortLabel: 'Booked',
+      accentBar: 'bg-amber-500',
+      badge: 'bg-amber-50 text-amber-800 border-amber-200',
+      dot: 'bg-amber-500',
+      ring: 'ring-amber-500/35 border-amber-400',
+      kpiIconBg: 'bg-amber-50 text-amber-600 border-amber-200',
+      activeBtn: 'bg-amber-500 text-white border-amber-500 shadow-sm shadow-amber-500/25 admin-on-solid',
+    },
+    not_available: {
+      label: 'Unavailable',
+      shortLabel: 'Off',
+      accentBar: 'bg-slate-400',
+      badge: 'bg-slate-100 text-slate-600 border-slate-200',
+      dot: 'bg-slate-400',
+      ring: 'ring-slate-400/35 border-slate-400',
+      kpiIconBg: 'bg-slate-100 text-slate-600 border-slate-200',
+      activeBtn: 'bg-slate-700 text-white border-slate-700 shadow-sm admin-on-solid',
+    },
   };
 
   const allStatuses = ['available', 'occupied', 'reserved', 'not_available'];
 
+  const statusCounts = useMemo(() => {
+    const counts = { all: tables.length, available: 0, occupied: 0, reserved: 0, not_available: 0 };
+    for (const t of tables) {
+      const s = t.status || 'available';
+      if (counts[s] !== undefined) counts[s] += 1;
+    }
+    return counts;
+  }, [tables]);
+
+  const totalSeats = useMemo(
+    () => tables.reduce((sum, t) => sum + (Number(t.capacity) || 0), 0),
+    [tables]
+  );
+
+  const freeSeats = useMemo(
+    () => tables.filter(t => t.status === 'available').reduce((sum, t) => sum + (Number(t.capacity) || 0), 0),
+    [tables]
+  );
+
+  const getDisplayLabel = (t) => {
+    const lbl = t.label || String(t.table_number || '');
+    const n = parseInt(lbl, 10);
+    return (!isNaN(n) && String(n) === lbl.trim()) ? `Table ${n}` : (lbl || `T${t.table_number}`);
+  };
+
+  const filteredTables = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return [...tables]
+      .sort((a, b) => (a.table_number || 0) - (b.table_number || 0))
+      .filter(t => {
+        if (statusFilter !== 'all' && (t.status || 'available') !== statusFilter) return false;
+        if (typeFilter !== 'all' && (t.type || 'regular').toLowerCase() !== typeFilter) return false;
+        if (!q) return true;
+        const label = getDisplayLabel(t).toLowerCase();
+        const waiter = (t.waiter_id?.name || '').toLowerCase();
+        const tableRes = reservations.find(r =>
+          String(r.table_assigned) === String(t.table_number) || String(r.table_assigned) === t.label
+        );
+        const guest = (tableRes?.customer_name || '').toLowerCase();
+        return label.includes(q) || waiter.includes(q) || guest.includes(q);
+      });
+  }, [tables, statusFilter, typeFilter, searchQuery, reservations]);
+
   if (isDeliveryWaiter) {
     return (
       <div className="space-y-6">
-        <div>
-          <h2 className="text-2xl md:text-3xl font-black text-white flex items-center gap-3"><Truck size={28} className="text-primary" />Your Zone: Delivery & Pickup</h2>
-          <p className="text-text-muted text-sm mt-1">You are assigned to manage delivery and pickup orders — no dine-in tables in your zone.</p>
+        <div className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-4">
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-500 flex items-center justify-center shrink-0 shadow-md shadow-amber-500/25 admin-on-solid">
+              <Truck size={24} className="text-white" />
+            </div>
+            <div>
+              <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900">Your Zone: Delivery &amp; Pickup</h2>
+              <p className="text-slate-500 text-sm mt-1">You are assigned to manage delivery and pickup orders — no dine-in tables in your zone.</p>
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-blue-50 border border-blue-200 text-blue-700 text-xs font-bold self-start sm:self-center">
+            <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse" />
+            Dispatch Active
+          </span>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-4">
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
           {[
-            { icon: Truck, label: 'Delivery Orders', desc: 'Manage and dispatch incoming delivery orders to riders', color: 'text-blue-400', bg: 'bg-blue-500/10 border-blue-500/30' },
-            { icon: Package, label: 'Pickup Orders', desc: 'Coordinate takeaway and counter pickup orders', color: 'text-yellow-400', bg: 'bg-yellow-500/10 border-yellow-500/30' },
-            { icon: Activity, label: 'Live Tracking', desc: 'Track active deliveries and rider assignments', color: 'text-green-400', bg: 'bg-green-500/10 border-green-500/30' },
-          ].map(({ icon: Icon, label, desc, color, bg }) => (
-            <div key={label} className={`rounded-2xl border p-6 ${bg}`}>
-              <Icon size={28} className={`${color} mb-3`} />
-              <h3 className={`text-lg font-black ${color}`}>{label}</h3>
-              <p className="text-text-muted text-sm mt-2">{desc}</p>
+            { icon: Truck, label: 'Delivery Orders', desc: 'Manage and dispatch incoming delivery orders to riders', iconBg: 'bg-blue-50 text-blue-600 border-blue-200', bar: 'bg-blue-500' },
+            { icon: Package, label: 'Pickup Orders', desc: 'Coordinate takeaway and counter pickup orders', iconBg: 'bg-amber-50 text-amber-600 border-amber-200', bar: 'bg-amber-500' },
+            { icon: Activity, label: 'Live Tracking', desc: 'Track active deliveries and rider assignments', iconBg: 'bg-emerald-50 text-emerald-600 border-emerald-200', bar: 'bg-emerald-500' },
+          ].map(({ icon: Icon, label, desc, iconBg, bar }) => (
+            <div key={label} className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm hover:shadow-md transition-all">
+              <div className={`h-1.5 w-full ${bar}`} />
+              <div className="p-5 sm:p-6">
+                <div className={`w-11 h-11 rounded-xl border flex items-center justify-center mb-4 ${iconBg}`}>
+                  <Icon size={22} />
+                </div>
+                <h3 className="text-base font-extrabold text-slate-900">{label}</h3>
+                <p className="text-slate-500 text-sm mt-1.5 leading-relaxed">{desc}</p>
+              </div>
             </div>
           ))}
         </div>
-        <div className="mt-4 bg-secondary/40 rounded-2xl border border-white/10 p-5">
-          <p className="text-xs text-text-muted font-bold uppercase tracking-widest mb-2">Your Waiter ID</p>
-          <p className="text-white font-mono text-sm">CAP4-{user?._id?.slice(-8).toUpperCase()}</p>
-          <p className="text-text-muted text-xs mt-1">Notifications for delivery/pickup orders are routed to you exclusively.</p>
+
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p className="text-[11px] text-slate-400 font-bold uppercase tracking-widest mb-1">Your Waiter ID</p>
+            <p className="text-slate-900 font-mono font-bold text-sm">CAP4-{user?._id?.slice(-8).toUpperCase()}</p>
+            <p className="text-slate-500 text-xs mt-1">Notifications for delivery and pickup orders are routed to you exclusively.</p>
+          </div>
+          <span className="px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-slate-600 text-xs font-bold self-start sm:self-center">
+            Exclusive Routing
+          </span>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between flex-wrap gap-4">
-        <div>
-          <h2 className="text-2xl md:text-3xl font-black text-white flex items-center gap-3">
-            <LayoutDashboard size={28} className="text-primary" />Table Status
-          </h2>
-          <p className="text-text-muted text-sm mt-1">
-            {isWaiter
-              ? `Your zone: ${tables.length} table${tables.length !== 1 ? 's' : ''} assigned`
-              : 'Click a table to change its status manually'}
-          </p>
-        </div>
-        <div className="flex items-center gap-4 flex-wrap">
-          <div className="flex gap-4 text-xs font-bold text-text-muted flex-wrap">
-            {allStatuses.map(s => (
-              <div key={s} className="flex items-center gap-1.5 capitalize">
-                <span className={`w-2.5 h-2.5 rounded-full ${tableConfig[s]?.dot}`} />
-                {s.replace('_', ' ')}
-              </div>
-            ))}
+    <div className="space-y-5 sm:space-y-6">
+      {/* ── Crisp White Hero Header Bar ── */}
+      <div className="bg-white border border-slate-200/90 rounded-3xl p-5 sm:p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0">
+          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-500 flex items-center justify-center shrink-0 shadow-md shadow-amber-500/25 admin-on-solid">
+            <LayoutDashboard size={22} className="text-white" />
           </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">Table Status</h2>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-extrabold uppercase tracking-wider">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                Live Floor
+              </span>
+            </div>
+            <p className="text-slate-500 text-xs sm:text-sm mt-1">
+              {isWaiter
+                ? `Your zone: ${tables.length} table${tables.length !== 1 ? 's' : ''} · ${totalSeats} total seats`
+                : `${tables.length} dining tables · ${freeSeats} of ${totalSeats} seats currently open`}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap shrink-0">
+          {isWaiter && (
+            <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">
+              <Shield size={13} />
+              <span className="truncate max-w-[200px]">
+                {tables.map(t => getDisplayLabel(t)).join(' · ')}
+              </span>
+            </div>
+          )}
           {canAddTable && (
             <button
+              type="button"
               onClick={openAddTable}
-              className="flex items-center gap-2 px-4 py-2.5 bg-primary text-white rounded-xl text-xs font-black uppercase tracking-widest hover:bg-primary-hover transition-all"
+              className="flex items-center justify-center gap-2 px-5 py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white rounded-xl text-xs font-extrabold uppercase tracking-wider shadow-md shadow-amber-500/25 transition-all w-full sm:w-auto admin-on-solid"
             >
-              <Plus size={14} /> Add Table
+              <Plus size={15} /> Add Table
             </button>
           )}
         </div>
       </div>
-      {isWaiter && (
-        <div className={`flex items-center gap-3 px-4 py-2.5 rounded-xl border w-fit ${
-          isDeliveryWaiter
-            ? 'bg-blue-500/10 border-blue-500/30 text-blue-400'
-            : 'bg-green-500/10 border-green-500/30 text-green-400'
-        }`}>
-          <Shield size={12} />
-          <span className="text-xs font-black uppercase tracking-widest">
-            {isDeliveryWaiter
-              ? '🚗 Delivery & Pickup Waiter'
-              : `🪑 Zone: ${tables.map(t => t.label || `Table ${t.table_number}`).join(' · ')}`}
-          </span>
+
+      {/* ── Interactive KPI Summary Cards (Click to Filter) ── */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        {[
+          { key: 'available', title: 'Available', subtitle: `${freeSeats} seats free`, icon: CheckCircle2 },
+          { key: 'occupied', title: 'Occupied', subtitle: `${tables.filter(t => t.status === 'occupied').reduce((s, t) => s + (Number(t.capacity) || 0), 0)} seats active`, icon: Utensils },
+          { key: 'reserved', title: 'Reserved', subtitle: `${reservations.length} confirmed`, icon: Calendar },
+          { key: 'not_available', title: 'Unavailable', subtitle: 'Out of service', icon: AlertCircle },
+        ].map(({ key, title, subtitle, icon: Icon }) => {
+          const cfg = tableConfig[key];
+          const count = statusCounts[key] || 0;
+          const selected = statusFilter === key;
+          const pct = tables.length ? Math.round((count / tables.length) * 100) : 0;
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setStatusFilter(prev => prev === key ? 'all' : key)}
+              className={`text-left bg-white rounded-2xl border overflow-hidden shadow-sm hover:shadow-md transition-all ${
+                selected ? `ring-2 ${cfg.ring}` : 'border-slate-200/90 hover:border-slate-300'
+              }`}
+            >
+              <div className={`h-1 w-full ${cfg.accentBar}`} />
+              <div className="p-3.5 sm:p-4">
+                <div className="flex items-center justify-between gap-2 mb-2.5">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{title}</span>
+                  <div className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${cfg.kpiIconBg}`}>
+                    <Icon size={15} />
+                  </div>
+                </div>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-2xl sm:text-3xl font-black text-slate-900 tabular-nums">{count}</span>
+                  <span className="text-[11px] font-bold text-slate-400">{pct}%</span>
+                </div>
+                <p className="text-[11px] text-slate-500 font-medium mt-1 truncate">{subtitle}</p>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* ── Responsive Search & Filter Control Bar ── */}
+      <div className="bg-white border border-slate-200/90 rounded-2xl p-3 sm:p-3.5 shadow-sm flex flex-col lg:flex-row lg:items-center gap-3">
+        <div className="relative flex-1 min-w-0">
+          <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            placeholder="Search table, waiter, or reserved guest..."
+            className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-amber-500 rounded-xl pl-10 pr-9 py-2.5 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-lg bg-slate-200/80 hover:bg-slate-300 flex items-center justify-center text-slate-600"
+            >
+              <X size={12} />
+            </button>
+          )}
         </div>
-      )}
+
+        <div className="flex items-center gap-2 overflow-x-auto scrollbar-hide pb-0.5 lg:pb-0">
+          {[
+            { id: 'all', label: 'All', count: statusCounts.all },
+            { id: 'available', label: 'Available', count: statusCounts.available },
+            { id: 'occupied', label: 'Occupied', count: statusCounts.occupied },
+            { id: 'reserved', label: 'Reserved', count: statusCounts.reserved },
+            { id: 'not_available', label: 'Unavailable', count: statusCounts.not_available },
+          ].map(tab => {
+            const active = statusFilter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setStatusFilter(tab.id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold whitespace-nowrap border transition-all shrink-0 ${
+                  active
+                    ? 'bg-slate-900 text-white border-slate-900 shadow-sm admin-on-solid'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                {tab.id !== 'all' && <span className={`w-2 h-2 rounded-full ${tableConfig[tab.id]?.dot}`} />}
+                <span>{tab.label}</span>
+                <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-extrabold ${
+                  active ? 'bg-white/20 text-white' : 'bg-white text-slate-500 border border-slate-200'
+                }`}>
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <Filter size={13} className="text-slate-400 hidden sm:block" />
+          <select
+            value={typeFilter}
+            onChange={e => setTypeFilter(e.target.value)}
+            aria-label="Filter by table type"
+            className="w-full lg:w-auto bg-slate-50 border border-slate-200 focus:bg-white focus:border-amber-500 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 outline-none cursor-pointer"
+          >
+            <option value="all">All Types</option>
+            <option value="regular">Regular</option>
+            <option value="vip">VIP</option>
+            <option value="outdoor">Outdoor</option>
+          </select>
+        </div>
+      </div>
+
       <AnimatePresence>{msg.text && <Flash msg={msg} />}</AnimatePresence>
 
       {/* Table QR modal — opened from the add form or from a table card */}
@@ -2168,21 +2627,33 @@ const TableStatus = ({ user }) => {
         {qrTable && <TableQRModal table={qrTable} onClose={() => setQrTable(null)} />}
       </AnimatePresence>
 
-      {/* Add Table Modal */}
+      {/* Add Table Modal — Crisp White Light Theme */}
       <AnimatePresence>
         {showAddTable && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
-            <motion.div initial={{ scale: 0.92, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.92, opacity: 0 }}
-              className="bg-[#1a1a1a] rounded-3xl border border-white/10 w-full max-w-sm shadow-2xl max-h-[90vh] flex flex-col my-auto">
-              <div className="flex items-center justify-between p-6 border-b border-white/10 shrink-0">
-                <h3 className="text-xl font-black text-white flex items-center gap-2"><Plus size={18} className="text-primary" />Add New Table</h3>
-                <button onClick={() => setShowAddTable(false)} className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-all"><X size={16} /></button>
-              </div>
-              <form onSubmit={handleAddTable} className="flex flex-col min-h-0 overflow-hidden">
-                <div className="p-6 pb-2 space-y-4 overflow-y-auto">
+            className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
+            <motion.div initial={{ scale: 0.94, opacity: 0, y: 10 }} animate={{ scale: 1, opacity: 1, y: 0 }} exit={{ scale: 0.94, opacity: 0, y: 10 }}
+              className="bg-white rounded-3xl border border-slate-200 w-full max-w-md shadow-2xl max-h-[90vh] flex flex-col my-auto overflow-hidden">
+              <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50/70 shrink-0">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
+                    <Plus size={18} />
+                  </div>
                   <div>
-                    <label className="text-[11px] text-text-muted font-bold uppercase tracking-widest mb-2 block">TABLE LABEL *</label>
+                    <h3 className="text-base font-extrabold text-slate-900">Add / Configure Table</h3>
+                    <p className="text-[11px] font-medium text-slate-500">Create a table or generate its QR code</p>
+                  </div>
+                </div>
+                <button type="button" onClick={() => setShowAddTable(false)}
+                  className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-900 transition-all">
+                  <X size={16} />
+                </button>
+              </div>
+
+              <form onSubmit={handleAddTable} className="flex flex-col min-h-0 overflow-hidden">
+                <div className="p-6 pb-3 space-y-4 overflow-y-auto">
+                  <div>
+                    <label className="text-[11px] text-slate-600 font-bold uppercase tracking-wider mb-1.5 block">Table Label *</label>
                     <select
                       value={addForm.mode === 'existing' ? addForm.table_id : '__new__'}
                       onChange={e => {
@@ -2191,7 +2662,7 @@ const TableStatus = ({ user }) => {
                         const picked = availableTables.find(t => t._id === v);
                         if (picked) setAddForm(formFromTable(picked));
                       }}
-                      className="w-full bg-[#252525] border border-white/10 p-3.5 rounded-xl focus:border-primary outline-none text-white text-sm appearance-none cursor-pointer"
+                      className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-amber-500 px-3.5 py-3 rounded-xl outline-none text-slate-900 text-sm font-medium cursor-pointer"
                     >
                       {availableTables.map(t => (
                         <option key={t._id} value={t._id}>
@@ -2201,44 +2672,45 @@ const TableStatus = ({ user }) => {
                       <option value="__new__">+ New table…</option>
                     </select>
                     {addForm.mode === 'existing' && availableTables.length === 0 && (
-                      <p className="text-[11px] text-yellow-400 font-bold mt-1.5">No available tables right now — choose “+ New table…” below.</p>
+                      <p className="text-[11px] text-amber-700 font-semibold mt-1.5">No available tables right now — choose “+ New table…” above.</p>
                     )}
                     {selectedAddTable && (
-                      <p className="text-[10px] text-text-muted mt-1.5">
+                      <p className="text-[11px] text-slate-500 mt-1.5">
                         {availableTables.length} available · QR opens{' '}
-                        <span className="text-primary font-bold">/?table={selectedAddTable.table_number}</span>
+                        <span className="text-amber-700 font-bold font-mono">/?table={selectedAddTable.table_number}</span>
                       </p>
                     )}
                   </div>
 
                   {addForm.mode === 'new' && (
                     <div>
-                      <label className="text-[11px] text-text-muted font-bold uppercase tracking-widest mb-2 block">NEW LABEL *</label>
+                      <label className="text-[11px] text-slate-600 font-bold uppercase tracking-wider mb-1.5 block">New Label *</label>
                       <input
                         type="text" required
                         value={addForm.label}
                         onChange={e => setAddForm(p => ({ ...p, label: e.target.value }))}
                         placeholder="e.g. Table 11, Terrace 1, Lounge A"
-                        className="w-full bg-[#252525] border border-white/10 p-3.5 rounded-xl focus:border-primary outline-none text-white text-sm placeholder:text-white/20"
+                        className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-amber-500 px-3.5 py-3 rounded-xl outline-none text-slate-900 text-sm placeholder:text-slate-400"
                       />
                     </div>
                   )}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 md:gap-3">
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="text-[11px] text-text-muted font-bold uppercase tracking-widest mb-2 block">CAPACITY</label>
+                      <label className="text-[11px] text-slate-600 font-bold uppercase tracking-wider mb-1.5 block">Capacity</label>
                       <input
                         type="number" min="1" max="50"
                         value={addForm.capacity}
                         onChange={e => setAddForm(p => ({ ...p, capacity: e.target.value }))}
-                        className="w-full bg-[#252525] border border-white/10 p-3.5 rounded-xl focus:border-primary outline-none text-white text-sm"
+                        className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-amber-500 px-3.5 py-3 rounded-xl outline-none text-slate-900 text-sm"
                       />
                     </div>
                     <div>
-                      <label className="text-[11px] text-text-muted font-bold uppercase tracking-widest mb-2 block">TYPE</label>
+                      <label className="text-[11px] text-slate-600 font-bold uppercase tracking-wider mb-1.5 block">Type</label>
                       <select
                         value={addForm.type}
                         onChange={e => setAddForm(p => ({ ...p, type: e.target.value }))}
-                        className="w-full bg-[#252525] border border-white/10 p-3.5 rounded-xl focus:border-primary outline-none text-white text-sm appearance-none cursor-pointer"
+                        className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-amber-500 px-3.5 py-3 rounded-xl outline-none text-slate-900 text-sm cursor-pointer"
                       >
                         <option value="regular">Regular</option>
                         <option value="vip">VIP</option>
@@ -2246,12 +2718,13 @@ const TableStatus = ({ user }) => {
                       </select>
                     </div>
                   </div>
+
                   <div>
-                    <label className="text-[11px] text-text-muted font-bold uppercase tracking-widest mb-2 block">ASSIGN WAITER (optional)</label>
+                    <label className="text-[11px] text-slate-600 font-bold uppercase tracking-wider mb-1.5 block">Assign Waiter (Optional)</label>
                     <select
                       value={addForm.waiter_id}
                       onChange={e => setAddForm(p => ({ ...p, waiter_id: e.target.value }))}
-                      className="w-full bg-[#252525] border border-white/10 p-3.5 rounded-xl focus:border-primary outline-none text-white text-sm appearance-none cursor-pointer"
+                      className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-amber-500 px-3.5 py-3 rounded-xl outline-none text-slate-900 text-sm cursor-pointer"
                     >
                       <option value="">— Unassigned —</option>
                       {waiters.map(c => (
@@ -2261,26 +2734,28 @@ const TableStatus = ({ user }) => {
                   </div>
                 </div>
 
-                {/* Actions are pinned — always reachable on short screens */}
-                <div className="px-6 py-5 space-y-2 border-t border-white/10 shrink-0">
-                  <p className="text-[10px] text-text-muted mb-1 leading-relaxed">
+                {/* Pinned Footer Actions */}
+                <div className="px-6 py-4 space-y-2.5 border-t border-slate-100 bg-slate-50/70 shrink-0">
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
                     {addForm.mode === 'existing' ? (
-                      <>Pick a table, then tap <span className="text-primary font-bold">Generate QR</span> to print its menu code.</>
+                      <>Pick an available table, then tap <span className="text-amber-700 font-bold">Generate QR</span> to view or print its menu code.</>
                     ) : (
-                      <><span className="text-primary font-bold">Add Table</span> saves it · <span className="text-primary font-bold">Generate QR</span> saves it and opens the code.</>
+                      <><span className="text-amber-700 font-bold">Add Table</span> saves it · <span className="text-amber-700 font-bold">Generate QR</span> saves and opens its code.</>
                     )}
                   </p>
-                  <div className={addForm.mode === 'existing' ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-3 gap-2'}>
+                  <div className={addForm.mode === 'existing' ? 'grid grid-cols-2 gap-2.5' : 'grid grid-cols-3 gap-2'}>
                     <button type="button" onClick={() => setShowAddTable(false)}
-                      className="py-3 px-1 border border-white/20 rounded-2xl text-[10px] font-black uppercase tracking-wider text-white/70 hover:bg-white/5 transition-all whitespace-nowrap">Cancel</button>
+                      className="py-2.5 px-2 bg-white border border-slate-200 rounded-xl text-[11px] font-bold text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-all whitespace-nowrap">
+                      Cancel
+                    </button>
                     {addForm.mode === 'new' && (
                       <button type="submit" disabled={addingTable}
-                        className="py-3 px-1 border border-primary/40 text-primary hover:bg-primary/10 rounded-2xl text-[10px] font-black uppercase tracking-wide transition-all flex items-center justify-center whitespace-nowrap disabled:opacity-50">
+                        className="py-2.5 px-2 bg-amber-50 border border-amber-300 text-amber-800 hover:bg-amber-100 rounded-xl text-[11px] font-extrabold transition-all flex items-center justify-center whitespace-nowrap disabled:opacity-50">
                         {addingTable ? <Loader size={13} className="animate-spin" /> : 'Add Table'}
                       </button>
                     )}
                     <button type="button" onClick={handleAddAndGenerateQR} disabled={addingTable}
-                      className="py-3 px-1 bg-primary hover:bg-primary-hover text-white rounded-2xl text-[10px] font-black uppercase tracking-wide transition-all flex items-center justify-center whitespace-nowrap shadow-lg shadow-primary/20 disabled:opacity-50">
+                      className="py-2.5 px-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white rounded-xl text-[11px] font-extrabold transition-all flex items-center justify-center whitespace-nowrap shadow-md shadow-amber-500/20 disabled:opacity-50 admin-on-solid">
                       {addingTable ? <Loader size={13} className="animate-spin" /> : 'Generate QR'}
                     </button>
                   </div>
@@ -2291,45 +2766,57 @@ const TableStatus = ({ user }) => {
         )}
       </AnimatePresence>
 
-      {/* Edit Table Modal */}
+      {/* Edit Table Modal — Crisp White Light Theme */}
       <AnimatePresence>
         {editTable && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
-            <motion.div initial={{ scale: 0.92, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.92, opacity: 0 }}
-              className="bg-[#1a1a1a] rounded-3xl border border-white/10 w-full max-w-sm shadow-2xl max-h-[90vh] flex flex-col my-auto">
-              <div className="flex items-center justify-between p-6 border-b border-white/10 shrink-0">
-                <h3 className="text-xl font-black text-white flex items-center gap-2"><Edit2 size={18} className="text-primary" />Edit Table</h3>
-                <button onClick={() => setEditTable(null)} className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-all"><X size={16} /></button>
-              </div>
-              <form onSubmit={handleSaveEdit} className="flex flex-col min-h-0 overflow-hidden">
-                <div className="p-6 pb-2 space-y-4 overflow-y-auto">
+            className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
+            <motion.div initial={{ scale: 0.94, opacity: 0, y: 10 }} animate={{ scale: 1, opacity: 1, y: 0 }} exit={{ scale: 0.94, opacity: 0, y: 10 }}
+              className="bg-white rounded-3xl border border-slate-200 w-full max-w-md shadow-2xl max-h-[90vh] flex flex-col my-auto overflow-hidden">
+              <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50/70 shrink-0">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
+                    <Edit2 size={16} />
+                  </div>
                   <div>
-                    <label className="text-[11px] text-text-muted font-bold uppercase tracking-widest mb-2 block">TABLE LABEL *</label>
+                    <h3 className="text-base font-extrabold text-slate-900">Edit Table</h3>
+                    <p className="text-[11px] font-medium text-slate-500">Update seating, zone, or assigned waiter</p>
+                  </div>
+                </div>
+                <button type="button" onClick={() => setEditTable(null)}
+                  className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-900 transition-all">
+                  <X size={16} />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveEdit} className="flex flex-col min-h-0 overflow-hidden">
+                <div className="p-6 pb-3 space-y-4 overflow-y-auto">
+                  <div>
+                    <label className="text-[11px] text-slate-600 font-bold uppercase tracking-wider mb-1.5 block">Table Label *</label>
                     <input
                       type="text" required
                       value={editForm.label}
                       onChange={e => setEditForm(p => ({ ...p, label: e.target.value }))}
                       placeholder="e.g. Table 10, Terrace 1, Lounge A"
-                      className="w-full bg-[#252525] border border-white/10 p-3.5 rounded-xl focus:border-primary outline-none text-white text-sm placeholder:text-white/20"
+                      className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-amber-500 px-3.5 py-3 rounded-xl outline-none text-slate-900 text-sm placeholder:text-slate-400"
                     />
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 md:gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="text-[11px] text-text-muted font-bold uppercase tracking-widest mb-2 block">CAPACITY</label>
+                      <label className="text-[11px] text-slate-600 font-bold uppercase tracking-wider mb-1.5 block">Capacity</label>
                       <input
                         type="number" min="1" max="50"
                         value={editForm.capacity}
                         onChange={e => setEditForm(p => ({ ...p, capacity: e.target.value }))}
-                        className="w-full bg-[#252525] border border-white/10 p-3.5 rounded-xl focus:border-primary outline-none text-white text-sm"
+                        className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-amber-500 px-3.5 py-3 rounded-xl outline-none text-slate-900 text-sm"
                       />
                     </div>
                     <div>
-                      <label className="text-[11px] text-text-muted font-bold uppercase tracking-widest mb-2 block">TYPE</label>
+                      <label className="text-[11px] text-slate-600 font-bold uppercase tracking-wider mb-1.5 block">Type</label>
                       <select
                         value={editForm.type}
                         onChange={e => setEditForm(p => ({ ...p, type: e.target.value }))}
-                        className="w-full bg-[#252525] border border-white/10 p-3.5 rounded-xl focus:border-primary outline-none text-white text-sm appearance-none cursor-pointer"
+                        className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-amber-500 px-3.5 py-3 rounded-xl outline-none text-slate-900 text-sm cursor-pointer"
                       >
                         <option value="regular">Regular</option>
                         <option value="vip">VIP</option>
@@ -2338,11 +2825,11 @@ const TableStatus = ({ user }) => {
                     </div>
                   </div>
                   <div>
-                    <label className="text-[11px] text-text-muted font-bold uppercase tracking-widest mb-2 block">ASSIGN WAITER (optional)</label>
+                    <label className="text-[11px] text-slate-600 font-bold uppercase tracking-wider mb-1.5 block">Assign Waiter (Optional)</label>
                     <select
                       value={editForm.waiter_id}
                       onChange={e => setEditForm(p => ({ ...p, waiter_id: e.target.value }))}
-                      className="w-full bg-[#252525] border border-white/10 p-3.5 rounded-xl focus:border-primary outline-none text-white text-sm appearance-none cursor-pointer"
+                      className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-amber-500 px-3.5 py-3 rounded-xl outline-none text-slate-900 text-sm cursor-pointer"
                     >
                       <option value="">— Unassigned —</option>
                       {waiters.map(c => (
@@ -2352,16 +2839,18 @@ const TableStatus = ({ user }) => {
                   </div>
                 </div>
 
-                <div className="px-6 py-5 space-y-2 border-t border-white/10 shrink-0">
+                <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/70 shrink-0">
                   <div className="grid grid-cols-3 gap-2">
                     <button type="button" onClick={() => setEditTable(null)}
-                      className="py-3 px-1 border border-white/20 rounded-2xl text-[10px] font-black uppercase tracking-wider text-white/70 hover:bg-white/5 transition-all whitespace-nowrap">Cancel</button>
+                      className="py-2.5 px-2 bg-white border border-slate-200 rounded-xl text-[11px] font-bold text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-all whitespace-nowrap">
+                      Cancel
+                    </button>
                     <button type="button" onClick={() => { setQrTable(editTable); setEditTable(null); }}
-                      className="py-3 px-1 border border-primary/40 text-primary hover:bg-primary/10 rounded-2xl text-[10px] font-black uppercase tracking-wide transition-all flex items-center justify-center whitespace-nowrap">
-                      Show QR
+                      className="py-2.5 px-2 bg-amber-50 border border-amber-300 text-amber-800 hover:bg-amber-100 rounded-xl text-[11px] font-extrabold transition-all flex items-center justify-center gap-1 whitespace-nowrap">
+                      <QrCode size={13} /> Show QR
                     </button>
                     <button type="submit" disabled={savingEdit}
-                      className="py-3 px-1 bg-primary hover:bg-primary-hover text-white rounded-2xl text-[10px] font-black uppercase tracking-wide transition-all flex items-center justify-center whitespace-nowrap shadow-lg shadow-primary/20 disabled:opacity-50">
+                      className="py-2.5 px-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white rounded-xl text-[11px] font-extrabold transition-all flex items-center justify-center whitespace-nowrap shadow-md shadow-amber-500/20 disabled:opacity-50 admin-on-solid">
                       {savingEdit ? <Loader size={13} className="animate-spin" /> : 'Save'}
                     </button>
                   </div>
@@ -2372,78 +2861,171 @@ const TableStatus = ({ user }) => {
         )}
       </AnimatePresence>
 
-      {loading ? <div className="flex justify-center py-20"><Loader size={28} className="animate-spin text-primary" /></div> : (
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-          {tables.map(t => {
+      {/* ── Responsive Pure White Table Floor Grid ── */}
+      {loading ? (
+        <div className="flex flex-col items-center justify-center py-20 bg-white rounded-3xl border border-slate-200 shadow-sm gap-3">
+          <Loader size={28} className="animate-spin text-amber-500" />
+          <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Loading dining floor…</p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+          {filteredTables.map(t => {
             const cfg = tableConfig[t.status] || tableConfig.available;
             const isUpdating = updating === t._id;
             const tableRes = reservations.find(r =>
               String(r.table_assigned) === String(t.table_number) ||
               String(r.table_assigned) === t.label
             );
+            const displayName = getDisplayLabel(t);
+
             return (
-              <div key={t._id} className={`rounded-2xl border p-4 ${cfg.bg} relative overflow-hidden`}>
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <p className="text-xl font-black text-white min-w-0 truncate">{
-                    (() => {
-                      const lbl = t.label || String(t.table_number || '');
-                      const n = parseInt(lbl);
-                      return (!isNaN(n) && String(n) === lbl.trim()) ? `Table ${n}` : (lbl || `T${t.table_number}`);
-                    })()
-                  }</p>
-                  {isUpdating && <Loader size={14} className="animate-spin text-primary" />}
-                  <div className="flex items-center gap-1 shrink-0">
-                    {/* Table QR is always available — view, download or print it */}
-                    <TableQRThumb table={t} onOpen={() => setQrTable(t)} />
-                    <button onClick={() => openEdit(t)} title="Edit table"
-                      className="w-6 h-6 rounded-lg bg-white/10 hover:bg-primary text-white/60 hover:text-white flex items-center justify-center transition-all">
-                      <Edit2 size={12} />
-                    </button>
+              <div
+                key={t._id}
+                className="admin-card admin-card-hover rounded-2xl overflow-hidden flex flex-col relative"
+              >
+                {/* Top Status Color Bar */}
+                <div className={`h-1.5 w-full ${cfg.accentBar}`} />
+
+                <div className="p-4 sm:p-5 flex-1 flex flex-col gap-3.5">
+                  {/* Card Header: Name + Capacity + QR & Edit Actions */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="text-lg font-extrabold text-slate-900 truncate leading-tight">
+                          {displayName}
+                        </h3>
+                        {t.type === 'vip' && (
+                          <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase bg-amber-100 text-amber-800 border border-amber-200">
+                            VIP
+                          </span>
+                        )}
+                        {t.type === 'outdoor' && (
+                          <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase bg-teal-50 text-teal-700 border border-teal-200">
+                            Outdoor
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-3 mt-1 text-xs text-slate-500 font-medium">
+                        {t.capacity && (
+                          <span className="inline-flex items-center gap-1">
+                            <Users size={12} className="text-slate-400" /> {t.capacity} seats
+                          </span>
+                        )}
+                        {isUpdating && (
+                          <span className="inline-flex items-center gap-1 text-amber-600 font-bold text-[11px]">
+                            <Loader size={12} className="animate-spin" /> Saving…
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <TableQRThumb table={t} onOpen={() => setQrTable(t)} />
+                      <button
+                        type="button"
+                        onClick={() => openEdit(t)}
+                        title="Edit table"
+                        className="w-9 h-9 rounded-xl bg-slate-50 border border-slate-200 hover:bg-amber-50 hover:border-amber-300 text-slate-500 hover:text-amber-700 flex items-center justify-center transition-all"
+                      >
+                        <Edit2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Status Pill & Assigned Waiter Row */}
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className={`inline-flex items-center gap-1.5 text-[11px] font-extrabold px-2.5 py-1 rounded-full border ${cfg.badge}`}>
+                      <span className={`w-2 h-2 rounded-full ${cfg.dot} ${t.status === 'available' || t.status === 'occupied' ? 'animate-pulse' : ''}`} />
+                      {cfg.label}
+                    </span>
+
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200/80 text-slate-600 max-w-[140px] truncate">
+                      <UserCheck size={12} className={t.waiter_id ? 'text-amber-600 shrink-0' : 'text-slate-400 shrink-0'} />
+                      <span className="truncate">{t.waiter_id?.name || 'Unassigned'}</span>
+                    </span>
+                  </div>
+
+                  {/* Confirmed Reservation Callout */}
+                  {tableRes && (
+                    <div className="bg-amber-50/90 border border-amber-200 rounded-xl p-3 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-amber-800 uppercase tracking-wider">
+                          <Calendar size={11} /> Reserved
+                        </span>
+                        <span className="text-[10px] font-bold text-amber-700 bg-white px-2 py-0.5 rounded-full border border-amber-200">
+                          {tableRes.guests} guests
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-900 font-bold truncate">{tableRes.customer_name}</p>
+                      <p className="text-[11px] text-amber-800/80 font-medium inline-flex items-center gap-1">
+                        <Clock size={11} />
+                        {tableRes.date ? new Date(tableRes.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : ''}
+                        {tableRes.time ? ` · ${tableRes.time}` : ''}
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Quick One-Tap Status Switcher (Responsive 2x2 Grid) */}
+                  <div className="mt-auto pt-3 border-t border-slate-100">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Quick Status</p>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {allStatuses.map(s => {
+                        const sCfg = tableConfig[s];
+                        const isCurrent = t.status === s;
+                        return (
+                          <button
+                            key={s}
+                            type="button"
+                            disabled={isUpdating || isCurrent}
+                            onClick={() => handleStatusChange(t._id, s)}
+                            className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl border text-[11px] font-bold transition-all disabled:cursor-default ${
+                              isCurrent
+                                ? sCfg.activeBtn
+                                : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-white hover:border-slate-300 hover:text-slate-900'
+                            }`}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full ${isCurrent ? 'bg-white' : sCfg.dot}`} />
+                            <span className="truncate">{sCfg.shortLabel}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
-                {t.capacity && <p className="text-[10px] text-text-muted mb-2">{t.capacity} seats</p>}
-                <span className={`text-[9px] font-black px-2 py-1 rounded-full uppercase mb-2 inline-block ${cfg.badge}`}>
-                  {t.status.replace('_', ' ')}
-                </span>
-                {t.type === 'vip' && (
-                  <span className="ml-1 text-[9px] font-black px-2 py-1 rounded-full uppercase bg-amber-500/20 text-amber-400">VIP</span>
-                )}
-                {tableRes && (
-                  <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-xl p-2 mb-2">
-                    <p className="text-[9px] font-black text-yellow-400 uppercase tracking-widest mb-0.5">📅 Reserved</p>
-                    <p className="text-[9px] text-yellow-300 font-bold truncate">{tableRes.customer_name}</p>
-                    <p className="text-[9px] text-yellow-300/70">
-                      {tableRes.date ? new Date(tableRes.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : ''}
-                      {tableRes.time ? ` @ ${tableRes.time}` : ''}
-                    </p>
-                    <p className="text-[9px] text-yellow-300/60">{tableRes.guests} guests</p>
-                  </div>
-                )}
-                {t.waiter_id && (
-                  <p className="text-[9px] text-text-muted mb-1 truncate">👤 {t.waiter_id.name || 'Waiter'}</p>
-                )}
-                <select
-                  value={t.status}
-                  onChange={e => handleStatusChange(t._id, e.target.value)}
-                  disabled={isUpdating}
-                  className="w-full mt-1 bg-black/40 border border-white/10 text-white text-[10px] font-bold rounded-lg px-2 py-1.5 outline-none focus:border-primary cursor-pointer uppercase tracking-widest"
-                >
-                  {allStatuses.map(s => (
-                    <option key={s} value={s}>{s.replace('_', ' ').toUpperCase()}</option>
-                  ))}
-                </select>
               </div>
             );
           })}
-          {tables.length === 0 && (
-            <div className="col-span-full py-20 text-center text-text-muted">
-              <LayoutDashboard size={40} className="mx-auto mb-3 opacity-20" />
-              <p className="font-bold text-sm uppercase tracking-widest">No tables configured</p>
-              {canAddTable && (
-                <button onClick={() => setShowAddTable(true)} className="mt-4 px-5 py-2.5 bg-primary text-white rounded-xl text-xs font-black uppercase tracking-widest hover:bg-primary-hover transition-all">
+
+          {filteredTables.length === 0 && (
+            <div className="col-span-full py-16 px-6 text-center bg-white rounded-3xl border border-dashed border-slate-300">
+              <div className="w-14 h-14 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center mx-auto mb-3 text-slate-400">
+                <LayoutDashboard size={26} />
+              </div>
+              <p className="font-extrabold text-sm text-slate-800">
+                {tables.length === 0 ? 'No tables configured yet' : 'No tables match your current filters'}
+              </p>
+              <p className="text-xs text-slate-500 mt-1">
+                {tables.length === 0
+                  ? 'Add your first dining table to start tracking live floor status and QR ordering.'
+                  : 'Try clearing the search query or switching status and type filters.'}
+              </p>
+              {tables.length === 0 && canAddTable ? (
+                <button
+                  type="button"
+                  onClick={openAddTable}
+                  className="mt-4 px-5 py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 text-white rounded-xl text-xs font-extrabold uppercase tracking-wider hover:from-amber-600 hover:to-orange-600 shadow-md shadow-amber-500/20 transition-all admin-on-solid"
+                >
                   Add First Table
                 </button>
-              )}
+              ) : tables.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => { setStatusFilter('all'); setTypeFilter('all'); setSearchQuery(''); }}
+                  className="mt-4 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all"
+                >
+                  Reset Filters
+                </button>
+              ) : null}
             </div>
           )}
         </div>
@@ -2569,115 +3151,124 @@ const ReservationsPanel = () => {
     catch (err) { flash(err.message, 'error'); }
   };
 
-  const STATUS_COLORS = {
-    confirmed: 'text-green-400', pending: 'text-yellow-400',
-    cancelled:  'text-red-400',  completed: 'text-text-muted',
+  // One map drives both the count tiles and the row pill, so a status can never
+  // drift between the filter and the list. Both sites are plain JSX, so the
+  // badge is a token-backed .gl-badge modifier.
+  const RES_STATUS = {
+    pending:   { label: 'Pending',   badge: 'gl-badge--warning', ink: '#b45309', soft: 'var(--gl-warning-soft)', line: 'rgba(217, 119, 6, 0.26)' },
+    confirmed: { label: 'Confirmed', badge: 'gl-badge--success', ink: '#15803d', soft: 'var(--gl-success-soft)', line: 'rgba(22, 163, 74, 0.24)' },
+    completed: { label: 'Completed', badge: 'gl-badge--neutral', ink: 'var(--gl-ink-muted)', soft: 'var(--gl-surface-sunken)', line: 'var(--gl-line)' },
+    cancelled: { label: 'Cancelled', badge: 'gl-badge--error',   ink: '#b91c1c', soft: 'var(--gl-error-soft)', line: 'rgba(220, 38, 38, 0.24)' },
   };
-  const STATUS_BG = {
-    pending:   'bg-yellow-500/10 text-yellow-400 border-yellow-500/20',
-    confirmed: 'bg-green-500/10 text-green-400 border-green-500/20',
-    completed: 'bg-white/5 text-text-muted border-white/10',
-    cancelled: 'bg-red-500/10 text-red-400 border-red-500/20',
-  };
+  const RES_STATUS_KEYS = ['pending', 'confirmed', 'completed', 'cancelled'];
 
   const counts = { pending: 0, confirmed: 0, completed: 0, cancelled: 0 };
   reservations.forEach(r => { if (counts[r.status] !== undefined) counts[r.status]++; });
   const filtered = filterStatus === 'all' ? reservations : reservations.filter(r => r.status === filterStatus);
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between flex-wrap gap-3">
+    <div className="space-y-5">
+      <div className="gl-section-head" style={{ marginBottom: 0 }}>
         <div>
-          <h2 className="text-2xl md:text-3xl font-black text-white flex items-center gap-3">
-            <Calendar size={28} className="text-primary" />Reservations
-            {reservations.filter(r => r.status === 'pending').length > 0 && (
-              <span className="bg-yellow-500 text-black text-xs px-2.5 py-1 rounded-full font-black animate-pulse">
-                +{reservations.filter(r => r.status === 'pending').length} pending
-              </span>
-            )}
-          </h2>
-          <p className="text-text-muted text-sm mt-1">{reservations.length} total reservations</p>
+          <span className="gl-eyebrow">Front of house</span>
+          <h2 className="gl-h2" style={{ marginTop: 2 }}>Reservations</h2>
+          <p className="gl-muted">
+            {reservations.length} total · {counts.pending} awaiting confirmation
+          </p>
         </div>
-        <div className="flex items-center gap-2">
-          <button onClick={refresh} disabled={refreshing}
-            className="flex items-center gap-2 px-4 py-2 bg-white/5 border border-white/10 rounded-xl text-xs font-bold text-text-muted hover:text-white hover:bg-white/10 transition-all">
+        <div className="gl-row" style={{ gap: 8 }}>
+          <button onClick={refresh} disabled={refreshing} className="gl-btn gl-btn-secondary gl-btn-sm">
             <RefreshCw size={13} className={refreshing ? 'animate-spin' : ''} /> Refresh
           </button>
-          <button onClick={() => setShowForm(s => !s)}
-            className="flex items-center gap-2 px-5 py-3 bg-primary text-white rounded-xl text-xs font-black uppercase tracking-widest hover:bg-primary-hover transition-all">
-            <Plus size={14} /> New Reservation
+          <button onClick={() => setShowForm(s => !s)} className="gl-btn gl-btn-primary gl-btn-sm">
+            <Plus size={14} /> {showForm ? 'Close form' : 'New reservation'}
           </button>
         </div>
       </div>
 
       <AnimatePresence>{msg.text && <Flash msg={msg} />}</AnimatePresence>
 
-      {/* Status group tabs with counts */}
+      {/* Count tiles double as the status filter */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 md:gap-3">
-        {(['pending','confirmed','completed','cancelled']).map(s => (
-          <button key={s} onClick={() => setFilterStatus(filterStatus === s ? 'all' : s)}
-            className={`rounded-2xl border p-4 text-center transition-all ${filterStatus === s ? 'ring-2 ring-primary' : ''} ${STATUS_BG[s]}`}>
-            <p className="text-2xl font-black">{counts[s]}</p>
-            <p className="text-[10px] uppercase font-bold tracking-widest mt-1 capitalize">{s}</p>
-          </button>
-        ))}
+        {RES_STATUS_KEYS.map(s => {
+          const meta = RES_STATUS[s];
+          const active = filterStatus === s;
+          return (
+            <button key={s} type="button" onClick={() => setFilterStatus(active ? 'all' : s)}
+              aria-pressed={active}
+              className="text-center transition-all"
+              style={{
+                padding: '14px 10px',
+                cursor: 'pointer',
+                borderRadius: 'var(--gl-r-md)',
+                border: `1px solid ${active ? meta.line : 'var(--gl-line)'}`,
+                background: active ? meta.soft : 'var(--gl-surface)',
+                boxShadow: active ? 'var(--gl-shadow-2)' : 'var(--gl-shadow-1)',
+              }}>
+              <p style={{ fontSize: 24, fontWeight: 800, lineHeight: 1, color: meta.ink, fontVariantNumeric: 'tabular-nums' }}>{counts[s]}</p>
+              <p className="gl-eyebrow" style={{ marginTop: 5, color: meta.ink }}>{meta.label}</p>
+            </button>
+          );
+        })}
       </div>
 
       {/* New Reservation Form */}
       <AnimatePresence>
         {showForm && (
           <motion.div initial={{ opacity: 0, y: -16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -16 }}
-            className="bg-secondary/40 rounded-3xl border border-primary/30 p-4 md:p-8">
-            <h3 className="text-lg font-bold mb-6 text-white flex items-center gap-2"><Calendar size={18} className="text-primary" /> New Reservation</h3>
+            className="gl-panel" style={{ padding: 20 }}>
+            <div className="gl-panel-head">
+              <div>
+                <p className="gl-eyebrow">New booking</p>
+                <h3 className="gl-h3" style={{ marginTop: 2 }}>Reservation details</h3>
+              </div>
+            </div>
             <form onSubmit={handleSubmit} className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-              <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Full Name *</label>
-                <div className="relative">
-                  <User size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
-                  <input required value={form.customer_name} onChange={sf('customer_name')} placeholder="Customer name"
-                    className="w-full bg-bg-main border border-white/10 pl-9 pr-3 py-3 rounded-xl focus:border-primary outline-none text-white text-sm" />
+              <div className="gl-field">
+                <label className="gl-label" htmlFor="res-name">Full name *</label>
+                <div style={{ position: 'relative' }}>
+                  <User size={14} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--gl-ink-faint)', pointerEvents: 'none' }} />
+                  <input id="res-name" required value={form.customer_name} onChange={sf('customer_name')} placeholder="Customer name"
+                    className="gl-input" style={{ paddingLeft: 34 }} />
                 </div>
               </div>
-              <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Email</label>
-                <div className="relative">
-                  <Mail size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
-                  <input type="email" value={form.email} onChange={sf('email')} placeholder="customer@email.com"
-                    className="w-full bg-bg-main border border-white/10 pl-9 pr-3 py-3 rounded-xl focus:border-primary outline-none text-white text-sm" />
+              <div className="gl-field">
+                <label className="gl-label" htmlFor="res-email">Email</label>
+                <div style={{ position: 'relative' }}>
+                  <Mail size={14} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--gl-ink-faint)', pointerEvents: 'none' }} />
+                  <input id="res-email" type="email" value={form.email} onChange={sf('email')} placeholder="customer@email.com"
+                    className="gl-input" style={{ paddingLeft: 34 }} />
                 </div>
               </div>
-              <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Phone</label>
-                <div className="relative">
-                  <Phone size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
-                  <input type="tel" value={form.phone} onChange={sf('phone')} placeholder="+1 555 000 0000"
-                    className="w-full bg-bg-main border border-white/10 pl-9 pr-3 py-3 rounded-xl focus:border-primary outline-none text-white text-sm" />
+              <div className="gl-field">
+                <label className="gl-label" htmlFor="res-phone">Phone</label>
+                <div style={{ position: 'relative' }}>
+                  <Phone size={14} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--gl-ink-faint)', pointerEvents: 'none' }} />
+                  <input id="res-phone" type="tel" value={form.phone} onChange={sf('phone')} placeholder="+91 98765 43210"
+                    className="gl-input" style={{ paddingLeft: 34 }} />
                 </div>
               </div>
-              <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Date *</label>
-                <input type="date" required value={form.date} style={{ colorScheme: "dark" }} onChange={sf('date')} min={new Date().toISOString().split('T')[0]}
-                  className="w-full bg-bg-main border border-white/20 p-3 rounded-xl focus:border-primary outline-none text-white text-sm" />
+              <div className="gl-field">
+                <label className="gl-label" htmlFor="res-date">Date *</label>
+                <input id="res-date" type="date" required value={form.date} onChange={sf('date')} min={new Date().toISOString().split('T')[0]}
+                  className="gl-input" />
               </div>
-              <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Time *</label>
-                <select required value={form.time} onChange={sf('time')}
-                  className="w-full bg-bg-main border border-white/10 p-3 rounded-xl focus:border-primary outline-none text-white text-sm">
+              <div className="gl-field">
+                <label className="gl-label" htmlFor="res-time">Time *</label>
+                <select id="res-time" required value={form.time} onChange={sf('time')} className="gl-select">
                   <option value="">Select time</option>
                   {RESERVATION_TIMES.map(t => <option key={t} value={t}>{t}</option>)}
                 </select>
               </div>
-              <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Guests *</label>
-                <select required value={form.guests} onChange={sf('guests')}
-                  className="w-full bg-bg-main border border-white/10 p-3 rounded-xl focus:border-primary outline-none text-white text-sm">
+              <div className="gl-field">
+                <label className="gl-label" htmlFor="res-guests">Guests *</label>
+                <select id="res-guests" required value={form.guests} onChange={sf('guests')} className="gl-select">
                   {[1,2,3,4,5,6,7,8,9,10,12,15,20].map(n => <option key={n} value={n}>{n} {n === 1 ? 'Guest' : 'Guests'}</option>)}
                 </select>
               </div>
-              <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Assign Table (optional)</label>
-                <select value={form.table_assigned} onChange={sf('table_assigned')}
-                  className="w-full bg-bg-main border border-white/10 p-3 rounded-xl focus:border-primary outline-none text-white text-sm appearance-none cursor-pointer">
+              <div className="gl-field">
+                <label className="gl-label" htmlFor="res-table">Assign table (optional)</label>
+                <select id="res-table" value={form.table_assigned} onChange={sf('table_assigned')} className="gl-select">
                   <option value="">— No table yet —</option>
                   {allTables.map(t => {
                     const lbl = getTableLabel(t);
@@ -2690,69 +3281,84 @@ const ReservationsPanel = () => {
                   })}
                 </select>
               </div>
-              <div className="md:col-span-2">
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Special Requests</label>
-                <textarea value={form.notes} onChange={sf('notes')} rows={2}
+              <div className="gl-field md:col-span-2">
+                <label className="gl-label" htmlFor="res-notes">Special requests</label>
+                <textarea id="res-notes" value={form.notes} onChange={sf('notes')} rows={2}
                   placeholder="Dietary preferences, special occasions, seating preference…"
-                  className="w-full bg-bg-main border border-white/10 p-3 rounded-xl focus:border-primary outline-none text-white text-sm resize-none" />
+                  className="gl-textarea" style={{ minHeight: 76 }} />
               </div>
-              <div className="md:col-span-full flex gap-3">
-                <button type="submit" className="px-8 py-3 bg-primary text-white rounded-xl text-xs font-black uppercase tracking-widest hover:bg-primary-hover">Save Reservation</button>
-                <button type="button" onClick={() => setShowForm(false)} className="px-8 py-3 border border-white/20 rounded-xl text-xs font-black uppercase tracking-widest hover:bg-white/5">Cancel</button>
+              <div className="md:col-span-full gl-row" style={{ gap: 10 }}>
+                <button type="submit" className="gl-btn gl-btn-primary">Save reservation</button>
+                <button type="button" onClick={() => setShowForm(false)} className="gl-btn gl-btn-ghost">Cancel</button>
               </div>
             </form>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {loading ? <div className="flex justify-center py-20"><Loader size={28} className="animate-spin text-primary" /></div> : (
-        <div className="bg-secondary/40 rounded-3xl border border-white/5 overflow-hidden">
-          <div className="divide-y divide-white/5">
-            {filtered.length === 0 && (
-              <div className="py-20 text-center text-text-muted">
-                <Calendar size={40} className="mx-auto mb-3 opacity-20" />
-                <p className="font-bold text-sm uppercase tracking-widest">No {filterStatus !== 'all' ? filterStatus : ''} reservations</p>
-              </div>
-            )}
-            {filtered.map(r => (
-              <React.Fragment key={r._id}>
-                <div className="flex items-center px-6 py-4 hover:bg-white/3 group flex-wrap gap-2">
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-bold text-white">{r.customer_name}</p>
-                    <p className="text-xs text-text-muted">{r.phone || '—'} · {r.guests} guests{fmtTable(r.table_assigned) ? ` · ${fmtTable(r.table_assigned)}` : ''}</p>
-                    {r.email && <p className="text-[10px] text-text-muted/70">{r.email}</p>}
+      {loading ? (
+        <div className="space-y-3">
+          {[0, 1, 2].map(i => <div key={i} className="gl-skeleton" style={{ height: 78, borderRadius: 'var(--gl-r-md)' }} />)}
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="gl-empty">
+          <Calendar size={30} style={{ color: 'var(--gl-ink-faint)' }} />
+          <p className="gl-empty__title">
+            No {filterStatus !== 'all' ? RES_STATUS[filterStatus].label.toLowerCase() : ''} reservations
+          </p>
+          <p className="gl-muted">New bookings appear here as soon as a guest reserves a table.</p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {filtered.map(r => {
+            const meta = RES_STATUS[r.status] || RES_STATUS.completed;
+            return (
+              <div key={r._id} className="gl-card" style={{ padding: 0, overflow: 'hidden' }}>
+                <div className="gl-row" style={{ padding: '14px 18px', gap: 12 }}>
+                  <div style={{ flex: '1 1 200px', minWidth: 0 }}>
+                    <p style={{ fontSize: 14, fontWeight: 700, color: 'var(--gl-ink-strong)' }}>{r.customer_name}</p>
+                    <p className="gl-muted" style={{ fontSize: 12, marginTop: 2 }}>
+                      {r.phone || '—'} · {r.guests} {Number(r.guests) === 1 ? 'guest' : 'guests'}
+                      {fmtTable(r.table_assigned) ? ` · ${fmtTable(r.table_assigned)}` : ''}
+                    </p>
+                    {r.email && <p className="gl-mono" style={{ fontSize: 11, marginTop: 2 }}>{r.email}</p>}
                   </div>
-                  <div className="flex items-center gap-3 text-xs text-text-muted">
-                    <span>{r.date ? new Date(r.date).toLocaleDateString() : '—'} {r.time}</span>
-                    <span className={`font-black uppercase px-2 py-0.5 rounded-full text-[10px] border ${STATUS_BG[r.status] || ''}`}>{r.status}</span>
+                  <div className="gl-row" style={{ gap: 10 }}>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--gl-ink-muted)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                      {r.date ? new Date(r.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}{r.time ? ` · ${r.time}` : ''}
+                    </span>
+                    <span className={`gl-badge ${meta.badge}`} style={{ textTransform: 'uppercase' }}>{meta.label}</span>
                   </div>
-                  <div className="flex items-center gap-2 ml-2">
+                  <div className="gl-row" style={{ gap: 6 }}>
                     {r.status === 'pending' && (
                       <button onClick={() => setConfirmingId(confirmingId === r._id ? null : r._id)}
-                        className="px-3 py-1.5 bg-green-500/20 text-green-400 text-[10px] font-black rounded-lg hover:bg-green-500 hover:text-white transition-all">
-                        ✉ Confirm & Email
+                        aria-expanded={confirmingId === r._id}
+                        className="gl-btn gl-btn-sm" style={{ background: 'var(--gl-success-soft)', color: '#15803d', borderColor: 'rgba(22, 163, 74, 0.26)' }}>
+                        Confirm &amp; email
                       </button>
                     )}
                     {r.status === 'confirmed' && (
                       <button onClick={() => markComplete(r._id)}
-                        className="px-3 py-1.5 bg-blue-500/10 text-blue-400 text-[10px] font-black rounded-lg hover:bg-blue-500 hover:text-white transition-all">
-                        ✓ Complete
+                        className="gl-btn gl-btn-sm" style={{ background: 'var(--gl-info-soft)', color: '#1d4ed8', borderColor: 'rgba(37, 99, 235, 0.24)' }}>
+                        Mark complete
                       </button>
                     )}
                     {r.status !== 'cancelled' && r.status !== 'completed' && (
                       <button onClick={() => setResDelConfirm({ id: r._id, name: r.customer_name, action: 'cancel' })}
-                        className="px-3 py-1.5 bg-red-500/10 text-red-400 text-[10px] font-black rounded-lg hover:bg-red-500 hover:text-white transition-all">✕ Cancel</button>
+                        className="gl-btn gl-btn-sm gl-btn-ghost" style={{ color: '#b91c1c' }}>
+                        Cancel booking
+                      </button>
                     )}
                   </div>
                 </div>
                 {confirmingId === r._id && (
-                  <div className="border-b border-primary/20 bg-primary/5 px-6 py-4 space-y-3">
-                    <p className="text-xs font-black uppercase tracking-widest text-primary">✉ Confirm & Send Email to Customer</p>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1 block">Assign Table</label>
-                        <select value={tableAssign} onChange={e => setTableAssign(e.target.value)}
-                          className={`w-full bg-bg-main border p-2.5 rounded-xl outline-none text-white text-sm appearance-none cursor-pointer ${tableConflicts.length > 0 ? 'border-red-500/60 focus:border-red-500' : 'border-white/10 focus:border-primary'}`}>
+                  <div style={{ borderTop: '1px solid var(--gl-line)', background: 'var(--gl-surface-subtle)', padding: '16px 18px' }}>
+                    <p className="gl-eyebrow">Confirm &amp; send email</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" style={{ marginTop: 10 }}>
+                      <div className="gl-field">
+                        <label className="gl-label" htmlFor={`res-ctable-${r._id}`}>Assign table</label>
+                        <select id={`res-ctable-${r._id}`} value={tableAssign} onChange={e => setTableAssign(e.target.value)}
+                          className={`gl-select${tableConflicts.length > 0 ? ' is-invalid' : ''}`}>
                           <option value="">— Select a table —</option>
                           {allTables.map(t => {
                             const lbl = getTableLabel(t);
@@ -2764,43 +3370,46 @@ const ReservationsPanel = () => {
                             );
                           })}
                         </select>
-                        {/* Conflict warning */}
-                        {checkingConflict && <p className="text-[10px] text-text-muted mt-1">Checking availability…</p>}
+                        {checkingConflict && <p className="gl-help">Checking availability…</p>}
                         {!checkingConflict && tableConflicts.length > 0 && (
-                          <div className="mt-2 bg-red-500/10 border border-red-500/30 rounded-xl p-3 space-y-1">
-                            <p className="text-[10px] text-red-400 font-black uppercase tracking-widest">⚠ Table Conflict — Within 30 Minutes</p>
+                          <div style={{ marginTop: 8, background: 'var(--gl-error-soft)', border: '1px solid rgba(220, 38, 38, 0.24)', borderRadius: 'var(--gl-r-sm)', padding: '10px 12px' }}>
+                            <p style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#b91c1c' }}>
+                              Table conflict — within 30 minutes
+                            </p>
                             {tableConflicts.map(con => (
-                              <p key={con._id} className="text-[10px] text-red-300">
+                              <p key={con._id} style={{ fontSize: 11, color: '#b91c1c', marginTop: 4 }}>
                                 {con.customer_name} is booked at <strong>{con.time}</strong> ({con.status})
                               </p>
                             ))}
-                            <p className="text-[10px] text-red-400/70">Choose a different table or a time at least 30 min apart.</p>
+                            <p style={{ fontSize: 11, color: 'var(--gl-ink-muted)', marginTop: 4 }}>
+                              Choose a different table, or a time at least 30 minutes apart.
+                            </p>
                           </div>
                         )}
                         {!checkingConflict && tableAssign.trim() && tableConflicts.length === 0 && (
-                          <p className="text-[10px] text-green-400 font-bold mt-1">✓ Table available at this time</p>
+                          <p className="gl-help" style={{ color: '#15803d', fontWeight: 700 }}>Table available at this time</p>
                         )}
                       </div>
-                      <div>
-                        <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1 block">Message to Customer (optional)</label>
-                        <textarea value={quotationMsg} onChange={e => setQuotationMsg(e.target.value)} rows={2}
+                      <div className="gl-field">
+                        <label className="gl-label" htmlFor={`res-cmsg-${r._id}`}>Message to customer (optional)</label>
+                        <textarea id={`res-cmsg-${r._id}`} value={quotationMsg} onChange={e => setQuotationMsg(e.target.value)} rows={2}
                           placeholder="Add a personal note for the confirmation email…"
-                          className="w-full bg-bg-main border border-white/10 p-2.5 rounded-xl focus:border-primary outline-none text-white text-sm resize-none" />
+                          className="gl-textarea" style={{ minHeight: 76 }} />
                       </div>
                     </div>
-                    <div className="flex gap-2">
+                    <div className="gl-row" style={{ gap: 8, marginTop: 12 }}>
                       <button onClick={() => handleConfirm(r._id)} disabled={tableConflicts.length > 0 || checkingConflict}
-                        className="px-5 py-2 bg-green-500 text-white text-xs font-black rounded-xl hover:bg-green-600 disabled:opacity-40 disabled:cursor-not-allowed transition-all">
-                        {checkingConflict ? 'Checking…' : '✓ Confirm & Send Email'}
+                        className="gl-btn gl-btn-primary gl-btn-sm">
+                        {checkingConflict ? 'Checking…' : 'Confirm & send email'}
                       </button>
                       <button onClick={() => { setConfirmingId(null); setQuotationMsg(''); setTableAssign(''); setTableConflicts([]); }}
-                        className="px-5 py-2 border border-white/20 text-text-muted text-xs font-black rounded-xl hover:bg-white/5 transition-all">Cancel</button>
+                        className="gl-btn gl-btn-ghost gl-btn-sm">Cancel</button>
                     </div>
                   </div>
                 )}
-              </React.Fragment>
-            ))}
-          </div>
+              </div>
+            );
+          })}
         </div>
       )}
       <ConfirmDialog
@@ -2914,189 +3523,219 @@ const FeedbackBox = ({ userRole = 'owner' }) => {
     return d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
   };
 
-  const starColor = (n) => n >= 4 ? 'text-green-400' : n >= 3 ? 'text-yellow-400' : 'text-red-400';
+  // Rating ink is a hex because the stars are plain text coloured inline.
+  const starInk = (n) => n >= 4 ? '#15803d' : n >= 3 ? '#b45309' : '#b91c1c';
 
   // Reply label — backend provides _role_label based on caller's role
   const getReplyLabel = (f) => {
     if (f._role_label === 'Manager Reply') {
-      return { label: 'Manager Reply', color: 'text-blue-400', border: 'border-blue-500/20', bg: 'bg-blue-500/5' };
+      return { label: 'Manager reply', ink: '#1d4ed8', soft: 'var(--gl-info-soft)', line: 'rgba(37, 99, 235, 0.24)' };
     }
-    return { label: 'Owner Reply', color: 'text-green-400', border: 'border-green-500/20', bg: 'bg-green-500/5' };
+    return { label: 'Owner reply', ink: '#15803d', soft: 'var(--gl-success-soft)', line: 'rgba(22, 163, 74, 0.24)' };
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between flex-wrap gap-4">
+    <div className="space-y-4">
+      <div className="gl-section-head" style={{ marginBottom: 0 }}>
         <div>
-          <h2 className="text-2xl md:text-3xl font-black text-white flex items-center gap-3">
-            <MessageSquare size={28} className="text-primary" />Feedback Box
-            {unread > 0 && <span className="bg-red-500 text-white text-xs px-2 py-1 rounded-full font-black">{unread}</span>}
-            <span className={`text-[10px] font-black px-2.5 py-1 rounded-full uppercase border ${userRole === 'owner' ? 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20' : 'bg-blue-500/10 text-blue-400 border-blue-500/20'}`}>
-              {userRole === 'owner' ? '👑 Owner View — All Feedback' : '🧑‍💼 Manager View — Unread & Pending'}
+          <span className="gl-eyebrow">Guest voice</span>
+          <div className="gl-row" style={{ gap: 8, marginTop: 2 }}>
+            <h2 className="gl-h2">Feedback box</h2>
+            {unread > 0 && <span className="gl-badge gl-badge--error">{unread} unread</span>}
+            <span className={`gl-badge ${userRole === 'owner' ? 'gl-badge--warning' : 'gl-badge--info'}`}>
+              {userRole === 'owner' ? 'Owner view' : 'Manager view'}
             </span>
-          </h2>
-          <p className="text-text-muted text-sm mt-1">{feedback.length} total · {unread} unread</p>
+          </div>
+          <p className="gl-muted" style={{ marginTop: 2 }}>
+            {feedback.length} total · {unread} unread · {userRole === 'owner' ? 'all feedback visible' : 'unread and pending only'}
+          </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="gl-row" style={{ gap: 8 }}>
           {unread > 0 && (
-            <button onClick={markAllRead} className="px-5 py-2 bg-primary/10 border border-primary/30 text-primary text-xs font-black rounded-xl uppercase tracking-widest hover:bg-primary hover:text-white transition-all">
-              Mark All Read
-            </button>
+            <button onClick={markAllRead} className="gl-btn gl-btn-primary gl-btn-sm">Mark all read</button>
           )}
-          <button onClick={refresh} disabled={refreshing} className="flex items-center gap-2 px-4 py-2 bg-white/5 border border-white/10 rounded-xl text-xs font-bold text-text-muted hover:text-white hover:bg-white/10 transition-all">
+          <button onClick={refresh} disabled={refreshing} className="gl-btn gl-btn-secondary gl-btn-sm">
             <RefreshCw size={13} className={refreshing ? 'animate-spin' : ''} /> Refresh
           </button>
         </div>
       </div>
 
-      {/* Filters row */}
-      <div className="flex flex-wrap items-center gap-3">
-        {/* Status filter */}
-        <div className="flex gap-2 bg-white/5 p-1.5 rounded-xl border border-white/5">
-          {['all', 'unread'].map(f => (
-            <button key={f} onClick={() => setFilter(f)}
-              className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${filter === f ? 'bg-primary text-white' : 'text-text-muted hover:text-white'}`}>{f}</button>
-          ))}
+      {/* One labelled row per filter — status and category share the same
+          `filter` state, so grouping them stops the two reading as one control. */}
+      <div className="gl-panel" style={{ padding: 16 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div className="gl-row" style={{ gap: 6 }}>
+            <span className="gl-eyebrow" style={{ minWidth: 58 }}>Status</span>
+            {['all', 'unread'].map(f => (
+              <button key={f} onClick={() => setFilter(f)}
+                className={`gl-chip gl-chip--interactive ${filter === f ? 'is-active' : ''}`}
+                style={{ textTransform: 'capitalize' }}>{f}</button>
+            ))}
+          </div>
+          <div className="gl-row" style={{ gap: 6 }}>
+            <span className="gl-eyebrow" style={{ minWidth: 58 }}>Category</span>
+            {[
+              { val: 'all',      label: 'All' },
+              { val: 'general',  label: 'General' },
+              { val: 'food',     label: 'Food' },
+              { val: 'service',  label: 'Service' },
+              { val: 'ambience', label: 'Ambience' },
+              { val: 'delivery', label: 'Delivery' },
+            ].map(({ val, label }) => (
+              <button key={val} onClick={() => setFilter(val)}
+                className={`gl-chip gl-chip--interactive ${filter === val ? 'is-active' : ''}`}>{label}</button>
+            ))}
+          </div>
+          <div className="gl-row" style={{ gap: 6 }}>
+            <span className="gl-eyebrow" style={{ minWidth: 58 }}>Date</span>
+            {[['all', 'All dates'], ['today', 'Today'], ['custom', 'Pick a date']].map(([val, lbl]) => (
+              <button key={val} onClick={() => setDateFilter(val)}
+                className={`gl-chip gl-chip--interactive ${dateFilter === val ? 'is-active' : ''}`}>{lbl}</button>
+            ))}
+            {dateFilter === 'custom' && (
+              <input type="date" aria-label="Filter feedback by date" value={selectedDate}
+                onChange={e => setSelectedDate(e.target.value)} max={todayStr}
+                className="gl-input" style={{ width: 160 }} />
+            )}
+            {dateFilter !== 'all' && (
+              <button onClick={() => { setDateFilter('all'); setSelectedDate(''); }}
+                className="gl-btn gl-btn-ghost gl-btn-sm" style={{ marginLeft: 'auto' }}>
+                {dateFilter === 'today'
+                  ? 'Showing today'
+                  : selectedDate
+                    ? `Showing ${new Date(selectedDate + 'T00:00:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}`
+                    : 'Select a date'}
+                <X size={12} />
+              </button>
+            )}
+          </div>
         </div>
-        {/* Category filter */}
-        <div className="flex gap-1.5 flex-wrap">
-          {[
-            { val: 'all',      label: '🔘 All',          },
-            { val: 'general',  label: '💬 General'       },
-            { val: 'food',     label: '🍛 Food Quality'  },
-            { val: 'service',  label: '⭐ Service'        },
-            { val: 'ambience', label: '✨ Ambience'       },
-            { val: 'delivery', label: '🚗 Delivery'       },
-          ].map(({ val, label }) => (
-            <button key={val}
-              onClick={() => setFilter(val === 'all' ? filter === 'all' ? 'all' : 'all' : val)}
-              className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest border transition-all ${
-                filter === val ? 'bg-primary border-primary text-white' : 'bg-white/5 border-white/10 text-text-muted hover:text-white hover:border-white/30'
-              }`}>{label}</button>
-          ))}
-        </div>
-        {/* Date filter */}
-        <div className="flex gap-2 bg-white/5 p-1.5 rounded-xl border border-white/5">
-          {[['all','All Dates'],['today','Today'],['custom','Pick Date']].map(([val, lbl]) => (
-            <button key={val} onClick={() => setDateFilter(val)}
-              className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-1.5 ${dateFilter === val ? 'bg-primary text-white' : 'text-text-muted hover:text-white'}`}>
-              {val === 'custom' && <Calendar size={10} />}{lbl}
-            </button>
-          ))}
-        </div>
-        {/* Calendar picker for custom date */}
-        {dateFilter === 'custom' && (
-          <input type="date" value={selectedDate} onChange={e => setSelectedDate(e.target.value)}
-            max={todayStr}
-            className="bg-bg-main border border-white/10 text-white text-xs font-bold px-3 py-2 rounded-xl outline-none focus:border-primary transition-all" />
-        )}
-        {/* Active date badge */}
-        {dateFilter !== 'all' && (
-          <span className="text-[10px] text-primary font-black px-3 py-1.5 bg-primary/10 border border-primary/20 rounded-xl flex items-center gap-1.5">
-            <Calendar size={10} />
-            {dateFilter === 'today' ? 'Showing: Today' : selectedDate ? `Showing: ${new Date(selectedDate+'T00:00:00').toLocaleDateString(undefined, {month:'short',day:'numeric',year:'numeric'})}` : 'Select a date'}
-            <button onClick={() => { setDateFilter('all'); setSelectedDate(''); }} className="ml-1 text-text-muted hover:text-white transition-all">✕</button>
-          </span>
-        )}
       </div>
 
-      {replyMsg && <p className="text-xs text-primary font-bold px-3 py-2 bg-primary/10 border border-primary/20 rounded-xl">{replyMsg}</p>}
-      {loading ? <div className="flex justify-center py-20"><Loader size={28} className="animate-spin text-primary" /></div> : (
+      {replyMsg && (
+        <div className="gl-row" style={{ gap: 8, padding: '10px 14px', borderRadius: 'var(--gl-r-sm)', background: 'var(--gl-accent-soft)', border: '1px solid var(--gl-accent-line)' }}>
+          <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--gl-accent-hover)' }}>{replyMsg}</span>
+        </div>
+      )}
+      {loading ? (
+        <div className="space-y-3">
+          {[0, 1, 2].map(i => <div key={i} className="gl-skeleton" style={{ height: 132, borderRadius: 'var(--gl-r-md)' }} />)}
+        </div>
+      ) : sortedDates.length === 0 ? (
+        <div className="gl-empty">
+          <MessageSquare size={30} style={{ color: 'var(--gl-ink-faint)' }} />
+          <p className="gl-empty__title">No feedback found</p>
+          <p className="gl-muted">Try a different status, category or date filter.</p>
+        </div>
+      ) : (
         <div className="space-y-6">
-          {sortedDates.length === 0 && (
-            <div className="py-20 text-center text-text-muted">
-              <MessageSquare size={40} className="mx-auto mb-3 opacity-20" />
-              <p className="font-bold text-sm uppercase tracking-widest">No feedback found</p>
-            </div>
-          )}
           {sortedDates.map(dateKey => (
             <div key={dateKey}>
               {/* Date group header */}
-              <div className="flex items-center gap-3 mb-3">
-                <div className="flex items-center gap-2 px-3 py-1.5 bg-white/5 border border-white/10 rounded-xl">
-                  <Calendar size={11} className="text-primary" />
-                  <span className="text-[11px] font-black text-white uppercase tracking-widest">{formatGroupDate(dateKey)}</span>
-                  <span className="text-[10px] text-text-muted font-bold">· {grouped[dateKey].length} feedback</span>
-                </div>
-                <div className="flex-1 h-px bg-white/5" />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+                <span className="gl-eyebrow">{formatGroupDate(dateKey)}</span>
+                <span className="gl-muted" style={{ fontSize: 11 }}>
+                  · {grouped[dateKey].length} {grouped[dateKey].length === 1 ? 'review' : 'reviews'}
+                </span>
+                <div style={{ flex: 1, height: 1, background: 'var(--gl-line)' }} />
               </div>
               <div className="space-y-3">
                 {grouped[dateKey].map(f => {
                   const replyMeta = getReplyLabel(f);
+                  const author = f.customer_name || f.customer_id?.name || 'Anonymous';
+                  const email = f.customer_email || f.customer_id?.email;
                   return (
-                    <div key={f._id} className={`bg-secondary/40 rounded-2xl border p-5 ${f._role_is_read ? 'border-white/5' : 'border-primary/30 bg-primary/5'}`}>
-                      <div className="flex items-start justify-between mb-3">
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-full bg-white/5 flex items-center justify-center text-text-muted">
+                    <div key={f._id} className="gl-card"
+                      style={{ padding: 16, borderColor: f._role_is_read ? 'var(--gl-line)' : 'var(--gl-accent-line)' }}>
+                      <div className="gl-row" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                        <div className="gl-row" style={{ gap: 10, flex: '1 1 auto' }}>
+                          <span style={{ width: 36, height: 36, borderRadius: 'var(--gl-r-pill)', background: 'var(--gl-surface-sunken)', color: 'var(--gl-ink-muted)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                             <User size={16} />
-                          </div>
-                          <div>
-                            <p className="text-sm font-bold text-white">{f.customer_name || f.customer_id?.name || 'Anonymous'}</p>
-                            <p className="text-[10px] text-text-muted">{f.category} · {new Date(f.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+                          </span>
+                          <div style={{ minWidth: 0 }}>
+                            <p style={{ fontSize: 14, fontWeight: 700, color: 'var(--gl-ink-strong)' }}>{author}</p>
+                            <p className="gl-muted" style={{ fontSize: 11, marginTop: 1, textTransform: 'capitalize' }}>
+                              {f.category || 'general'} · {new Date(f.created_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+                            </p>
                           </div>
                         </div>
-                        <div className="flex items-center gap-3">
-                          <span className={`text-lg font-black ${starColor(f.rating)}`}>{'★'.repeat(f.rating)}{'☆'.repeat(5 - f.rating)}</span>
+                        <div className="gl-row" style={{ gap: 8 }}>
+                          <span style={{ fontSize: 15, fontWeight: 800, letterSpacing: 1, color: starInk(f.rating) }}>
+                            {'★'.repeat(f.rating)}{'☆'.repeat(5 - f.rating)}
+                          </span>
                           {!f._role_is_read && (
-                            <button onClick={() => markRead(f._id)} className="text-[10px] px-3 py-1 bg-primary/20 text-primary border border-primary/30 rounded-lg font-black uppercase hover:bg-primary hover:text-white transition-all">
-                              Mark Read
+                            <button onClick={() => markRead(f._id)}
+                              className="gl-btn gl-btn-sm" style={{ background: 'var(--gl-accent-soft)', color: 'var(--gl-accent-hover)', borderColor: 'var(--gl-accent-line)' }}>
+                              Mark read
                             </button>
                           )}
                           {userRole === 'owner' && (
-                            <button onClick={() => setFbDelConfirm(f._id)} className="p-1.5 text-red-400 hover:bg-red-500/10 rounded-lg transition-all"><Trash2 size={13} /></button>
+                            <button onClick={() => setFbDelConfirm(f._id)} aria-label="Delete feedback"
+                              className="gl-btn gl-btn-sm gl-btn-ghost" style={{ color: '#b91c1c', padding: '0 10px' }}>
+                              <Trash2 size={13} />
+                            </button>
                           )}
                         </div>
                       </div>
-                      {f.mobile_number && (
-                        <p className="text-xs text-text-muted mb-2 flex items-center gap-1">
-                          <Phone size={10} className="text-primary" /> {f.mobile_number}
-                        </p>
-                      )}
-                      {f.message && <p className="text-sm text-white/80 bg-white/5 rounded-xl p-3 mb-2">{f.message}</p>}
-                      {f.suggestion && (
-                        <div className="bg-primary/5 border border-primary/20 rounded-xl p-3">
-                          <p className="text-[10px] text-primary font-black uppercase tracking-widest mb-1">Suggestion</p>
-                          <p className="text-sm text-white/70">{f.suggestion}</p>
+                      {(f.mobile_number || email) && (
+                        <div className="gl-row" style={{ gap: 12, marginTop: 10 }}>
+                          {f.mobile_number && (
+                            <span className="gl-mono" style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                              <Phone size={10} />{f.mobile_number}
+                            </span>
+                          )}
+                          {email && (
+                            <span className="gl-mono" style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0, overflowWrap: 'anywhere' }}>
+                              <Mail size={10} />{email}
+                            </span>
+                          )}
                         </div>
                       )}
-                      {(f.customer_email||f.customer_id?.email) && (
-                        <p className="text-[10px] text-text-muted flex items-center gap-1 mt-2">
-                          <Mail size={9} className="text-primary" />{f.customer_email||f.customer_id?.email}
+                      {f.message && (
+                        <p style={{ marginTop: 10, padding: '10px 12px', fontSize: 13, lineHeight: 1.6, color: 'var(--gl-ink)', background: 'var(--gl-surface-subtle)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-sm)' }}>
+                          {f.message}
                         </p>
+                      )}
+                      {f.suggestion && (
+                        <div style={{ marginTop: 8, padding: '10px 12px', background: 'var(--gl-accent-soft)', border: '1px solid var(--gl-accent-line)', borderRadius: 'var(--gl-r-sm)' }}>
+                          <p className="gl-eyebrow">Suggestion</p>
+                          <p style={{ marginTop: 3, fontSize: 13, lineHeight: 1.6, color: 'var(--gl-ink)' }}>{f.suggestion}</p>
+                        </div>
                       )}
                       {/* Reply display — shows Manager Reply or Owner Reply based on who replied */}
                       {f._role_reply && (
-                        <div className={`mt-2 ${replyMeta.bg} border ${replyMeta.border} rounded-xl p-3`}>
-                          <p className={`text-[9px] ${replyMeta.color} font-black uppercase tracking-widest mb-1 flex items-center gap-1`}>
-                            <Mail size={9} /> {replyMeta.label} {f._role_reply_sent?'· Sent ✓':'· Draft'}
+                        <div style={{ marginTop: 8, padding: '10px 12px', background: replyMeta.soft, border: `1px solid ${replyMeta.line}`, borderRadius: 'var(--gl-r-sm)' }}>
+                          <p style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10, fontWeight: 800, letterSpacing: '0.1em', textTransform: 'uppercase', color: replyMeta.ink }}>
+                            <Mail size={9} /> {replyMeta.label} {f._role_reply_sent ? '· sent' : '· draft'}
                           </p>
-                          <p className="text-xs text-white/70">{f._role_reply}</p>
+                          <p style={{ marginTop: 3, fontSize: 12, lineHeight: 1.6, color: 'var(--gl-ink)' }}>{f._role_reply}</p>
                         </div>
                       )}
-                      {/* Reply button */}
-                      {(f.customer_email||f.customer_id?.email) && (
-                        <div className="mt-3">
-                          {replyingTo===f._id ? (
-                            <div className="bg-white/5 rounded-xl p-3 space-y-2">
-                              <p className="text-[10px] text-text-muted font-bold">
-                                Replying as <span className={userRole === 'manager' ? 'text-blue-400' : 'text-yellow-400'}>{userRole === 'manager' ? '🧑‍💼 Manager' : '👑 Owner'}</span> → {f.customer_email||f.customer_id?.email}
+                      {/* Reply composer */}
+                      {email && (
+                        <div style={{ marginTop: 10 }}>
+                          {replyingTo === f._id ? (
+                            <div style={{ padding: 12, background: 'var(--gl-surface-subtle)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-sm)' }}>
+                              <p className="gl-muted" style={{ fontSize: 11, marginBottom: 6 }}>
+                                Replying as <strong style={{ color: userRole === 'manager' ? '#1d4ed8' : '#b45309' }}>{userRole === 'manager' ? 'Manager' : 'Owner'}</strong> → {email}
                               </p>
-                              <textarea rows={3} value={replyText} onChange={e=>setReplyText(e.target.value)} autoFocus
-                                placeholder="Type your reply — will be emailed to the customer..."
-                                className="w-full bg-bg-main border border-white/10 p-2.5 rounded-xl text-white text-sm outline-none focus:border-primary resize-none" />
-                              <div className="flex gap-2">
-                                <button onClick={()=>handleReply(f._id)} disabled={replySending||!replyText.trim()}
-                                  className="px-4 py-1.5 bg-primary text-white rounded-lg text-xs font-black uppercase flex items-center gap-1.5 disabled:opacity-60">
-                                  <Mail size={11}/>{replySending?'Sending…':'Send Reply'}
+                              <textarea rows={3} value={replyText} onChange={e => setReplyText(e.target.value)} autoFocus
+                                aria-label="Reply message"
+                                placeholder="Type your reply — it will be emailed to the customer…"
+                                className="gl-textarea" />
+                              <div className="gl-row" style={{ gap: 8, marginTop: 8 }}>
+                                <button onClick={() => handleReply(f._id)} disabled={replySending || !replyText.trim()}
+                                  className="gl-btn gl-btn-primary gl-btn-sm">
+                                  <Mail size={11} /> {replySending ? 'Sending…' : 'Send reply'}
                                 </button>
-                                <button onClick={()=>{setReplyingTo(null);setReplyText('');}}
-                                  className="px-4 py-1.5 border border-white/20 rounded-lg text-xs font-black uppercase hover:bg-white/5">Cancel</button>
+                                <button onClick={() => { setReplyingTo(null); setReplyText(''); }}
+                                  className="gl-btn gl-btn-ghost gl-btn-sm">Cancel</button>
                               </div>
                             </div>
                           ) : (
-                            <button onClick={()=>{setReplyingTo(f._id);setReplyText(f._role_reply||'');}}
-                              className="text-[10px] px-3 py-1.5 bg-blue-500/10 text-blue-400 border border-blue-500/20 rounded-lg font-black uppercase hover:bg-blue-500 hover:text-white transition-all flex items-center gap-1.5">
-                              <Mail size={10}/>{f._role_reply?'Edit Reply':'Reply via Email'}
+                            <button onClick={() => { setReplyingTo(f._id); setReplyText(f._role_reply || ''); }}
+                              className="gl-btn gl-btn-sm" style={{ background: 'var(--gl-info-soft)', color: '#1d4ed8', borderColor: 'rgba(37, 99, 235, 0.24)' }}>
+                              <Mail size={10} /> {f._role_reply ? 'Edit reply' : 'Reply via email'}
                             </button>
                           )}
                         </div>
@@ -3197,8 +3836,14 @@ const AnnouncementsPanel = ({ isAdmin }) => {
     catch (err) { flash(err.message, 'error'); }
   };
 
-  const priorityColor  = { low: 'text-text-muted', normal: 'text-blue-400', high: 'text-yellow-400', urgent: 'text-red-400' };
-  const priorityBorder = { low: 'border-white/5', normal: 'border-blue-500/20', high: 'border-yellow-500/30', urgent: 'border-red-500/40' };
+  // One map drives the priority pill and the card's left accent bar, so the two
+  // can never disagree about what "urgent" looks like.
+  const PRIORITY = {
+    low:    { label: 'Low',    ink: 'var(--gl-ink-muted)', soft: 'var(--gl-surface-sunken)', line: 'var(--gl-line)' },
+    normal: { label: 'Normal', ink: '#1d4ed8', soft: 'var(--gl-info-soft)',    line: 'rgba(37, 99, 235, 0.24)' },
+    high:   { label: 'High',   ink: '#b45309', soft: 'var(--gl-warning-soft)', line: 'rgba(217, 119, 6, 0.26)' },
+    urgent: { label: 'Urgent', ink: '#b91c1c', soft: 'var(--gl-error-soft)',   line: 'rgba(220, 38, 38, 0.24)' },
+  };
 
   // Split announcements: staff vs customer
   const STAFF_ROLES = ['owner','manager','waiter','chef'];
@@ -3208,118 +3853,137 @@ const AnnouncementsPanel = ({ isAdmin }) => {
   const visibleAnnouncements  = announcementTab === 'staff' ? staffAnnouncements : customerAnnouncements;
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between flex-wrap gap-3">
+    <div className="space-y-5">
+      <div className="gl-section-head" style={{ marginBottom: 0 }}>
         <div>
-          <h2 className="text-2xl md:text-3xl font-black text-white flex items-center gap-3"><Megaphone size={28} className="text-primary" />Announcements</h2>
-          <p className="text-text-muted text-sm mt-1">Post manually or schedule for festivals & events</p>
+          <span className="gl-eyebrow">Team · communication</span>
+          <h2 className="gl-h2" style={{ marginTop: 2 }}>Announcements</h2>
+          <p className="gl-muted">Post now, or schedule for festivals and events</p>
         </div>
         {isAdmin && (
-          <button onClick={() => setShowForm(s => !s)}
-            className="flex items-center gap-2 px-5 py-3 bg-primary text-white rounded-xl text-xs font-black uppercase tracking-widest hover:bg-primary-hover">
-            <Plus size={14} /> Post Announcement
+          <button onClick={() => setShowForm(s => !s)} className="gl-btn gl-btn-primary gl-btn-sm">
+            <Plus size={14} /> {showForm ? 'Close form' : 'Post announcement'}
           </button>
         )}
       </div>
 
       <AnimatePresence>{msg.text && <Flash msg={msg} />}</AnimatePresence>
 
-      {/* Tabs: Customer vs Staff */}
-      <div className="flex gap-1 bg-white/5 p-1.5 rounded-2xl border border-white/8 w-fit">
-        <button onClick={() => setAnnouncementTab('customer')}
-          className={`px-5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all ${announcementTab === 'customer' ? 'bg-primary text-white' : 'text-text-muted hover:text-white'}`}>
-          🌐 Customer ({customerAnnouncements.length})
-        </button>
-        <button onClick={() => setAnnouncementTab('staff')}
-          className={`px-5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all ${announcementTab === 'staff' ? 'bg-primary text-white' : 'text-text-muted hover:text-white'}`}>
-          👥 Staff Only ({staffAnnouncements.length})
-        </button>
+      {/* Audience switch — counts live in the chip so the split is readable at a glance */}
+      <div className="gl-row" style={{ gap: 6 }}>
+        <span className="gl-eyebrow" style={{ minWidth: 64 }}>Audience</span>
+        {[
+          { key: 'customer', label: 'Customer', count: customerAnnouncements.length },
+          { key: 'staff',    label: 'Staff only', count: staffAnnouncements.length },
+        ].map(({ key, label, count }) => (
+          <button key={key} onClick={() => setAnnouncementTab(key)}
+            aria-pressed={announcementTab === key}
+            className={`gl-chip gl-chip--interactive ${announcementTab === key ? 'is-active' : ''}`}>
+            {label} · {count}
+          </button>
+        ))}
       </div>
 
       <AnimatePresence>
         {showForm && isAdmin && (
           <motion.div initial={{ opacity: 0, y: -16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -16 }}
-            className="bg-secondary/40 rounded-3xl border border-primary/30 p-4 md:p-8 space-y-5">
-            <h3 className="text-lg font-bold text-white">New Announcement</h3>
+            className="gl-panel">
+            <div className="gl-panel-head">
+              <div>
+                <span className="gl-eyebrow">Compose</span>
+                <h3 className="gl-h3">New announcement</h3>
+              </div>
+            </div>
             <form onSubmit={handleSubmit} className="space-y-4">
               {/* Staff-only toggle */}
-              <div className="flex items-center gap-4 p-4 bg-purple-500/5 border border-purple-500/20 rounded-xl">
-                <label className="flex items-center gap-3 cursor-pointer">
-                  <input type="checkbox" checked={form.is_staff_only} onChange={sb('is_staff_only')} className="w-4 h-4 rounded accent-purple-400" />
-                  <span className="text-sm font-bold text-purple-400 flex items-center gap-2">👥 Staff Only Announcement</span>
-                </label>
-                <p className="text-xs text-text-muted">{form.is_staff_only ? 'Visible only to: Owner, Manager, Waiter, Chef' : 'Will be shown to customers'}</p>
+              <label className="gl-card gl-card--flat gl-row" htmlFor="ann-staff-only"
+                style={{ padding: 14, gap: 10, cursor: 'pointer', background: 'var(--gl-surface-subtle)' }}>
+                <input id="ann-staff-only" type="checkbox" checked={form.is_staff_only} onChange={sb('is_staff_only')}
+                  style={{ width: 16, height: 16, accentColor: 'var(--gl-accent)' }} />
+                <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--gl-ink-strong)' }}>Staff only</span>
+                <span className="gl-muted" style={{ fontSize: 12 }}>
+                  {form.is_staff_only ? 'Visible to owner, manager, waiter and chef' : 'Shown to customers'}
+                </span>
+              </label>
+              <div className="gl-field">
+                <label className="gl-label" htmlFor="ann-title">Title *</label>
+                <input id="ann-title" required value={form.title} onChange={sf('title')} className="gl-input" />
               </div>
-              <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Title *</label>
-                <input required value={form.title} onChange={sf('title')}
-                  className="w-full bg-bg-main border border-white/20 p-3 rounded-xl focus:border-primary outline-none text-white text-sm" style={{ colorScheme: "dark" }} />
+              <div className="gl-field">
+                <label className="gl-label" htmlFor="ann-message">Message *</label>
+                <textarea id="ann-message" required value={form.message} onChange={sf('message')} rows={3} className="gl-textarea" />
               </div>
-              <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Message *</label>
-                <textarea required value={form.message} onChange={sf('message')} rows={3}
-                  className="w-full bg-bg-main border border-white/20 p-3 rounded-xl focus:border-primary outline-none text-white text-sm" style={{ colorScheme: "dark" }} />
-              </div>
-              <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Priority</label>
-                <div className="flex gap-2">
+              <div className="gl-field">
+                <span className="gl-label">Priority</span>
+                <div className="gl-row" style={{ gap: 6 }}>
                   {['low', 'normal', 'high', 'urgent'].map(p => (
                     <button key={p} type="button" onClick={() => setForm(prev => ({ ...prev, priority: p }))}
-                      className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest border transition-all ${form.priority === p ? 'bg-primary border-primary text-white' : 'bg-white/5 border-white/10 text-text-muted hover:text-white'}`}>{p}</button>
+                      aria-pressed={form.priority === p}
+                      className={`gl-chip gl-chip--interactive ${form.priority === p ? 'is-active' : ''}`}
+                      style={{ textTransform: 'capitalize' }}>{p}</button>
                   ))}
                 </div>
               </div>
               {/* Festival toggle */}
-              <div className="flex items-center gap-4 p-4 bg-yellow-500/5 border border-yellow-500/20 rounded-xl">
-                <label className="flex items-center gap-3 cursor-pointer">
-                  <input type="checkbox" checked={form.is_festival} onChange={sb('is_festival')} className="w-4 h-4 rounded accent-yellow-400" />
-                  <span className="text-sm font-bold text-yellow-400 flex items-center gap-2"><Star size={14} /> Festival Offer</span>
+              <div className="gl-card gl-card--flat" style={{ padding: 14, background: 'var(--gl-surface-subtle)' }}>
+                <label className="gl-row" htmlFor="ann-festival" style={{ gap: 10, cursor: 'pointer' }}>
+                  <input id="ann-festival" type="checkbox" checked={form.is_festival} onChange={sb('is_festival')}
+                    style={{ width: 16, height: 16, accentColor: 'var(--gl-accent)' }} />
+                  <span className="gl-row" style={{ gap: 6, fontSize: 13, fontWeight: 700, color: 'var(--gl-ink-strong)' }}>
+                    <Star size={13} /> Festival offer
+                  </span>
                 </label>
                 {form.is_festival && (
-                  <input type="text" placeholder="Festival name (e.g. Christmas Special)"
-                    value={form.festival_name} onChange={sf('festival_name')}
-                    className="flex-1 bg-bg-main border border-yellow-500/30 p-2.5 rounded-xl focus:border-yellow-400 outline-none text-white text-sm" />
+                  <div className="gl-field" style={{ marginTop: 10 }}>
+                    <label className="gl-label" htmlFor="ann-festival-name">Festival name</label>
+                    <input id="ann-festival-name" type="text" placeholder="e.g. Christmas Special"
+                      value={form.festival_name} onChange={sf('festival_name')} className="gl-input" />
+                  </div>
                 )}
               </div>
-              {/* Offer toggle — only for customer announcements */}
+              {/* Offer toggle — customer announcements only */}
               {!form.is_staff_only && (
-                <div className="p-4 bg-green-500/5 border border-green-500/20 rounded-xl space-y-4">
-                  <label className="flex items-center gap-3 cursor-pointer">
-                    <input type="checkbox" checked={form.has_offer} onChange={sb('has_offer')} className="w-4 h-4 rounded accent-green-400" />
-                    <span className="text-sm font-bold text-green-400 flex items-center gap-2"><Star size={14} /> 🎁 Attach an Offer / Discount</span>
+                <div className="gl-card gl-card--flat" style={{ padding: 14, background: 'var(--gl-surface-subtle)' }}>
+                  <label className="gl-row" htmlFor="ann-offer" style={{ gap: 10, cursor: 'pointer' }}>
+                    <input id="ann-offer" type="checkbox" checked={form.has_offer} onChange={sb('has_offer')}
+                      style={{ width: 16, height: 16, accentColor: 'var(--gl-accent)' }} />
+                    <span className="gl-row" style={{ gap: 6, fontSize: 13, fontWeight: 700, color: 'var(--gl-ink-strong)' }}>
+                      <Star size={13} /> Attach an offer / discount
+                    </span>
                   </label>
                   {form.has_offer && (
-                    <div className="space-y-4 pt-2">
-                      <div className="flex items-center gap-3">
-                        <div className="flex-1">
-                          <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1 block">Discount % *</label>
-                          <input type="number" min="1" max="100" required value={form.offer_discount} onChange={sf('offer_discount')} placeholder="e.g. 20"
-                            className="w-full bg-bg-main border border-white/10 p-2.5 rounded-xl text-white text-sm outline-none focus:border-green-400" />
+                    <div style={{ marginTop: 12 }}>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="gl-field">
+                          <label className="gl-label" htmlFor="ann-discount">Discount % *</label>
+                          <input id="ann-discount" type="number" min="1" max="100" required
+                            value={form.offer_discount} onChange={sf('offer_discount')} placeholder="e.g. 20" className="gl-input" />
                         </div>
-                        <div className="flex-1">
-                          <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1 block">Apply To</label>
-                          <div className="flex gap-2">
+                        <div className="gl-field">
+                          <span className="gl-label">Apply to</span>
+                          <div className="gl-row" style={{ gap: 6 }}>
                             {['all', 'selected'].map(s => (
                               <button key={s} type="button" onClick={() => setForm(p => ({ ...p, offer_scope: s, offer_item_ids: [] }))}
-                                className={`flex-1 py-2 rounded-xl text-xs font-black uppercase border transition-all ${form.offer_scope === s ? 'bg-green-500/30 border-green-500 text-green-400' : 'bg-white/5 border-white/10 text-text-muted hover:text-white'}`}>
-                                {s === 'all' ? '🍽 All Items' : '✅ Pick Items'}
+                                aria-pressed={form.offer_scope === s}
+                                className={`gl-chip gl-chip--interactive ${form.offer_scope === s ? 'is-active' : ''}`}>
+                                {s === 'all' ? 'All items' : 'Pick items'}
                               </button>
                             ))}
                           </div>
                         </div>
                       </div>
                       {form.offer_scope === 'selected' && (
-                        <div>
-                          <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Select Items ({form.offer_item_ids.length} selected)</label>
-                          <div className="max-h-48 overflow-y-auto grid grid-cols-2 gap-2 p-2 bg-bg-main rounded-xl border border-white/10">
+                        <div className="gl-field" style={{ marginTop: 12 }}>
+                          <span className="gl-label">Menu items · {form.offer_item_ids.length} selected</span>
+                          <div style={{ maxHeight: 190, overflowY: 'auto', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 6, padding: 8, background: 'var(--gl-surface)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-sm)' }}>
                             {menuItems.map(item => {
                               const id = item._id || item.id;
                               const picked = form.offer_item_ids.includes(id);
                               return (
-                                <button key={id} type="button" onClick={() => toggleOfferItem(id)}
-                                  className={`px-3 py-2 rounded-lg text-xs font-bold text-left border transition-all flex items-center gap-2 ${picked ? 'bg-green-500/20 border-green-500/40 text-green-300' : 'bg-white/5 border-white/5 text-text-muted hover:border-white/20 hover:text-white'}`}>
-                                  <span className={`w-3 h-3 rounded-sm border flex-shrink-0 flex items-center justify-center text-[8px] ${picked ? 'bg-green-500 border-green-500 text-white' : 'border-white/30'}`}>{picked ? '✓' : ''}</span>
-                                  <span className="truncate">{item.name}</span>
+                                <button key={id} type="button" onClick={() => toggleOfferItem(id)} aria-pressed={picked}
+                                  className={`gl-chip gl-chip--interactive ${picked ? 'is-active' : ''}`}
+                                  style={{ justifyContent: 'flex-start', minWidth: 0 }}>
+                                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
                                 </button>
                               );
                             })}
@@ -3331,148 +3995,152 @@ const AnnouncementsPanel = ({ isAdmin }) => {
                 </div>
               )}
               {/* Schedule toggle */}
-              <div className="p-4 bg-blue-500/5 border border-blue-500/20 rounded-xl space-y-3">
-                <label className="flex items-center gap-3 cursor-pointer">
-                  <input type="checkbox" checked={form.is_scheduled} onChange={sb('is_scheduled')} className="w-4 h-4 rounded accent-blue-400" />
-                  <span className="text-sm font-bold text-blue-400 flex items-center gap-2"><Calendar size={14} /> Schedule for Later</span>
+              <div className="gl-card gl-card--flat" style={{ padding: 14, background: 'var(--gl-surface-subtle)' }}>
+                <label className="gl-row" htmlFor="ann-scheduled" style={{ gap: 10, cursor: 'pointer' }}>
+                  <input id="ann-scheduled" type="checkbox" checked={form.is_scheduled} onChange={sb('is_scheduled')}
+                    style={{ width: 16, height: 16, accentColor: 'var(--gl-accent)' }} />
+                  <span className="gl-row" style={{ gap: 6, fontSize: 13, fontWeight: 700, color: 'var(--gl-ink-strong)' }}>
+                    <Calendar size={13} /> Schedule for later
+                  </span>
                 </label>
                 {form.is_scheduled && (
-                  <div>
-                    <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Date & Time</label>
-                    <input type="datetime-local" value={form.scheduled_date} style={{ colorScheme: "dark" }} onChange={sf('scheduled_date')} required={form.is_scheduled}
+                  <div className="gl-field" style={{ marginTop: 10 }}>
+                    <label className="gl-label" htmlFor="ann-schedule-date">Date &amp; time</label>
+                    <input id="ann-schedule-date" type="datetime-local" value={form.scheduled_date}
+                      onChange={sf('scheduled_date')} required={form.is_scheduled}
                       min={new Date(Date.now() + 60000).toISOString().slice(0, 16)}
-                      className="bg-bg-main border border-blue-500/30 p-2.5 rounded-xl focus:border-blue-400 outline-none text-white text-sm" />
-                    <p className="text-[10px] text-text-muted mt-1">Announcement will be visible from this date/time</p>
+                      className="gl-input" style={{ width: 'auto' }} />
+                    <p className="gl-help">Visible from this date and time.</p>
                   </div>
                 )}
               </div>
-              <div className="flex gap-3 pt-2">
-                <button type="submit" className="px-8 py-3 bg-primary text-white rounded-xl text-xs font-black uppercase tracking-widest hover:bg-primary-hover">
-                  {form.is_scheduled ? '📅 Schedule' : '📢 Post Now'}
+              <div className="gl-row" style={{ gap: 8, paddingTop: 4 }}>
+                <button type="submit" className="gl-btn gl-btn-primary">
+                  {form.is_scheduled ? 'Schedule' : 'Post now'}
                 </button>
-                <button type="button" onClick={() => setShowForm(false)} className="px-8 py-3 border border-white/20 rounded-xl text-xs font-black uppercase tracking-widest hover:bg-white/5">Cancel</button>
+                <button type="button" onClick={() => setShowForm(false)} className="gl-btn gl-btn-ghost">Cancel</button>
               </div>
             </form>
           </motion.div>
         )}
       </AnimatePresence>
-      {loading ? <div className="flex justify-center py-20"><Loader size={28} className="animate-spin text-primary" /></div> : (
-        <div className="space-y-4">
+      {loading ? (
+        <div className="space-y-3">
+          {[0, 1, 2].map(i => <div key={i} className="gl-skeleton" style={{ height: 92, borderRadius: 'var(--gl-r-md)' }} />)}
+        </div>
+      ) : (
+        <div className="space-y-3">
           {announcementTab === 'staff' && (
-            <div className="bg-purple-500/10 border border-purple-500/20 rounded-2xl px-4 py-3 flex items-center gap-2">
-              <span className="text-purple-400 text-xs font-bold">👥 Staff-only announcements — visible to Owner, Manager, Waiter & Chef only</span>
+            <div className="gl-row" style={{ gap: 8, background: 'var(--gl-surface-subtle)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-sm)', padding: '10px 12px' }}>
+              <span className="gl-badge gl-badge--neutral">Staff only</span>
+              <span className="gl-muted" style={{ fontSize: 12 }}>Visible to owner, manager, waiter and chef</span>
             </div>
           )}
-          {visibleAnnouncements.map(a => (
-            <div key={a._id} className={`bg-secondary/40 rounded-2xl border p-6 ${priorityBorder[a.priority] || 'border-white/5'}`}>
-              <div className="flex items-start justify-between mb-2">
-                <div className="flex items-center gap-3 flex-wrap">
-                  <div className={`w-2.5 h-2.5 rounded-full ${a.priority === 'urgent' ? 'bg-red-400 animate-pulse' : a.priority === 'high' ? 'bg-yellow-400' : 'bg-blue-400'}`} />
-                  <h4 className="text-base font-bold text-white">{a.title}</h4>
-                  <span className={`text-[10px] font-black uppercase ${priorityColor[a.priority]}`}>{a.priority}</span>
-                  {isStaffAnnouncement(a) && (
-                    <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-400 border border-purple-500/30">👥 Staff Only</span>
-                  )}
-                  {a.is_festival && (
-                    <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-yellow-500/20 text-yellow-400 border border-yellow-500/30">
-                      🎉 {a.festival_name || 'Festival Offer'}
-                    </span>
-                  )}
-                  {a.has_offer && (
-                    <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-green-500/20 text-green-400 border border-green-500/30">
-                      🎁 {a.offer_discount}% OFF · {a.offer_scope === 'all' ? 'All Items' : (() => {
-                        // offer_items may be { id, name } objects (backend-resolved) or raw IDs
-                        const names = (a.offer_items || []).map(item => {
-                          if (item?.name) return item.name;
-                          return menuItems.find(m => (m._id||m.id) === item)?.name || null;
-                        }).filter(Boolean);
-                        if (names.length > 0) return names.slice(0,2).join(', ') + (names.length > 2 ? ` +${names.length-2}` : '');
-                        return `${a.offer_items?.length || 0} item${(a.offer_items?.length||0)!==1?'s':''}`;
-                      })()}
-                    </span>
-                  )}
-                  {a.is_scheduled && a.scheduled_date && (
-                    <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-400 border border-blue-500/30">
-                      📅 {new Date(a.scheduled_date).toLocaleDateString()} {new Date(a.scheduled_date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                    </span>
-                  )}
-                </div>
-                {isAdmin && (
-                  <button onClick={() => handleDeleteClick(a)} title="Delete announcement"
-                    className="text-text-muted hover:text-red-400 transition-colors p-1 shrink-0">
-                    <Trash2 size={14} />
-                  </button>
-                )}
-              </div>
-              <p className="text-sm text-white/80 ml-6">{a.message}</p>
-              {/* Show offer items list with prices + estimated cost */}
-              {a.has_offer && a.offer_items && a.offer_items.length > 0 && (
-                <div className="ml-6 mt-3 bg-green-500/5 border border-green-500/15 rounded-xl px-3 py-2.5 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <p className="text-[10px] text-green-400 font-black uppercase tracking-widest">Offer applies to:</p>
-                    <span className="text-[10px] font-black text-primary bg-primary/10 px-2 py-0.5 rounded-full">{a.offer_discount}% OFF</span>
+          {visibleAnnouncements.map(a => {
+            const meta = PRIORITY[a.priority] || PRIORITY.normal;
+            return (
+              <div key={a._id} className="gl-card" style={{ borderLeft: `3px solid ${meta.ink}` }}>
+                {/* nowrap on the outer row keeps delete pinned top-right; the badge
+                    cluster wraps on its own so a long title never pushes it away. */}
+                <div className="gl-row" style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'nowrap' }}>
+                  <div className="gl-row" style={{ gap: 8, flex: '1 1 auto', minWidth: 0 }}>
+                    <h4 style={{ fontSize: 15, fontWeight: 700, color: 'var(--gl-ink-strong)' }}>{a.title}</h4>
+                    <span className="gl-badge" style={{ background: meta.soft, color: meta.ink, borderColor: meta.line, textTransform: 'uppercase' }}>{meta.label}</span>
+                    {isStaffAnnouncement(a) && <span className="gl-badge gl-badge--neutral">Staff only</span>}
+                    {a.is_festival && (
+                      <span className="gl-badge gl-badge--warning">{a.festival_name || 'Festival offer'}</span>
+                    )}
+                    {a.has_offer && (
+                      <span className="gl-badge gl-badge--success">
+                        {a.offer_discount}% off · {a.offer_scope === 'all' ? 'All items' : (() => {
+                          // offer_items may be { id, name } objects (backend-resolved) or raw IDs
+                          const names = (a.offer_items || []).map(item => {
+                            if (item?.name) return item.name;
+                            return menuItems.find(m => (m._id || m.id) === item)?.name || null;
+                          }).filter(Boolean);
+                          if (names.length > 0) return names.slice(0, 2).join(', ') + (names.length > 2 ? ` +${names.length - 2}` : '');
+                          return `${a.offer_items?.length || 0} item${(a.offer_items?.length || 0) !== 1 ? 's' : ''}`;
+                        })()}
+                      </span>
+                    )}
+                    {a.is_scheduled && a.scheduled_date && (
+                      <span className="gl-badge gl-badge--info">
+                        {new Date(a.scheduled_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })} · {new Date(a.scheduled_date).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                    )}
                   </div>
-                  {a.offer_items.includes('ALL') ? (
-                    <div>
-                      <p className="text-xs text-white/70">🍽 All menu items — {a.offer_discount}% discount applied at checkout</p>
-                      {menuItems.length > 0 && (
-                        <div className="mt-2 space-y-1 max-h-32 overflow-y-auto">
-                          {menuItems.slice(0, 8).map(mi => {
-                            const discounted = (mi.price * (1 - a.offer_discount / 100)).toFixed(2);
-                            return (
-                              <div key={mi._id || mi.id} className="flex items-center justify-between text-[10px]">
-                                <span className="text-white/60">{mi.name}</span>
-                                <span className="flex items-center gap-1.5">
-                                  <span className="line-through text-white/30">${mi.price?.toFixed(2)}</span>
-                                  <span className="text-green-400 font-black">${discounted}</span>
-                                </span>
-                              </div>
-                            );
-                          })}
-                          {menuItems.length > 8 && <p className="text-[10px] text-text-muted">+{menuItems.length - 8} more items</p>}
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="space-y-1">
-                      {a.offer_items.map((item, idx) => {
-                        // Backend resolves offer_items to { id, name } objects
-                        // Also support raw string IDs for backward compat
-                        const itemId  = item?.id || item;
-                        const itemName = item?.name
-                          || menuItems.find(m => (m._id || m.id) === itemId)?.name
-                          || null;
-                        const mi = menuItems.find(m => (m._id || m.id) === itemId);
-                        const discounted = mi ? (mi.price * (1 - a.offer_discount / 100)).toFixed(2) : null;
-                        return (
-                          <div key={itemId || idx} className="flex items-center justify-between text-[10px] bg-white/5 rounded-lg px-2 py-1">
-                            <span className="text-white font-bold">
-                              {itemName || <span className="text-white/40 italic">Unknown Item</span>}
-                            </span>
-                            <span className="flex items-center gap-1.5">
-                              {mi && <span className="line-through text-white/30">${mi.price?.toFixed(2)}</span>}
-                              {discounted && <span className="text-green-400 font-black">${discounted}</span>}
-                              {!discounted && <span className="text-green-400 font-black">{a.offer_discount}% OFF</span>}
-                            </span>
-                          </div>
-                        );
-                      })}
-                      <p className="text-[10px] text-green-400/70 font-bold pt-1">
-                        {`${a.offer_discount}% OFF applies to all selected items`}
-                      </p>
-                    </div>
+                  {isAdmin && (
+                    <button onClick={() => handleDeleteClick(a)} aria-label={`Delete ${a.title}`}
+                      className="gl-btn gl-btn-sm gl-btn-ghost" style={{ color: '#b91c1c', flexShrink: 0 }}>
+                      <Trash2 size={13} />
+                    </button>
                   )}
                 </div>
-              )}
-              <p className="text-[10px] text-text-muted ml-6 mt-2">
-                By {a.created_by?.name || 'Admin'} · {new Date(a.created_at).toLocaleDateString()}
-              </p>
-            </div>
-          ))}
+                <p style={{ fontSize: 13, color: 'var(--gl-ink)', lineHeight: 1.6, marginTop: 8 }}>{a.message}</p>
+                {/* Offer detail — prices on the left, the discounted price on the right */}
+                {a.has_offer && a.offer_items && a.offer_items.length > 0 && (
+                  <div style={{ marginTop: 12, background: 'var(--gl-success-soft)', border: '1px solid rgba(22, 163, 74, 0.24)', borderRadius: 'var(--gl-r-sm)', padding: '10px 12px' }}>
+                    <div className="gl-row" style={{ justifyContent: 'space-between', gap: 8 }}>
+                      <span className="gl-eyebrow" style={{ color: '#15803d' }}>Offer applies to</span>
+                      <span className="gl-badge gl-badge--success">{a.offer_discount}% off</span>
+                    </div>
+                    {a.offer_items.includes('ALL') ? (
+                      <div style={{ marginTop: 8 }}>
+                        <p style={{ fontSize: 12, color: 'var(--gl-ink)' }}>All menu items — {a.offer_discount}% off at checkout</p>
+                        {menuItems.length > 0 && (
+                          <div style={{ marginTop: 8, maxHeight: 132, overflowY: 'auto', display: 'grid', gap: 4 }}>
+                            {menuItems.slice(0, 8).map(mi => {
+                              const discounted = (mi.price * (1 - a.offer_discount / 100)).toFixed(2);
+                              return (
+                                <div key={mi._id || mi.id} className="gl-row" style={{ justifyContent: 'space-between', gap: 8, fontSize: 11 }}>
+                                  <span style={{ color: 'var(--gl-ink-muted)' }}>{mi.name}</span>
+                                  <span className="gl-row" style={{ gap: 6 }}>
+                                    <span style={{ color: 'var(--gl-ink-faint)', textDecoration: 'line-through' }}>₹{Number(mi.price || 0).toFixed(2)}</span>
+                                    <span style={{ color: '#15803d', fontWeight: 700 }}>₹{discounted}</span>
+                                  </span>
+                                </div>
+                              );
+                            })}
+                            {menuItems.length > 8 && <p className="gl-muted" style={{ fontSize: 11 }}>+{menuItems.length - 8} more items</p>}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div style={{ marginTop: 8, display: 'grid', gap: 4 }}>
+                        {a.offer_items.map((item, idx) => {
+                          // Backend resolves offer_items to { id, name }; older rows still carry raw IDs
+                          const itemId = item?.id || item;
+                          const itemName = item?.name || menuItems.find(m => (m._id || m.id) === itemId)?.name || null;
+                          const mi = menuItems.find(m => (m._id || m.id) === itemId);
+                          const discounted = mi ? (mi.price * (1 - a.offer_discount / 100)).toFixed(2) : null;
+                          return (
+                            <div key={itemId || idx} className="gl-row"
+                              style={{ justifyContent: 'space-between', gap: 8, fontSize: 11, background: 'var(--gl-surface)', border: '1px solid rgba(22, 163, 74, 0.18)', borderRadius: 'var(--gl-r-xs)', padding: '5px 8px' }}>
+                              <span style={{ fontWeight: 700, color: itemName ? 'var(--gl-ink-strong)' : 'var(--gl-ink-faint)', fontStyle: itemName ? 'normal' : 'italic' }}>
+                                {itemName || 'Unknown item'}
+                              </span>
+                              <span className="gl-row" style={{ gap: 6 }}>
+                                {mi && <span style={{ color: 'var(--gl-ink-faint)', textDecoration: 'line-through' }}>₹{Number(mi.price || 0).toFixed(2)}</span>}
+                                <span style={{ color: '#15803d', fontWeight: 700 }}>{discounted ? `₹${discounted}` : `${a.offer_discount}% off`}</span>
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+                <p className="gl-muted" style={{ fontSize: 11, marginTop: 10 }}>
+                  By {a.created_by?.name || 'Admin'} · {new Date(a.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                </p>
+              </div>
+            );
+          })}
           {visibleAnnouncements.length === 0 && (
-            <div className="py-20 text-center text-text-muted">
-              <Megaphone size={40} className="mx-auto mb-3 opacity-20" />
-              <p className="font-bold text-sm uppercase tracking-widest">No {announcementTab === 'staff' ? 'staff' : 'customer'} announcements</p>
+            <div className="gl-empty">
+              <Megaphone size={30} style={{ color: 'var(--gl-ink-faint)' }} />
+              <p className="gl-empty__title">No {announcementTab === 'staff' ? 'staff' : 'customer'} announcements</p>
+              <p className="gl-muted">{isAdmin ? 'Post one to reach your audience instantly.' : 'New announcements appear here.'}</p>
             </div>
           )}
         </div>
@@ -3497,6 +4165,13 @@ const ShiftLogs = ({ user, isAdmin, onViewProfile }) => {
   const [period, setPeriod] = useState('today');
   const [roleFilter, setRoleFilter] = useState('all');
   const [msg, setMsg] = useState({ text: '', type: '' });
+  // Calendar date lives here, not inside a render-time IIFE: a hook reached through
+  // `isAdmin && (() => ...)()` changes hook order between roles, which React treats
+  // as a crash-level violation.
+  const [calDate, setCalDate] = useState('');
+  // The day view runs its own query: the period chips scope the roster, but a date
+  // picked from the calendar must still resolve when it sits outside that window.
+  const [dayView, setDayView] = useState({ date: '', loading: false, rows: [] });
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -3513,6 +4188,16 @@ const ShiftLogs = ({ user, isAdmin, onViewProfile }) => {
 
   useEffect(() => { load(); }, [load]);
   useAutoRefresh(load, 15000);
+
+  useEffect(() => {
+    if (!calDate) { setDayView({ date: '', loading: false, rows: [] }); return; }
+    let cancelled = false;
+    setDayView({ date: calDate, loading: true, rows: [] });
+    shiftsAPI.getAll(`?date=${calDate}`)
+      .then(res => { if (!cancelled) setDayView({ date: calDate, loading: false, rows: res.data || [] }); })
+      .catch(() => { if (!cancelled) setDayView({ date: calDate, loading: false, rows: [] }); });
+    return () => { cancelled = true; };
+  }, [calDate]);
 
   const flash = (text, type = 'success') => { setMsg({ text, type }); setTimeout(() => setMsg({ text: '', type: '' }), 3000); };
 
@@ -3543,49 +4228,47 @@ const ShiftLogs = ({ user, isAdmin, onViewProfile }) => {
   const avgHours = filteredShifts.length ? totalHours / filteredShifts.length : 0;
   const activeCount = filteredShifts.filter(s => s.status === 'active').length;
 
-  // Build bar chart data from shifts grouped by user
-  const staffStats = useMemo(() => {
-    const map = {};
-    filteredShifts.forEach(s => {
-      const name = s.user_id?.name || 'Unknown';
-      if (!map[name]) map[name] = { name, hours: 0, sessions: 0, role: s.user_id?.role || s.role };
-      map[name].hours += (s.duration_minutes || 0) / 60;
-      map[name].sessions++;
-    });
-    return Object.values(map).sort((a, b) => b.hours - a.hours).slice(0, 8);
-  }, [filteredShifts]);
-
-  const maxHours = staffStats.length ? Math.max(...staffStats.map(s => s.hours), 1) : 1;
-
-  const roleColors = {
-    waiter: 'bg-green-500 text-green-400',
-    chef:    'bg-orange-500 text-orange-400',
-    manager: 'bg-blue-500 text-blue-400',
-    owner:   'bg-purple-500 text-purple-400',
+  // One role map feeds the filter chips, the roster badge and the calendar rows.
+  const ROLE_META = {
+    waiter:  { label: 'Waiter',  ink: '#15803d', soft: 'var(--gl-success-soft)', line: 'rgba(22, 163, 74, 0.24)' },
+    chef:    { label: 'Chef',    ink: '#c2410c', soft: 'var(--gl-accent-soft)',  line: 'var(--gl-accent-line)' },
+    manager: { label: 'Manager', ink: '#1d4ed8', soft: 'var(--gl-info-soft)',    line: 'rgba(37, 99, 235, 0.24)' },
+    owner:   { label: 'Owner',   ink: '#7e22ce', soft: '#f3e8ff',                line: 'rgba(126, 34, 206, 0.24)' },
   };
-  const roleBadge = {
-    waiter: 'bg-green-500/10 text-green-400 border-green-500/20',
-    chef:    'bg-orange-500/10 text-orange-400 border-orange-500/20',
-    manager: 'bg-blue-500/10 text-blue-400 border-blue-500/20',
-    owner:   'bg-purple-500/10 text-purple-400 border-purple-500/20',
-  };
+  const roleOf = (s) => s.user_id?.role || s.role;
+
+  // Calendar view: everything on the picked date, grouped by person. Role filter
+  // still applies so the day view never contradicts the roster above it.
+  const dayRows = dayView.date === calDate ? dayView.rows : [];
+  const dayShifts = roleFilter === 'all' ? dayRows : dayRows.filter(s => roleOf(s) === roleFilter);
+  const dayLoading = !!calDate && (dayView.loading || dayView.date !== calDate);
+  const dayGrouped = {};
+  dayShifts.forEach(s => {
+    const key = s.user_id?._id || s._id;
+    if (!dayGrouped[key]) dayGrouped[key] = { name: s.user_id?.name || '—', role: roleOf(s) || '—', sessions: [] };
+    dayGrouped[key].sessions.push(s);
+  });
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between flex-wrap gap-3">
+    <div className="space-y-4">
+      {/* ── Header ── */}
+      <div className="gl-section-head" style={{ marginBottom: 0 }}>
         <div>
-          <h2 className="text-2xl md:text-3xl font-black text-white flex items-center gap-3"><UserCheck size={28} className="text-primary" />Shift Logs</h2>
-          <p className="text-text-muted text-sm mt-1">Attendance analytics & check-in tracking</p>
+          <span className="gl-eyebrow">Team · attendance</span>
+          <h2 className="gl-h2" style={{ marginTop: 2 }}>Shift logs</h2>
+          <p className="gl-muted">
+            {filteredShifts.length} {filteredShifts.length === 1 ? 'session' : 'sessions'} in the selected period · {activeCount} on shift now
+          </p>
         </div>
-        <div className="flex items-center gap-2">
-          <button onClick={load} className="flex items-center gap-2 px-4 py-2 bg-white/5 border border-white/10 rounded-xl text-xs font-bold text-text-muted hover:text-white hover:bg-white/10 transition-all">
+        <div className="gl-row" style={{ gap: 8 }}>
+          <button onClick={load} className="gl-btn gl-btn-secondary gl-btn-sm">
             <RefreshCw size={13} /> Refresh
           </button>
-          <div className="flex gap-2 bg-white/5 p-1.5 rounded-xl border border-white/5">
+          <div className="gl-row" style={{ gap: 4 }}>
             {['today', 'weekly', 'monthly', 'yearly'].map(p => (
               <button key={p} onClick={() => setPeriod(p)}
-                className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${period === p ? 'bg-primary text-white' : 'text-text-muted hover:text-white'}`}>{p}</button>
+                className={`gl-chip gl-chip--interactive ${period === p ? 'is-active' : ''}`}
+                style={{ textTransform: 'capitalize' }}>{p}</button>
             ))}
           </div>
         </div>
@@ -3595,13 +4278,15 @@ const ShiftLogs = ({ user, isAdmin, onViewProfile }) => {
 
       {/* Personal shift status — Check In button removed, only Check Out when active */}
       {activeShift && (
-        <div className="p-6 rounded-2xl border bg-green-500/10 border-green-500/30">
-          <div className="flex items-center justify-between">
+        <div className="gl-panel" style={{ padding: 16, background: 'var(--gl-success-soft)', borderColor: 'rgba(22, 163, 74, 0.24)' }}>
+          <div className="gl-row" style={{ justifyContent: 'space-between', gap: 12 }}>
             <div>
-              <p className="text-sm font-bold text-white">Currently on shift</p>
-              <p className="text-xs text-green-400 mt-1">Started: {new Date(activeShift.check_in).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+              <p style={{ fontSize: 13, fontWeight: 800, color: '#15803d' }}>Currently on shift</p>
+              <p className="gl-muted" style={{ fontSize: 12, marginTop: 2 }}>
+                Started {new Date(activeShift.check_in).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+              </p>
             </div>
-            <button onClick={handleCheckOut} className="px-6 py-3 bg-red-500 hover:bg-red-600 text-white rounded-xl text-xs font-black uppercase tracking-widest transition-all">Check Out</button>
+            <button onClick={handleCheckOut} className="gl-btn gl-btn-danger gl-btn-sm">Check out</button>
           </div>
         </div>
       )}
@@ -3609,170 +4294,209 @@ const ShiftLogs = ({ user, isAdmin, onViewProfile }) => {
       {/* Analytics cards */}
       <div className="grid grid-cols-3 gap-2 md:gap-4">
         {[
-          { label: 'Total Hours', value: totalHours.toFixed(1) + 'h', icon: Clock, color: 'text-primary' },
-          { label: 'Avg Hours/Session', value: avgHours.toFixed(1) + 'h', icon: BarChart3, color: 'text-blue-400' },
-          { label: 'Currently Active', value: activeCount, icon: Activity, color: 'text-green-400' },
-        ].map(({ label, value, icon: Icon, color }) => (
-          <div key={label} className="bg-secondary/40 rounded-2xl border border-white/5 p-5 flex items-center gap-4">
-            <div className="w-10 h-10 rounded-xl bg-white/5 flex items-center justify-center shrink-0">
-              <Icon size={18} className={color} />
+          { label: 'Total hours',   value: totalHours.toFixed(1) + 'h',  icon: Clock,     ink: 'var(--gl-accent-hover)', soft: 'var(--gl-accent-soft)' },
+          { label: 'Avg / session', value: avgHours.toFixed(1) + 'h',    icon: BarChart3, ink: 'var(--gl-info)',         soft: 'var(--gl-info-soft)' },
+          { label: 'On shift now',  value: activeCount,                  icon: Activity,  ink: '#15803d',                soft: 'var(--gl-success-soft)' },
+        ].map(({ label, value, icon: Icon, ink, soft }) => (
+          <div key={label} className="gl-kpi" style={{ minWidth: 0 }}>
+            <div className="gl-row" style={{ justifyContent: 'space-between', gap: 8, flexWrap: 'nowrap' }}>
+              <span className="gl-kpi__label" style={{ minWidth: 0 }}>{label}</span>
+              {/* Icon chips eat the label's width in a 3-up grid on phones */}
+              <span className="hidden sm:flex" style={{ width: 26, height: 26, borderRadius: 'var(--gl-r-xs)', background: soft, color: ink, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Icon size={14} />
+              </span>
             </div>
-            <div>
-              <p className="text-[10px] text-text-muted uppercase font-bold tracking-widest">{label}</p>
-              <p className={`text-2xl font-black ${color}`}>{value}</p>
-            </div>
+            <span className="gl-kpi__value" style={{ color: ink, fontSize: 24 }}>{value}</span>
           </div>
         ))}
       </div>
 
-    
-
       {/* Role filter buttons — only shown to admins; waiter/chef only see their own */}
       {isAdmin && (
-        <div className="flex items-center gap-3 flex-wrap">
-          <span className="text-[10px] text-text-muted font-black uppercase tracking-widest">Filter:</span>
+        <div className="gl-row" style={{ gap: 6 }}>
+          <span className="gl-eyebrow" style={{ minWidth: 44 }}>Filter</span>
           {['all', 'waiter', 'chef', 'manager', 'owner'].map(r => (
             <button key={r} onClick={() => setRoleFilter(r)}
-              className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest border transition-all ${roleFilter === r
-                ? r === 'all' ? 'bg-primary text-white border-primary' : `border ${roleBadge[r] || 'bg-primary text-white border-primary'} opacity-100`
-                : 'bg-white/5 border-white/10 text-text-muted hover:text-white'}`}>
-              {r}
-            </button>
+              aria-pressed={roleFilter === r}
+              className={`gl-chip gl-chip--interactive ${roleFilter === r ? 'is-active' : ''}`}
+              style={{ textTransform: 'capitalize' }}>{r}</button>
           ))}
         </div>
       )}
 
-      {/* Shifts table */}
-      {loading ? <div className="flex justify-center py-20"><Loader size={28} className="animate-spin text-primary" /></div> : (
-        <div className="bg-secondary/40 rounded-3xl border border-white/5 overflow-hidden">
-          <div className="flex px-6 py-3 bg-white/5 text-[10px] font-bold text-text-muted uppercase tracking-widest border-b border-white/5">
-            <div className="w-[28%]">Staff</div>
-            <div className="w-[14%]">Role</div>
-            <div className="w-[20%]">Check In</div>
-            <div className="w-[20%]">Check Out</div>
-            <div className="w-[13%]">Duration</div>
-            <div className="w-[5%]">Status</div>
-          </div>
-          <div className="divide-y divide-white/5">
-            {filteredShifts.map(s => {
-              // user_id may be null if user was deleted/re-seeded (broken reference)
-              const staffName = s.user_id?.name || null;
-              const staffRole = s.user_id?.role || s.role || '—';
-              const displayName = staffName || `(${staffRole})`;
-              const canOpenProfile = s.user_id && s.user_id._id;
-              return (
-              <div key={s._id}
-                onClick={() => canOpenProfile && onViewProfile && onViewProfile(s.user_id)}
-                className={`flex items-center px-6 py-4 transition-all group ${canOpenProfile ? 'hover:bg-white/5 cursor-pointer' : 'cursor-default opacity-70'}`}>
-                <div className="w-[28%] flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-full overflow-hidden border border-primary/20 shrink-0">
-                    <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${staffName || staffRole || s._id}`} alt="" />
-                  </div>
-                  <div>
-                    <p className={`text-sm font-bold ${canOpenProfile ? 'group-hover:text-primary' : ''} ${staffName ? 'text-white' : 'text-text-muted italic'} transition-colors`}>{displayName}</p>
-                    <p className="text-[10px] text-text-muted">{s.date}</p>
-                  </div>
-                </div>
-                <div className="w-[14%]">
-                  <span className={`text-[10px] font-bold px-2 py-1 rounded-full uppercase border ${roleBadge[s.user_id?.role || s.role] || 'text-text-muted bg-white/5 border-white/10'}`}>
-                    {s.user_id?.role || s.role}
-                  </span>
-                </div>
-                <div className="w-[20%] text-sm text-white/80">
-                  {s.check_in ? new Date(s.check_in).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
-                </div>
-                <div className="w-[20%] text-sm text-white/80">
-                  {s.check_out ? new Date(s.check_out).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : <span className="text-green-400 animate-pulse">Active</span>}
-                </div>
-                <div className="w-[13%] text-sm font-bold text-white">{formatDuration(s.duration_minutes)}</div>
-                <div className="w-[5%]">
-                  <span className={`text-[9px] font-bold px-2 py-1 rounded-full uppercase ${s.status === 'active' ? 'bg-green-500/20 text-green-400' : 'bg-white/5 text-text-muted'}`}>{s.status}</span>
-                </div>
-              </div>
-            );})}
-            {filteredShifts.length === 0 && (
-              <div className="py-16 text-center text-text-muted">
-                <UserCheck size={36} className="mx-auto mb-3 opacity-20" />
-                <p className="font-bold text-sm uppercase tracking-widest">No shift logs found</p>
-              </div>
-            )}
-          </div>
+      {/* Shifts table — a real table so every header belongs to its cells */}
+      {loading ? (
+        <div className="space-y-2">
+          {[0, 1, 2, 3].map(i => <div key={i} className="gl-skeleton" style={{ height: 54, borderRadius: 'var(--gl-r-sm)' }} />)}
+        </div>
+      ) : filteredShifts.length === 0 ? (
+        <div className="gl-empty">
+          <UserCheck size={30} style={{ color: 'var(--gl-ink-faint)' }} />
+          <p className="gl-empty__title">No shift logs found</p>
+          <p className="gl-muted">Sessions recorded during this period will appear here.</p>
+        </div>
+      ) : (
+        <div className="gl-table-wrap">
+          <table className="gl-table" style={{ minWidth: 660 }}>
+            <thead>
+              <tr>
+                <th scope="col">Staff</th>
+                <th scope="col">Role</th>
+                <th scope="col">Check in</th>
+                <th scope="col">Check out</th>
+                <th scope="col" className="is-num">Duration</th>
+                <th scope="col">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredShifts.map(s => {
+                // user_id may be null if user was deleted/re-seeded (broken reference)
+                const staffName = s.user_id?.name || null;
+                const staffRole = roleOf(s) || '—';
+                const displayName = staffName || `(${staffRole})`;
+                const canOpenProfile = s.user_id && s.user_id._id;
+                const roleMeta = ROLE_META[staffRole];
+                const openProfile = () => { if (canOpenProfile && onViewProfile) onViewProfile(s.user_id); };
+                return (
+                  <tr key={s._id}
+                    onClick={openProfile}
+                    onKeyDown={e => { if (canOpenProfile && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openProfile(); } }}
+                    tabIndex={canOpenProfile ? 0 : undefined}
+                    style={{ cursor: canOpenProfile ? 'pointer' : 'default', opacity: canOpenProfile ? 1 : 0.7 }}>
+                    <td>
+                      <div className="gl-row" style={{ gap: 10, flexWrap: 'nowrap' }}>
+                        <span style={{ width: 30, height: 30, borderRadius: 'var(--gl-r-pill)', overflow: 'hidden', border: '1px solid var(--gl-line)', flexShrink: 0 }}>
+                          <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${staffName || staffRole || s._id}`} alt="" style={{ width: '100%', height: '100%' }} />
+                        </span>
+                        <div style={{ minWidth: 0 }}>
+                          <p style={{ fontSize: 13, fontWeight: 700, color: staffName ? 'var(--gl-ink-strong)' : 'var(--gl-ink-muted)', fontStyle: staffName ? 'normal' : 'italic' }}>{displayName}</p>
+                          <p className="gl-muted" style={{ fontSize: 11 }}>{s.date}</p>
+                        </div>
+                      </div>
+                    </td>
+                    <td>
+                      <span className="gl-badge"
+                        style={roleMeta ? { background: roleMeta.soft, color: roleMeta.ink, borderColor: roleMeta.line, textTransform: 'capitalize' } : { textTransform: 'capitalize' }}>
+                        {staffRole}
+                      </span>
+                    </td>
+                    <td style={{ fontWeight: 600, color: 'var(--gl-ink)', fontVariantNumeric: 'tabular-nums' }}>
+                      {s.check_in ? new Date(s.check_in).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '—'}
+                    </td>
+                    <td style={{ fontWeight: 600, color: 'var(--gl-ink)', fontVariantNumeric: 'tabular-nums' }}>
+                      {/* Open sessions read as an em dash: the Status column already
+                          says Active, so a second pill just repeats itself. */}
+                      {s.check_out
+                        ? new Date(s.check_out).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+                        : <span style={{ color: 'var(--gl-ink-faint)' }}>—</span>}
+                    </td>
+                    <td className="is-num" style={{ fontWeight: 700, color: 'var(--gl-ink-strong)' }}>{formatDuration(s.duration_minutes)}</td>
+                    <td>
+                      <span className={`gl-badge ${s.status === 'active' ? 'gl-badge--success' : 'gl-badge--neutral'}`} style={{ textTransform: 'capitalize' }}>{s.status}</span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       )}
 
 
-      {/* ── Calendar View — pick a date, see all shifts that day ── */}
-      {isAdmin && (() => {
-        const [calDate, setCalDate] = React.useState('');
-        const dayShifts = calDate
-          ? filteredShifts.filter(s => {
-              const d = new Date(s.check_in || s.date || '');
-              return d.toISOString().split('T')[0] === calDate;
-            })
-          : [];
-        // Group by person for the selected day
-        const grouped = {};
-        dayShifts.forEach(s => {
-          const key = s.user_id?._id || s._id;
-          if (!grouped[key]) grouped[key] = { name: s.user_id?.name || '—', role: s.user_id?.role || '—', sessions: [] };
-          grouped[key].sessions.push(s);
-        });
-        return (
-          <div className="bg-secondary/40 rounded-3xl border border-white/10 p-4 md:p-6">
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-4 md:mb-5">
-              <h3 className="text-sm font-black text-white flex items-center gap-2">
-                <Calendar size={16} className="text-primary" /> Shift Calendar
-              </h3>
-              <input type="date" value={calDate} onChange={e => setCalDate(e.target.value)}
-                className="bg-white/5 border border-white/10 rounded-xl px-4 py-2 text-sm text-white focus:outline-none focus:border-primary transition-all" />
+      {/* ── Day view — pick a date, see every session that day ── */}
+      {isAdmin && (
+        <div className="gl-panel">
+          <div className="gl-panel-head">
+            <div>
+              <span className="gl-eyebrow">Day view</span>
+              <h3 className="gl-h3">Shift calendar</h3>
             </div>
-            {!calDate ? (
-              <p className="text-text-muted text-sm text-center py-6">Pick a date to see all shifts for that day</p>
-            ) : Object.keys(grouped).length === 0 ? (
-              <p className="text-text-muted text-sm text-center py-6">No shifts recorded on {new Date(calDate + 'T12:00:00').toLocaleDateString('en-US',{weekday:'long',day:'numeric',month:'long'})}</p>
-            ) : (
-              <div className="space-y-3">
-                <p className="text-[10px] text-primary font-black uppercase tracking-widest mb-4">
-                  {Object.keys(grouped).length} staff · {dayShifts.length} sessions on {new Date(calDate + 'T12:00:00').toLocaleDateString('en-US',{weekday:'short',day:'numeric',month:'short'})}
-                </p>
-                {Object.values(grouped).map((g, i) => (
-                  <div key={i} className="bg-white/5 rounded-2xl p-4 border border-white/5">
-                    <div className="flex items-center justify-between mb-3">
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-full overflow-hidden border border-primary/20">
-                          <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${g.name}`} alt="" className="w-full h-full" />
-                        </div>
+            <input type="date" value={calDate} onChange={e => setCalDate(e.target.value)}
+              aria-label="Shift calendar date"
+              className="gl-input" style={{ width: 'auto', minWidth: 158 }} />
+          </div>
+          {!calDate ? (
+            <p className="gl-muted" style={{ textAlign: 'center', padding: '26px 0' }}>
+              Pick a date to see every shift logged that day.
+            </p>
+          ) : dayLoading ? (
+            <div className="space-y-2">
+              {[0, 1].map(i => <div key={i} className="gl-skeleton" style={{ height: 96, borderRadius: 'var(--gl-r-md)' }} />)}
+            </div>
+          ) : dayShifts.length === 0 ? (
+            <div className="gl-empty" style={{ padding: '26px 16px' }}>
+              <Calendar size={26} style={{ color: 'var(--gl-ink-faint)' }} />
+              <p className="gl-empty__title">No shifts on this day</p>
+              <p className="gl-muted">
+                Nothing recorded for {new Date(calDate + 'T12:00:00').toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <p className="gl-eyebrow">
+                {Object.keys(dayGrouped).length} {Object.keys(dayGrouped).length === 1 ? 'staff member' : 'staff members'} · {dayShifts.length} {dayShifts.length === 1 ? 'session' : 'sessions'} on {new Date(calDate + 'T12:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}
+              </p>
+              {Object.entries(dayGrouped).map(([personKey, g]) => {
+                const roleMeta = ROLE_META[g.role];
+                const totalMins = g.sessions.reduce((a, s) => a + (s.duration_minutes || 0), 0);
+                return (
+                  <div key={personKey} className="gl-card gl-card--flat">
+                    <div className="gl-row" style={{ justifyContent: 'space-between', gap: 10, marginBottom: 10 }}>
+                      <div className="gl-row" style={{ gap: 10, flexWrap: 'nowrap' }}>
+                        <span style={{ width: 32, height: 32, borderRadius: 'var(--gl-r-pill)', overflow: 'hidden', border: '1px solid var(--gl-line)', flexShrink: 0 }}>
+                          <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${g.name}`} alt="" style={{ width: '100%', height: '100%' }} />
+                        </span>
                         <div>
-                          <p className="text-sm font-black text-white">{g.name}</p>
-                          <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full uppercase border ${roleBadge[g.role] || 'text-text-muted bg-white/5 border-white/10'}`}>{g.role}</span>
+                          <p style={{ fontSize: 13, fontWeight: 700, color: 'var(--gl-ink-strong)' }}>{g.name}</p>
+                          <span className="gl-badge"
+                            style={roleMeta
+                              ? { background: roleMeta.soft, color: roleMeta.ink, borderColor: roleMeta.line, textTransform: 'capitalize' }
+                              : { textTransform: 'capitalize' }}>
+                            {g.role}
+                          </span>
                         </div>
                       </div>
-                      <p className="text-[10px] text-text-muted">{g.sessions.length} session{g.sessions.length > 1 ? 's' : ''}</p>
+                      <p className="gl-muted" style={{ fontSize: 11 }}>
+                        {g.sessions.length} {g.sessions.length === 1 ? 'session' : 'sessions'}
+                      </p>
                     </div>
-                    <div className="space-y-1.5">
+                    <div style={{ display: 'grid', gap: 6 }}>
                       {g.sessions.map((s, j) => (
-                        <div key={j} className="flex items-center justify-between bg-black/20 rounded-xl px-4 py-2 text-xs">
-                          <div className="flex items-center gap-3">
-                            <span className="text-green-400 font-bold">IN: {s.check_in ? new Date(s.check_in).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}) : '—'}</span>
-                            <span className="text-white/20">→</span>
-                            <span className={`font-bold ${s.check_out ? 'text-red-400' : 'text-yellow-400 animate-pulse'}`}>
-                              OUT: {s.check_out ? new Date(s.check_out).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}) : 'Active'}
+                        <div key={s._id || j} className="gl-row"
+                          style={{
+                            justifyContent: 'space-between', alignItems: 'center', gap: 10,
+                            background: j % 2 ? 'var(--gl-surface)' : 'var(--gl-surface-sunken)',
+                            border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-sm)', padding: '8px 12px',
+                          }}>
+                          <div className="gl-row" style={{ gap: 8, flexWrap: 'nowrap', fontSize: 12, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+                            <span style={{ color: '#15803d' }}>
+                              In {s.check_in ? new Date(s.check_in).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '—'}
                             </span>
+                            <span style={{ color: 'var(--gl-ink-faint)' }}>→</span>
+                            {s.check_out ? (
+                              <span style={{ color: '#b91c1c' }}>
+                                Out {new Date(s.check_out).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+                              </span>
+                            ) : (
+                              <span className="gl-badge gl-badge--success">On shift</span>
+                            )}
                           </div>
-                          <span className="text-primary font-black">{s.duration_minutes ? `${Math.floor(s.duration_minutes/60)}h ${s.duration_minutes%60}m` : '—'}</span>
+                          <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--gl-ink)', fontVariantNumeric: 'tabular-nums' }}>
+                            {formatDuration(s.duration_minutes)}
+                          </span>
                         </div>
                       ))}
                     </div>
-                    <p className="text-[10px] text-primary font-black mt-2 text-right">
-                      Total: {(g.sessions.reduce((a,s) => a+(s.duration_minutes||0), 0)/60).toFixed(1)}h
+                    <p className="gl-muted" style={{ fontSize: 11, fontWeight: 700, textAlign: 'right', marginTop: 8 }}>
+                      Total {(totalMins / 60).toFixed(1)}h
                     </p>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
-        );
-      })()}
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
     </div>
   );
@@ -3930,15 +4654,24 @@ const StaffManagement = ({ currentUserRole, onViewProfile }) => {
     catch (err) { flash(err.message, 'error'); }
   };
 
-  const roleColor = {
-    manager:  'text-blue-400 bg-blue-500/10 border-blue-500/20',
-    waiter:  'text-green-400 bg-green-500/10 border-green-500/20',
-    chef:     'text-orange-400 bg-orange-500/10 border-orange-500/20',
-    servant:  'text-purple-400 bg-purple-500/10 border-purple-500/20',
-    helper:   'text-pink-400 bg-pink-500/10 border-pink-500/20',
-    cleaner:  'text-cyan-400 bg-cyan-500/10 border-cyan-500/20',
-    security: 'text-yellow-400 bg-yellow-500/10 border-yellow-500/20',
+  // One tint per role so the roster can be scanned without reading the label.
+  const roleChip = {
+    manager:  'bg-blue-50 text-blue-700 border-blue-200',
+    waiter:   'bg-emerald-50 text-emerald-700 border-emerald-200',
+    chef:     'bg-orange-50 text-orange-700 border-orange-200',
+    servant:  'bg-violet-50 text-violet-700 border-violet-200',
+    helper:   'bg-pink-50 text-pink-700 border-pink-200',
+    cleaner:  'bg-cyan-50 text-cyan-700 border-cyan-200',
+    security: 'bg-amber-50 text-amber-800 border-amber-300',
   };
+  // Bare text colour for places that only need the ink (e.g. the duplicate-email dialog)
+  const roleText = {
+    manager: 'text-blue-700', waiter: 'text-emerald-700', chef: 'text-orange-700',
+    servant: 'text-violet-700', helper: 'text-pink-700', cleaner: 'text-cyan-700',
+    security: 'text-amber-800',
+  };
+  // Shared column-header type so the six roster columns stay in step
+  const thStyle = { fontSize: 10, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)' };
 
   const filteredStaff = roleFilter === 'all' ? staff : staff.filter(u => u.role === roleFilter);
 
@@ -3955,16 +4688,19 @@ const StaffManagement = ({ currentUserRole, onViewProfile }) => {
 
   return (
     <div className="space-y-4 md:space-y-8">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="gl-section-head" style={{ marginBottom: 0 }}>
         <div>
-          <h2 className="text-2xl md:text-3xl font-bold text-white mb-1">Staff Management</h2>
-          <p className="text-text-muted text-sm">{currentUserRole === 'owner' ? 'Manage all managers, waiters & chefs' : 'Manage waiters and chefs'}</p>
+          <span className="gl-eyebrow">Team roster</span>
+          <h2 className="gl-h2" style={{ marginTop: 2, display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Users size={26} style={{ color: 'var(--gl-accent)' }} />Staff Management
+          </h2>
+          <p className="gl-muted">{currentUserRole === 'owner' ? 'Manage all managers, waiters & chefs' : 'Manage waiters and chefs'}</p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <button onClick={load} className="flex items-center gap-2 px-3 md:px-4 py-2 bg-white/5 border border-white/10 rounded-xl text-xs font-bold text-text-muted hover:text-white hover:bg-white/10 transition-all">
+          <button onClick={load} className="gl-btn gl-btn-secondary">
             <RefreshCw size={13} /> <span className="hidden sm:inline">Refresh</span>
           </button>
-          <button onClick={openAdd} className="flex items-center gap-2 px-4 md:px-6 py-3 bg-primary text-white rounded-xl text-xs font-black uppercase tracking-widest hover:bg-primary-hover shadow-lg shadow-primary/25">
+          <button onClick={openAdd} className="gl-btn gl-btn-primary">
             <Plus size={14} /> Add Staff
           </button>
         </div>
@@ -3972,85 +4708,96 @@ const StaffManagement = ({ currentUserRole, onViewProfile }) => {
 
       <AnimatePresence>{msg.text && <Flash msg={msg} />}</AnimatePresence>
 
-      {/* Role filter buttons */}
-      <div className="flex items-center gap-2 flex-wrap">
-        <span className="text-[10px] text-text-muted font-black uppercase tracking-widest">Filter:</span>
+      {/* Role filter chips */}
+      <div className="flex items-center gap-1.5 flex-wrap">
         {['all', ...allowedRoles].map(r => (
           <button key={r} onClick={() => setRoleFilter(r)}
-            className={`px-3 py-1.5 md:px-4 md:py-2 rounded-xl text-[10px] font-black uppercase tracking-widest border transition-all ${roleFilter === r
-              ? r === 'all' ? 'bg-primary text-white border-primary' : roleColor[r] + ' opacity-100'
-              : 'bg-white/5 border-white/10 text-text-muted hover:text-white'}`}>
-            {r} {r !== 'all' && `(${staff.filter(u => u.role === r).length})`}
+            className={`gl-chip gl-chip--interactive ${roleFilter === r ? 'is-active' : ''}`}>
+            {r === 'all' ? 'All' : r}
+            {r !== 'all' && (
+              <span style={{ opacity: .65 }}>{staff.filter(u => u.role === r).length}</span>
+            )}
           </button>
         ))}
-        <span className="ml-auto text-[10px] text-text-muted">{filteredStaff.length} shown</span>
+        <span className="gl-muted ml-auto" style={{ fontSize: 10, fontWeight: 700 }}>{filteredStaff.length} shown</span>
       </div>
 
       {/* Add/Edit Staff Modal */}
+      {/* Portalled: the dashboard wrapper animates transform, which would
+          otherwise become the containing block for this fixed overlay. */}
+      {createPortal(
       <AnimatePresence>
         {showForm && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
-            <motion.div initial={{ scale: 0.92, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.92, opacity: 0 }}
-              className="bg-[#1a1a1a] rounded-3xl border border-white/10 w-full max-w-md shadow-2xl my-4">
-              <div className="flex items-center justify-between p-6 border-b border-white/10">
-                <h3 className="text-xl font-black text-white">{editTarget ? `Edit ${editTarget.name}` : 'Add New Staff'}</h3>
-                <button onClick={() => setShowForm(false)} className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-all">
+            className="gl-modal-backdrop">
+            <motion.div initial={{ scale: 0.94, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.94, opacity: 0 }}
+              className="gl-modal" style={{ maxWidth: 520, padding: 0, maxHeight: '90vh', display: 'flex', flexDirection: 'column' }}>
+              <div className="flex items-start justify-between gap-3 px-5 py-4" style={{ borderBottom: '1px solid var(--gl-line)' }}>
+                <div className="min-w-0">
+                  <p className="gl-eyebrow" style={{ marginBottom: 2 }}>{editTarget ? 'Update record' : 'New team member'}</p>
+                  <h3 className="gl-h3" style={{ fontSize: 18 }}>{editTarget ? `Edit ${editTarget.name}` : 'Add New Staff'}</h3>
+                </div>
+                <button onClick={() => setShowForm(false)} aria-label="Close"
+                  className="shrink-0"
+                  style={{ width: 32, height: 32, display: 'grid', placeItems: 'center', borderRadius: 10, background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)', color: 'var(--gl-ink-muted)' }}>
                   <X size={16} />
                 </button>
               </div>
-              <form onSubmit={handleSubmit} className="p-6 space-y-4">
+              <form onSubmit={handleSubmit} className="space-y-4" style={{ padding: 20, overflowY: 'auto' }}>
                 <div>
-                  <label className="text-[11px] text-text-muted font-bold uppercase tracking-widest mb-2 block">FULL NAME *</label>
-                  <input type="text" required value={form.name} onChange={sf('name')} placeholder="e.g. Arjun Singh"
-                    className="w-full bg-[#252525] border border-white/10 p-3.5 rounded-xl focus:border-primary outline-none text-white text-sm placeholder:text-white/20" />
+                  <label className="gl-label" htmlFor="staff-name">Full name *</label>
+                  <input id="staff-name" type="text" required value={form.name} onChange={sf('name')} placeholder="e.g. Arjun Singh"
+                    autoComplete="name" className="gl-input" />
                 </div>
                 <div>
-                  <label className="text-[11px] text-text-muted font-bold uppercase tracking-widest mb-2 block">EMAIL *</label>
+                  <label className="gl-label" htmlFor="staff-email">Email *</label>
                   <div className="relative">
-                    <input type="email" required value={form.email} onChange={sf('email')} placeholder="staff@biryanibox.com"
-                      className="w-full bg-[#252525] border border-white/10 p-3.5 pr-12 rounded-xl focus:border-primary outline-none text-white text-sm placeholder:text-white/20" />
-                    <div className="absolute right-3 top-1/2 -translate-y-1/2 w-7 h-7 bg-primary/20 border border-primary/30 rounded-lg flex items-center justify-center">
-                      <Mail size={13} className="text-primary" />
+                    <input id="staff-email" type="email" required value={form.email} onChange={sf('email')} placeholder="staff@biryanibox.com"
+                      autoComplete="email" className="gl-input" style={{ paddingRight: 48 }} />
+                    <div className="absolute top-1/2 -translate-y-1/2 flex items-center justify-center"
+                      style={{ right: 8, width: 30, height: 30, borderRadius: 8, background: 'var(--gl-accent-soft)', border: '1px solid var(--gl-accent-line)', color: 'var(--gl-accent)' }}>
+                      <Mail size={13} />
                     </div>
                   </div>
                 </div>
                 <div>
-                  <label className="text-[11px] text-text-muted font-bold uppercase tracking-widest mb-2 block">MOBILE NUMBER *</label>
-                  <input type="tel" value={form.phone} onChange={sf('phone')} placeholder="+1-555-000-0000" required
-                    className="w-full bg-[#252525] border border-white/10 p-3.5 rounded-xl focus:border-primary outline-none text-white text-sm placeholder:text-white/20" />
+                  <label className="gl-label" htmlFor="staff-phone">Mobile number *</label>
+                  <input id="staff-phone" type="tel" value={form.phone} onChange={sf('phone')} placeholder="+1-555-000-0000" required
+                    autoComplete="tel" className="gl-input" />
                 </div>
                 <div>
-                  <label className="text-[11px] text-text-muted font-bold uppercase tracking-widest mb-2 block">ROLE *</label>
+                  <label className="gl-label" htmlFor="staff-role">Role *</label>
                   <div className="relative">
-                    <select value={form.role} onChange={sf('role')}
-                      className="w-full bg-[#252525] border border-white/10 p-3.5 pr-10 rounded-xl focus:border-primary outline-none text-white text-sm appearance-none cursor-pointer">
+                    <select id="staff-role" value={form.role} onChange={sf('role')} className="gl-select" style={{ paddingRight: 36 }}>
                       {allowedRoles.map(r => (
                         <option key={r} value={r} className="capitalize">{r.charAt(0).toUpperCase() + r.slice(1)}</option>
                       ))}
                     </select>
-                    <ChevronDown size={16} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" />
+                    <ChevronDown size={16} className="absolute top-1/2 -translate-y-1/2 pointer-events-none" style={{ right: 12, color: 'var(--gl-ink-faint)' }} />
                   </div>
                 </div>
                 {!editTarget && (
                   <div>
-                    <label className="text-[11px] text-text-muted font-bold uppercase tracking-widest mb-2 block">PASSWORD *</label>
-                    <PasswordField value={form.password} onChange={sf('password')} placeholder="Min 6 characters" required />
+                    <label className="gl-label" htmlFor="staff-password">Password *</label>
+                    <PasswordField id="staff-password" value={form.password} onChange={sf('password')} placeholder="Min 6 characters" required />
                   </div>
                 )}
 
                 {/* Waiter Table Assignment Section */}
                 {form.role === 'waiter' && (
-                  <div className="bg-green-500/5 border border-green-500/20 rounded-2xl p-4 space-y-3">
+                  <div className="space-y-3" role="group" aria-labelledby="staff-zone-heading" style={{
+                    background: 'var(--gl-success-soft)', border: '1px solid rgba(22,163,74,.24)',
+                    borderRadius: 'var(--gl-r-md)', padding: 16,
+                  }}>
                     <div className="flex items-center gap-2">
-                      <Shield size={14} className="text-green-400" />
-                      <label className="text-[11px] text-green-400 font-black uppercase tracking-widest">
-                        TABLE ZONE ASSIGNMENT
-                      </label>
+                      <Shield size={14} style={{ color: '#15803d' }} />
+                      <span id="staff-zone-heading" style={{ fontSize: 10, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: '#15803d' }}>
+                        Table zone assignment
+                      </span>
                     </div>
-                    <p className="text-[10px] text-text-muted">Select which tables this waiter will manage. Only this waiter will receive notifications for these tables.</p>
+                    <p className="gl-muted" style={{ fontSize: 10 }}>Select which tables this waiter will manage. Only this waiter will receive notifications for these tables.</p>
                     {allTables.length === 0 ? (
-                      <p className="text-[10px] text-text-muted italic">No tables available yet. Add tables first from the Table Status module.</p>
+                      <p className="gl-muted" style={{ fontSize: 10, fontStyle: 'italic' }}>No tables available yet. Add tables first from the Table Status module.</p>
                     ) : (
                       <div className="grid grid-cols-3 gap-2 max-h-48 overflow-y-auto pr-1">
                         {allTables.map(t => {
@@ -4062,19 +4809,21 @@ const StaffManagement = ({ currentUserRole, onViewProfile }) => {
                               key={t._id}
                               type="button"
                               onClick={() => toggleTableSelection(t._id)}
-                              className={`p-2.5 rounded-xl border text-center transition-all ${
-                                isSelected
-                                  ? 'bg-green-500/20 border-green-500/50 text-green-400'
-                                  : isOwnedByOther
-                                  ? 'bg-orange-500/10 border-orange-500/20 text-orange-400 opacity-70'
-                                  : 'bg-white/5 border-white/10 text-text-muted hover:border-white/30 hover:text-white'
-                              }`}
+                              aria-pressed={isSelected}
+                              className="text-center transition-all"
+                              style={{
+                                padding: 10,
+                                borderRadius: 'var(--gl-r-sm)',
+                                background: isSelected ? 'var(--gl-success-soft)' : isOwnedByOther ? 'var(--gl-warning-soft)' : 'var(--gl-surface)',
+                                border: `1px solid ${isSelected ? 'rgba(22,163,74,.5)' : isOwnedByOther ? 'rgba(217,119,6,.3)' : 'var(--gl-line)'}`,
+                                color: isSelected ? '#15803d' : isOwnedByOther ? '#92400e' : 'var(--gl-ink-muted)',
+                              }}
                             >
-                              <p className="text-[10px] font-black">{t.label}</p>
-                              {t.type === 'vip' && <p className="text-[8px] text-amber-400">VIP</p>}
-                              {isSelected && <p className="text-[8px] text-green-400">✓ Selected</p>}
+                              <p style={{ fontSize: 10, fontWeight: 800 }}>{t.label}</p>
+                              {t.type === 'vip' && <p style={{ fontSize: 8, color: '#b45309' }}>VIP</p>}
+                              {isSelected && <p style={{ fontSize: 8, color: '#15803d' }}>✓ Selected</p>}
                               {isOwnedByOther && !isSelected && (
-                                <p className="text-[8px] text-orange-400 truncate">{ownerName}</p>
+                                <p className="truncate" style={{ fontSize: 8, color: '#b45309' }}>{ownerName}</p>
                               )}
                             </button>
                           );
@@ -4082,82 +4831,88 @@ const StaffManagement = ({ currentUserRole, onViewProfile }) => {
                       </div>
                     )}
                     {selectedTableIds.length > 0 && (
-                      <p className="text-[10px] text-green-400 font-bold">
+                      <p style={{ fontSize: 10, fontWeight: 700, color: '#15803d' }}>
                         {selectedTableIds.length} table{selectedTableIds.length !== 1 ? 's' : ''} selected
                       </p>
                     )}
                     {selectedTableIds.length === 0 && (
-                      <p className="text-[10px] text-text-muted italic">No tables selected — this waiter will handle Delivery & Pickup only.</p>
+                      <p className="gl-muted" style={{ fontSize: 10, fontStyle: 'italic' }}>No tables selected — this waiter will handle Delivery & Pickup only.</p>
                     )}
                   </div>
                 )}
 
-                <details className="group">
-                  <summary className="text-[10px] text-primary font-black uppercase tracking-widest cursor-pointer hover:text-primary/80 list-none flex items-center gap-2">
-                    <Plus size={12} /> Additional Details (optional)
+                <details>
+                  <summary className="cursor-pointer flex items-center gap-2"
+                    style={{ fontSize: 10, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-accent-hover)', listStyle: 'none' }}>
+                    <Plus size={12} /> Additional details (optional)
                   </summary>
-                  <div className="mt-4 space-y-3 pt-3 border-t border-white/10">
+                  <div className="space-y-3" style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--gl-line)' }}>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 md:gap-3">
                       {[
                         { label: 'Date of Birth', field: 'dob', type: 'date' },
                         { label: 'Joining Date', field: 'joining_date', type: 'date' },
                         { label: 'City', field: 'city', type: 'text' },
-                        { label: 'Salary ($)', field: 'salary', type: 'number' },
+                        { label: 'Salary (₹)', field: 'salary', type: 'number' },
                       ].map(({ label, field, type }) => (
                         <div key={field}>
-                          <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1 block">{label}</label>
-                          <input type={type} value={form[field]} onChange={sf(field)}
-                            className="w-full bg-[#252525] border border-white/10 p-2.5 rounded-xl focus:border-primary outline-none text-white text-xs" />
+                          <label className="gl-label" htmlFor={`staff-${field}`}>{label}</label>
+                          <input id={`staff-${field}`} type={type} value={form[field]} onChange={sf(field)} className="gl-input" />
                         </div>
                       ))}
                     </div>
                   </div>
                 </details>
-                <div className="flex gap-3 pt-2">
+                <div className="flex gap-3" style={{ paddingTop: 8 }}>
                   <button type="button" onClick={() => setShowForm(false)}
-                    className="flex-1 py-3.5 border border-white/20 rounded-2xl text-sm font-bold text-white/70 hover:bg-white/5 transition-all">Cancel</button>
-                  <button type="submit"
-                    className="flex-1 py-3.5 bg-primary hover:bg-primary-hover text-white rounded-2xl text-sm font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2 shadow-lg shadow-primary/20">
-                    <Save size={15} />{editTarget ? 'UPDATE STAFF' : 'CREATE STAFF'}
+                    className="gl-btn gl-btn-secondary gl-btn-block">Cancel</button>
+                  <button type="submit" className="gl-btn gl-btn-primary gl-btn-block">
+                    <Save size={15} />{editTarget ? 'Update Staff' : 'Create Staff'}
                   </button>
                 </div>
               </form>
             </motion.div>
           </motion.div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>,
+      document.body)}
 
       {/* Staff table */}
-      {loading ? <div className="flex justify-center py-20"><Loader size={28} className="animate-spin text-primary" /></div> : (
-        <div className="bg-secondary/40 rounded-3xl border border-white/5 overflow-hidden">
+      {loading ? (
+        <div className="flex justify-center py-20">
+          <Loader size={28} className="animate-spin" style={{ color: 'var(--gl-accent)' }} />
+        </div>
+      ) : (
+        <div style={{ background: 'var(--gl-surface)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-lg)', overflow: 'hidden' }}>
           {/* Column Headers — hidden on mobile, shown md+ */}
-          <div className="hidden md:flex items-center px-6 py-3 bg-white/3 border-b border-white/8">
-            <div className="flex-1 min-w-0 text-[10px] font-black uppercase tracking-widest text-text-muted">Staff Member</div>
-            <div className="w-[15%] text-[10px] font-black uppercase tracking-widest text-text-muted">Role</div>
-            <div className="w-[15%] text-[10px] font-black uppercase tracking-widest text-text-muted">Mobile Number</div>
-            <div className="w-[10%] text-[10px] font-black uppercase tracking-widest text-text-muted">Status</div>
-            <div className="w-[10%] text-[10px] font-black uppercase tracking-widest text-text-muted">Availability</div>
-            <div className="w-[120px] text-[10px] font-black uppercase tracking-widest text-text-muted text-right pr-1">Actions</div>
+          <div className="hidden md:flex items-center px-6 py-3"
+            style={{ background: 'var(--gl-surface-sunken)', borderBottom: '1px solid var(--gl-line)' }}>
+            <div className="flex-1 min-w-0" style={thStyle}>Staff member</div>
+            <div className="w-[15%]" style={thStyle}>Role</div>
+            <div className="w-[15%]" style={thStyle}>Mobile number</div>
+            <div className="w-[10%]" style={thStyle}>Status</div>
+            <div className="w-[10%]" style={thStyle}>Availability</div>
+            <div className="w-[120px] text-right pr-1" style={thStyle}>Actions</div>
           </div>
-          <div className="divide-y divide-white/5">
+          <div className="divide-y divide-slate-100">
             {filteredStaff.map(u => {
               const assignedTables = u.role === 'waiter'
                 ? allTables.filter(t => (t.waiter_id?._id || t.waiter_id) === u._id)
                 : [];
               return (
-                <div key={u._id} className="flex flex-col md:flex-row md:items-center px-4 md:px-6 py-4 md:py-5 hover:bg-white/3 group gap-3 md:gap-0">
+                <div key={u._id} className="flex flex-col md:flex-row md:items-center px-4 md:px-6 py-4 md:py-5 hover:bg-slate-50 group gap-3 md:gap-0 transition-colors">
                   <button
                     onClick={() => onViewProfile && onViewProfile(u)}
                     className="flex items-center gap-4 flex-1 min-w-0 text-left"
                   >
-                    <div className="w-11 h-11 rounded-full border border-primary/30 overflow-hidden shrink-0">
+                    <div className="w-11 h-11 rounded-full overflow-hidden shrink-0"
+                      style={{ border: '1px solid var(--gl-accent-line)', background: 'var(--gl-surface-sunken)' }}>
                       <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${u.name}`} alt="" />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-bold text-white group-hover:text-primary transition-colors">{u.name}</p>
-                      <p className="text-[10px] text-text-muted">{u.email}</p>
+                      <p className="text-sm font-bold text-slate-900 group-hover:text-orange-600 transition-colors">{u.name}</p>
+                      <p className="gl-muted" style={{ fontSize: 10 }}>{u.email}</p>
                       {u.role === 'waiter' && (
-                        <p className="text-[10px] text-green-400 mt-0.5">
+                        <p style={{ fontSize: 10, color: '#15803d', marginTop: 2 }}>
                           {assignedTables.length > 0
                             ? `🪑 ${assignedTables.map(t => t.label).join(', ')}`
                             : '🚗 Delivery & Pickup'}
@@ -4165,54 +4920,55 @@ const StaffManagement = ({ currentUserRole, onViewProfile }) => {
                       )}
                       {/* Mobile-only inline badges */}
                       <div className="flex items-center gap-2 mt-1.5 md:hidden flex-wrap">
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase border ${roleColor[u.role] || 'text-text-muted bg-white/5 border-white/10'}`}>{u.role}</span>
-                        <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full uppercase border ${u.is_active ? 'bg-green-500/10 text-green-400 border-green-500/20' : 'bg-red-500/10 text-red-400 border-red-500/20'}`}>{u.is_active ? 'Active' : 'Disabled'}</span>
-                        {(() => { const onShift = activeShiftIds.has(String(u._id)); return <span className={`flex items-center gap-1 text-[9px] font-bold uppercase ${onShift ? 'text-green-400' : 'text-text-muted'}`}><span className={`w-1.5 h-1.5 rounded-full ${onShift ? 'bg-green-400' : 'bg-white/20'}`}/>{onShift ? 'On Shift' : 'Off Shift'}</span>; })()}
-                        {u.phone && <span className="text-[9px] text-text-muted">📞 {u.phone}</span>}
+                        <span className={`gl-badge ${roleChip[u.role] ? `border ${roleChip[u.role]}` : 'gl-badge--neutral'}`}>{u.role}</span>
+                        <span className={`gl-badge ${u.is_active ? 'gl-badge--success' : 'gl-badge--error'}`}>{u.is_active ? 'Active' : 'Disabled'}</span>
+                        {(() => { const onShift = activeShiftIds.has(String(u._id)); return <span className="flex items-center gap-1" style={{ fontSize: 9, fontWeight: 800, textTransform: 'uppercase', color: onShift ? '#15803d' : 'var(--gl-ink-faint)' }}><span className={`w-1.5 h-1.5 rounded-full`} style={{ background: onShift ? '#16a34a' : 'var(--gl-line-strong)' }}/>{onShift ? 'On Shift' : 'Off Shift'}</span>; })()}
+                        {u.phone && <span className="gl-muted" style={{ fontSize: 9 }}>📞 {u.phone}</span>}
                       </div>
                     </div>
                   </button>
                   {/* Desktop-only columns */}
                   <div className="hidden md:block w-[15%]">
-                    <span className={`text-[10px] font-bold px-3 py-1 rounded-full uppercase border ${roleColor[u.role] || 'text-text-muted bg-white/5 border-white/10'}`}>{u.role}</span>
+                    <span className={`gl-badge ${roleChip[u.role] ? `border ${roleChip[u.role]}` : 'gl-badge--neutral'}`}>{u.role}</span>
                   </div>
-                  <div className="hidden md:block w-[15%] text-xs text-text-muted">{u.phone || '—'}</div>
+                  <div className="hidden md:block w-[15%] text-slate-600" style={{ fontSize: 12 }}>{u.phone || '—'}</div>
                   <div className="hidden md:block w-[10%]">
-                    <span className={`text-[9px] font-bold px-2 py-1 rounded-full uppercase border ${u.is_active ? 'bg-green-500/10 text-green-400 border-green-500/20' : 'bg-red-500/10 text-red-400 border-red-500/20'}`}>
+                    <span className={`gl-badge ${u.is_active ? 'gl-badge--success' : 'gl-badge--error'}`}>
                       {u.is_active ? 'Active' : 'Disabled'}
                     </span>
                   </div>
                   <div className="hidden md:flex w-[10%] items-center gap-1.5">
                     {(() => { const onShift = activeShiftIds.has(String(u._id)); return (<>
-                      <span className={`w-2 h-2 rounded-full shrink-0 ${onShift ? 'bg-green-400 shadow-sm shadow-green-400/60 animate-pulse' : 'bg-white/20'}`} />
-                      <span className={`text-[9px] font-bold uppercase ${onShift ? 'text-green-400' : 'text-text-muted'}`}>
+                      <span className="w-2 h-2 rounded-full shrink-0" style={{ background: onShift ? '#16a34a' : 'var(--gl-line-strong)', boxShadow: onShift ? '0 0 0 3px rgba(22,163,74,.14)' : 'none' }} />
+                      <span style={{ fontSize: 9, fontWeight: 800, textTransform: 'uppercase', color: onShift ? '#15803d' : 'var(--gl-ink-faint)' }}>
                         {onShift ? 'On Shift' : 'Off Shift'}
                       </span>
                     </>); })()}
                   </div>
                   <div className="flex items-center gap-1 md:gap-2 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-all">
                     {onViewProfile && (
-                      <button onClick={() => onViewProfile(u)} className="p-1.5 md:p-2 bg-blue-500/10 text-blue-400 rounded-lg hover:bg-blue-500 hover:text-white transition-all" title="View Profile">
+                      <button onClick={() => onViewProfile(u)} className="p-2 flex items-center justify-center rounded-lg border bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-600 hover:text-white transition-all" title="View Profile" aria-label={`View ${u.name}'s profile`}>
                         <Eye size={13} />
                       </button>
                     )}
-                    <button onClick={() => openEdit(u)} className="p-2 bg-primary/20 text-primary rounded-lg hover:bg-primary hover:text-white transition-all" title="Edit"><Edit2 size={13} /></button>
+                    <button onClick={() => openEdit(u)} className="p-2 flex items-center justify-center rounded-lg border bg-orange-50 text-orange-700 border-orange-200 hover:bg-orange-600 hover:text-white transition-all" title="Edit" aria-label={`Edit ${u.name}`}><Edit2 size={13} /></button>
                     <button onClick={() => toggleActive(u)}
-                      className={`p-2 rounded-lg transition-all ${u.is_active ? 'bg-yellow-500/10 text-yellow-400 hover:bg-yellow-500 hover:text-white' : 'bg-green-500/10 text-green-400 hover:bg-green-500 hover:text-white'}`}
-                      title={u.is_active ? 'Disable' : 'Enable'}>
+                      className={`p-2 flex items-center justify-center rounded-lg border transition-all ${u.is_active ? 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-500 hover:text-white' : 'bg-green-50 text-green-700 border-green-200 hover:bg-green-600 hover:text-white'}`}
+                      title={u.is_active ? 'Disable' : 'Enable'} aria-label={u.is_active ? `Disable ${u.name}` : `Enable ${u.name}`}>
                       {u.is_active ? <ToggleLeft size={13} /> : <ToggleRight size={13} />}
                     </button>
                     {currentUserRole === 'owner' && (
-                      <button onClick={() => setDelConfirm(u)} className="p-2 bg-red-500/10 text-red-400 rounded-lg hover:bg-red-500 hover:text-white transition-all" title="Delete"><Trash2 size={13} /></button>
+                      <button onClick={() => setDelConfirm(u)} className="p-2 flex items-center justify-center rounded-lg border bg-red-50 text-red-600 border-red-200 hover:bg-red-600 hover:text-white transition-all" title="Delete" aria-label={`Remove ${u.name}`}><Trash2 size={13} /></button>
                     )}
                   </div>
                 </div>
               );
             })}
             {filteredStaff.length === 0 && (
-              <div className="py-16 text-center text-text-muted">
-                <Users size={40} className="mx-auto mb-3 opacity-20" />
-                <p className="text-sm font-bold uppercase tracking-widest">No staff found for this role</p>
+              <div className="gl-empty" style={{ border: 'none', borderRadius: 0, background: 'transparent' }}>
+                <Users size={40} style={{ opacity: 0.25 }} />
+                <p className="gl-empty__title">No staff found for this role</p>
+                <p className="gl-muted" style={{ fontSize: 12 }}>Try a different filter or add a team member.</p>
               </div>
             )}
           </div>
@@ -4220,65 +4976,77 @@ const StaffManagement = ({ currentUserRole, onViewProfile }) => {
       )}
 
       {/* Delete confirm */}
+      {createPortal(
       <AnimatePresence>
         {delConfirm && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-6">
+            className="gl-modal-backdrop">
             <motion.div initial={{ scale: 0.9 }} animate={{ scale: 1 }} exit={{ scale: 0.9 }}
-              className="bg-secondary rounded-3xl border border-white/10 p-6 md:p-10 max-w-md w-full mx-4 sm:mx-auto text-center space-y-6">
-              <div className="w-16 h-16 bg-red-500/10 rounded-full flex items-center justify-center mx-auto">
-                <Trash2 size={28} className="text-red-400" />
+              className="gl-modal" style={{ maxWidth: 400, textAlign: 'center' }}>
+              <div className="flex items-center justify-center mx-auto" style={{
+                width: 56, height: 56, marginBottom: 18, borderRadius: 16,
+                background: 'var(--gl-error-soft)', border: '1px solid rgba(220,38,38,.24)', color: 'var(--gl-error)',
+              }}>
+                <Trash2 size={28} />
               </div>
-              <div>
-                <h3 className="text-2xl font-bold mb-2 text-white">Remove Staff?</h3>
-                <p className="text-text-muted text-sm">This will permanently remove <span className="text-white font-bold">{delConfirm.name}</span> ({delConfirm.role}).</p>
-              </div>
-              <div className="flex gap-4">
-                <button onClick={() => setDelConfirm(null)} className="flex-1 py-3 border border-white/20 rounded-xl text-xs font-black uppercase tracking-widest hover:bg-white/5">Cancel</button>
-                <button onClick={() => handleDelete(delConfirm._id)} className="flex-1 py-3 bg-red-500 hover:bg-red-600 text-white rounded-xl text-xs font-black uppercase tracking-widest">Delete</button>
+              <h3 className="gl-h3" style={{ textAlign: 'center', marginBottom: 6 }}>Remove Staff?</h3>
+              <p className="gl-muted" style={{ fontSize: 13, lineHeight: 1.6, textAlign: 'center', marginBottom: 22 }}>
+                This will permanently remove <strong style={{ color: 'var(--gl-ink-strong)' }}>{delConfirm.name}</strong> ({delConfirm.role}).
+              </p>
+              <div className="flex gap-3">
+                <button onClick={() => setDelConfirm(null)} className="gl-btn gl-btn-secondary gl-btn-block">Cancel</button>
+                <button onClick={() => handleDelete(delConfirm._id)} className="gl-btn gl-btn-danger gl-btn-block">Delete</button>
               </div>
             </motion.div>
           </motion.div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>,
+      document.body)}
 
       {/* Duplicate email popup */}
+      {createPortal(
       <AnimatePresence>
         {dupEmailAlert && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-6">
+            className="gl-modal-backdrop">
             <motion.div initial={{ scale: 0.9 }} animate={{ scale: 1 }} exit={{ scale: 0.9 }}
-              className="bg-secondary rounded-3xl border border-yellow-500/30 p-6 md:p-10 max-w-md w-full mx-4 sm:mx-auto text-center space-y-5">
-              <div className="w-16 h-16 bg-yellow-500/10 rounded-full flex items-center justify-center mx-auto border border-yellow-500/20">
-                <span className="text-3xl">⚠️</span>
+              className="gl-modal" style={{ maxWidth: 420, textAlign: 'center' }}>
+              <div className="flex items-center justify-center mx-auto" style={{
+                width: 56, height: 56, marginBottom: 18, borderRadius: 16, fontSize: 26,
+                background: 'var(--gl-warning-soft)', border: '1px solid rgba(217,119,6,.26)',
+              }}>
+                ⚠️
               </div>
-              <div>
-                <h3 className="text-xl font-black mb-2 text-white">Email Already Registered</h3>
-                <p className="text-text-muted text-sm mb-4">This email address is already in use by an existing staff member:</p>
-                <div className="bg-yellow-500/10 border border-yellow-500/20 rounded-2xl p-4 space-y-2 text-left">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] text-white/40 uppercase tracking-widest font-bold">Name</span>
-                    <span className="text-sm font-black text-white">{dupEmailAlert.name}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] text-white/40 uppercase tracking-widest font-bold">Role</span>
-                    <span className={`text-sm font-black capitalize ${roleColor[dupEmailAlert.role]?.split(' ')[0] || 'text-primary'}`}>{dupEmailAlert.role}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] text-white/40 uppercase tracking-widest font-bold">Email</span>
-                    <span className="text-xs font-bold text-yellow-400">{dupEmailAlert.email}</span>
-                  </div>
+              <h3 className="gl-h3" style={{ textAlign: 'center', marginBottom: 6 }}>Email Already Registered</h3>
+              <p className="gl-muted" style={{ fontSize: 13, lineHeight: 1.6, textAlign: 'center', marginBottom: 16 }}>
+                This email address is already in use by an existing staff member:
+              </p>
+              <div className="space-y-2" style={{
+                background: 'var(--gl-warning-soft)', border: '1px solid rgba(217,119,6,.26)',
+                borderRadius: 'var(--gl-r-md)', padding: 14, textAlign: 'left',
+              }}>
+                <div className="flex items-center justify-between gap-3">
+                  <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)' }}>Name</span>
+                  <span style={{ fontSize: 13, fontWeight: 800, color: 'var(--gl-ink-strong)' }}>{dupEmailAlert.name}</span>
                 </div>
-                <p className="text-white/40 text-xs mt-4">Please use a different email address to add this staff member.</p>
+                <div className="flex items-center justify-between gap-3">
+                  <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)' }}>Role</span>
+                  <span className={`capitalize ${roleText[dupEmailAlert.role] || 'text-orange-700'}`} style={{ fontSize: 13, fontWeight: 800 }}>{dupEmailAlert.role}</span>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)' }}>Email</span>
+                  <span className="break-all" style={{ fontSize: 11, fontWeight: 700, color: '#b45309' }}>{dupEmailAlert.email}</span>
+                </div>
               </div>
-              <button onClick={() => setDupEmailAlert(null)}
-                className="w-full py-3 bg-primary hover:bg-primary-hover text-white rounded-xl text-xs font-black uppercase tracking-widest transition-all">
+              <p className="gl-muted" style={{ fontSize: 11, marginTop: 14 }}>Please use a different email address to add this staff member.</p>
+              <button onClick={() => setDupEmailAlert(null)} className="gl-btn gl-btn-primary gl-btn-block" style={{ marginTop: 18 }}>
                 OK, Use Different Email
               </button>
             </motion.div>
           </motion.div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>,
+      document.body)}
     </div>
   );
 };
@@ -4335,16 +5103,21 @@ const LeaveModule = ({ user }) => {
     catch (err) { flash(err.message, 'error'); }
   };
 
-  const statusColors = {
-    pending:  'bg-yellow-500/10 text-yellow-400 border-yellow-500/20',
-    approved: 'bg-green-500/10 text-green-400 border-green-500/20',
-    rejected: 'bg-red-500/10 text-red-400 border-red-500/20',
+  // Status and type both resolve to tokens once, then feed the tile border, the
+  // row accent and the badge without any of them drifting apart.
+  const LEAVE_STATUS = {
+    pending:  { label: 'Pending',  ink: '#b45309', soft: 'var(--gl-warning-soft)', line: 'rgba(217, 119, 6, 0.26)' },
+    approved: { label: 'Approved', ink: '#15803d', soft: 'var(--gl-success-soft)', line: 'rgba(22, 163, 74, 0.24)' },
+    rejected: { label: 'Rejected', ink: '#b91c1c', soft: 'var(--gl-error-soft)',   line: 'rgba(220, 38, 38, 0.24)' },
   };
-
-  const typeColors = {
-    casual: 'text-blue-400', sick: 'text-red-400', emergency: 'text-orange-400',
-    annual: 'text-purple-400', unpaid: 'text-gray-400',
+  const LEAVE_TYPE = {
+    casual:    { label: 'Casual',    ink: 'var(--gl-ink-muted)' },
+    sick:      { label: 'Sick',      ink: '#b91c1c' },
+    emergency: { label: 'Emergency', ink: '#c2410c' },
+    annual:    { label: 'Annual',    ink: '#1d4ed8' },
+    unpaid:    { label: 'Unpaid',    ink: 'var(--gl-ink-muted)' },
   };
+  const LEAVE_TYPE_KEYS = ['casual', 'sick', 'emergency', 'annual', 'unpaid'];
 
   // Permission check: can this user approve THIS leave?
   // leave.role is stored at creation time; fall back to leave.user_id?.role if populated
@@ -4370,23 +5143,24 @@ const LeaveModule = ({ user }) => {
       : leaves.filter(l => l.status === filterStatus);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="gl-section-head" style={{ marginBottom: 0 }}>
         <div>
-          <h2 className="text-2xl md:text-3xl font-black text-white flex items-center gap-3"><Briefcase size={28} className="text-primary" />Leave Module</h2>
-          <p className="text-text-muted text-sm mt-1">
-            {isStaff ? 'Apply and track your leave requests' : 'Manage and approve leave applications'}
+          <span className="gl-eyebrow">Team · time off</span>
+          <h2 className="gl-h2" style={{ marginTop: 2 }}>Leave module</h2>
+          <p className="gl-muted">
+            {isStaff ? 'Apply for leave and track the outcome' : 'Review and approve leave applications'}
+            {' · '}{leaves.length} {leaves.length === 1 ? 'request' : 'requests'}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <button onClick={load} className="flex items-center gap-2 px-4 py-2 bg-white/5 border border-white/10 rounded-xl text-xs font-bold text-text-muted hover:text-white hover:bg-white/10 transition-all">
+        <div className="gl-row" style={{ gap: 8 }}>
+          <button onClick={load} className="gl-btn gl-btn-secondary gl-btn-sm">
             <RefreshCw size={13} /> Refresh
           </button>
           {!isOwner && (
-            <button onClick={() => setShowForm(s => !s)}
-              className="flex items-center gap-2 px-5 py-3 bg-primary text-white rounded-xl text-xs font-black uppercase tracking-widest hover:bg-primary-hover transition-all">
-              <Plus size={14} /> Apply Leave
+            <button onClick={() => setShowForm(s => !s)} className="gl-btn gl-btn-primary gl-btn-sm">
+              <Plus size={14} /> {showForm ? 'Close form' : 'Apply for leave'}
             </button>
           )}
         </div>
@@ -4394,168 +5168,196 @@ const LeaveModule = ({ user }) => {
 
       <AnimatePresence>{msg.text && <Flash msg={msg} />}</AnimatePresence>
 
-      {/* Stats — 4 tabs: Pending / Approved / Rejected / Mine */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 md:gap-4">
+      {/* Status tiles double as filters — click again to clear */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 md:gap-3">
         {[
-          { label: 'Pending',          value: pending,         color: 'text-yellow-400', bg: 'bg-yellow-500/10', border: 'border-yellow-500/30', filter: 'pending'  },
-          { label: 'Approved',         value: approved,        color: 'text-green-400',  bg: 'bg-green-500/10',  border: 'border-green-500/30',  filter: 'approved' },
-          { label: 'Rejected',         value: rejected,        color: 'text-red-400',    bg: 'bg-red-500/10',    border: 'border-red-500/30',    filter: 'rejected' },
-          { label: 'My Applications',  value: myLeaves.length, color: 'text-primary',    bg: 'bg-primary/10',    border: 'border-primary/20',    filter: 'mine'     },
-        ].map(({ label, value, color, bg, border, filter }) => {
-          const isActive = filterStatus === filter;
+          { label: 'Pending',         value: pending,         filter: 'pending',  ink: '#b45309', soft: 'var(--gl-warning-soft)' },
+          { label: 'Approved',        value: approved,        filter: 'approved', ink: '#15803d', soft: 'var(--gl-success-soft)' },
+          { label: 'Rejected',        value: rejected,        filter: 'rejected', ink: '#b91c1c', soft: 'var(--gl-error-soft)' },
+          { label: 'My applications', value: myLeaves.length, filter: 'mine',     ink: 'var(--gl-accent-hover)', soft: 'var(--gl-accent-soft)' },
+        ].map(({ label, value, filter, ink, soft }) => {
+          const active = filterStatus === filter;
           return (
-            <button
-              key={label}
-              onClick={() => setFilterStatus(isActive ? 'all' : filter)}
-              className={`${bg} rounded-2xl border p-5 text-center transition-all hover:scale-[1.03] active:scale-100 cursor-pointer ${isActive ? `${border} ring-2 ring-offset-1 ring-offset-bg-main ${border.replace('border-', 'ring-')}` : 'border-white/5'}`}
-            >
-              <p className={`text-2xl md:text-3xl font-black ${color}`}>{value}</p>
-              <p className="text-[10px] text-text-muted uppercase font-bold tracking-widest mt-1">{label}</p>
-              {isActive && <p className={`text-[9px] font-black uppercase tracking-widest mt-1 ${color} opacity-70`}>● Filtered</p>}
+            <button key={filter} onClick={() => setFilterStatus(active ? 'all' : filter)}
+              aria-pressed={active}
+              className="gl-kpi"
+              style={{
+                textAlign: 'left', cursor: 'pointer', width: '100%',
+                background: active ? soft : 'var(--gl-surface)',
+                borderColor: active ? ink : 'var(--gl-line)',
+              }}>
+              <span className="gl-kpi__label" style={{ minWidth: 0 }}>{label}</span>
+              <span className="gl-kpi__value" style={{ color: ink }}>{value}</span>
+              <span className="gl-muted" style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase' }}>
+                {active ? 'Filtering' : 'Filter'}
+              </span>
             </button>
           );
         })}
       </div>
 
-      {/* Apply Form */}
+      {/* Apply form */}
       <AnimatePresence>
         {showForm && (
           <motion.div initial={{ opacity: 0, y: -16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -16 }}
-            className="bg-secondary/40 rounded-3xl border border-primary/30 p-4 md:p-8">
-            <h3 className="text-lg font-bold mb-6 text-white">New Leave Application</h3>
-            <form onSubmit={handleApply} className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
+            className="gl-panel">
+            <div className="gl-panel-head">
               <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">From Date *</label>
-                <input type="date" required value={form.from_date}
-                  style={{ colorScheme: 'dark' }}
+                <span className="gl-eyebrow">New request</span>
+                <h3 className="gl-h3">Leave application</h3>
+              </div>
+            </div>
+            <form onSubmit={handleApply} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="gl-field">
+                <label className="gl-label" htmlFor="leave-from">From date *</label>
+                <input id="leave-from" type="date" required value={form.from_date}
                   min={new Date().toISOString().split('T')[0]}
                   onChange={e => {
                     const newFrom = e.target.value;
                     setForm(p => ({
                       ...p,
                       from_date: newFrom,
-                      // Auto-reset to_date if it would be before from_date
+                      // Auto-reset to_date if it would land before from_date
                       to_date: (p.to_date && p.to_date < newFrom) ? newFrom : p.to_date,
                     }));
                   }}
-                  className="w-full bg-bg-main border border-white/20 p-3 rounded-xl focus:border-primary outline-none text-white text-sm" />
+                  className="gl-input" />
               </div>
-              <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">To Date *</label>
-                <input type="date" required value={form.to_date}
-                  style={{ colorScheme: 'dark' }}
+              <div className="gl-field">
+                <label className="gl-label" htmlFor="leave-to">To date *</label>
+                <input id="leave-to" type="date" required value={form.to_date}
                   min={form.from_date || new Date().toISOString().split('T')[0]}
                   onChange={sf('to_date')}
-                  className="w-full bg-bg-main border border-white/20 p-3 rounded-xl focus:border-primary outline-none text-white text-sm" />
+                  className="gl-input" />
               </div>
-              <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Leave Type</label>
-                <select value={form.leave_type} onChange={sf('leave_type')}
-                  className="w-full bg-bg-main border border-white/10 p-3 rounded-xl focus:border-primary outline-none text-white text-sm appearance-none">
-                  {['casual', 'sick', 'emergency', 'annual', 'unpaid'].map(t => (
-                    <option key={t} value={t} className="capitalize">{t.charAt(0).toUpperCase() + t.slice(1)}</option>
+              <div className="gl-field">
+                <label className="gl-label" htmlFor="leave-type">Leave type</label>
+                <select id="leave-type" value={form.leave_type} onChange={sf('leave_type')} className="gl-select">
+                  {LEAVE_TYPE_KEYS.map(t => (
+                    <option key={t} value={t}>{LEAVE_TYPE[t].label}</option>
                   ))}
                 </select>
               </div>
-              <div className="md:col-span-1">
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Reason *</label>
-                <textarea required value={form.reason} onChange={sf('reason')} rows={1}
-                  className="w-full bg-bg-main border border-white/10 p-3 rounded-xl focus:border-primary outline-none text-white text-sm resize-none" />
+              <div className="gl-field sm:col-span-2">
+                <label className="gl-label" htmlFor="leave-reason">Reason *</label>
+                <textarea id="leave-reason" required value={form.reason} onChange={sf('reason')} rows={2}
+                  placeholder="Briefly explain the absence…" className="gl-textarea" />
               </div>
-              <div className="md:col-span-2 flex gap-3">
-                <button type="submit" className="px-8 py-3 bg-primary text-white rounded-xl text-xs font-black uppercase tracking-widest hover:bg-primary-hover">Submit</button>
-                <button type="button" onClick={() => setShowForm(false)} className="px-8 py-3 border border-white/20 rounded-xl text-xs font-black uppercase tracking-widest hover:bg-white/5">Cancel</button>
+              <div className="sm:col-span-2 gl-row" style={{ gap: 8 }}>
+                <button type="submit" className="gl-btn gl-btn-primary">Submit application</button>
+                <button type="button" onClick={() => setShowForm(false)} className="gl-btn gl-btn-ghost">Cancel</button>
               </div>
             </form>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Leaves List */}
-      {loading ? <div className="flex justify-center py-20"><Loader size={28} className="animate-spin text-primary" /></div> : (
+      {/* Leaves list */}
+      {loading ? (
+        <div className="space-y-3">
+          {[0, 1, 2].map(i => <div key={i} className="gl-skeleton" style={{ height: 148, borderRadius: 'var(--gl-r-md)' }} />)}
+        </div>
+      ) : (
         <div className="space-y-3">
           {filterStatus !== 'all' && (
-            <div className="flex items-center justify-between px-4 py-2 bg-white/5 rounded-xl border border-white/10">
-              <span className="text-xs font-bold text-text-muted uppercase tracking-widest">
-                Showing: <span className="text-white capitalize">{filterStatus}</span> ({displayedLeaves.length})
+            <div className="gl-row" style={{ justifyContent: 'space-between', gap: 8, background: 'var(--gl-surface-subtle)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-sm)', padding: '8px 12px' }}>
+              <span className="gl-muted" style={{ fontSize: 12 }}>
+                Showing <strong style={{ color: 'var(--gl-ink-strong)' }}>{filterStatus === 'mine' ? 'my applications' : filterStatus}</strong> · {displayedLeaves.length}
               </span>
-              <button onClick={() => setFilterStatus('all')} className="text-[10px] text-primary font-bold uppercase tracking-widest hover:underline">
-                Clear Filter ✕
-              </button>
+              <button onClick={() => setFilterStatus('all')} className="gl-btn gl-btn-sm gl-btn-ghost">Clear filter</button>
             </div>
           )}
           {displayedLeaves.length === 0 ? (
-            <div className="py-20 text-center text-text-muted bg-secondary/40 rounded-3xl border border-white/5">
-              <Briefcase size={40} className="mx-auto mb-3 opacity-20" />
-              <p className="font-bold text-sm uppercase tracking-widest">No {filterStatus === 'all' ? '' : filterStatus} leave applications</p>
+            <div className="gl-empty">
+              <Briefcase size={30} style={{ color: 'var(--gl-ink-faint)' }} />
+              <p className="gl-empty__title">No {filterStatus === 'all' ? '' : filterStatus === 'mine' ? 'personal' : filterStatus} leave applications</p>
+              <p className="gl-muted">Applications land here as soon as someone submits one.</p>
             </div>
           ) : (
-            displayedLeaves.map(l => (
-              <div key={l._id} className="bg-secondary/40 rounded-2xl border border-white/5 p-5 hover:border-white/10 transition-all">
-                <div className="flex items-start justify-between gap-4 flex-wrap">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full overflow-hidden border border-primary/20 shrink-0">
-                      <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${l.user_id?.name || l._id}`} alt="" />
-                    </div>
-                    <div>
-                      <p className="text-sm font-bold text-white">{l.user_id?.name || 'Unknown'}</p>
-                      <div className="flex items-center gap-2 mt-0.5">
-                        <span className="text-[10px] text-text-muted uppercase font-bold">{l.user_id?.role || l.role}</span>
-                        <span className="text-[10px] text-text-muted">·</span>
-                        <span className={`text-[10px] font-bold uppercase ${typeColors[l.leave_type] || 'text-text-muted'}`}>{l.leave_type}</span>
+            displayedLeaves.map(l => {
+              const st = LEAVE_STATUS[l.status] || LEAVE_STATUS.pending;
+              const lt = LEAVE_TYPE[l.leave_type];
+              const mine = String(l.user_id?._id || l.user_id) === String(user._id);
+              const metaLabel = { fontSize: 10, fontWeight: 800, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)' };
+              const metaTile = { background: 'var(--gl-surface-subtle)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-sm)', padding: '8px 10px' };
+              return (
+                <div key={l._id} className="gl-card" style={{ borderLeft: `3px solid ${st.ink}` }}>
+                  <div className="gl-row" style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+                    <div className="gl-row" style={{ gap: 10, flexWrap: 'nowrap', minWidth: 0, alignItems: 'flex-start' }}>
+                      <span style={{ width: 34, height: 34, borderRadius: 'var(--gl-r-pill)', overflow: 'hidden', border: '1px solid var(--gl-line)', flexShrink: 0 }}>
+                        <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${l.user_id?.name || l._id}`} alt="" style={{ width: '100%', height: '100%' }} />
+                      </span>
+                      <div style={{ minWidth: 0 }}>
+                        <p style={{ fontSize: 14, fontWeight: 700, color: 'var(--gl-ink-strong)' }}>{l.user_id?.name || 'Unknown'}</p>
+                        <p style={{ fontSize: 11, color: 'var(--gl-ink-muted)', marginTop: 2 }}>
+                          <span style={{ textTransform: 'capitalize' }}>{l.user_id?.role || l.role || '—'}</span>
+                          {' · '}
+                          <span style={{ fontWeight: 700, color: lt ? lt.ink : 'var(--gl-ink-muted)' }}>{lt ? lt.label : l.leave_type}</span>
+                        </p>
                       </div>
                     </div>
-                  </div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className={`text-[10px] font-bold px-3 py-1 rounded-full uppercase border ${statusColors[l.status]}`}>{l.status}</span>
-                    {canApprove && canApproveLeave(l) && l.status === 'pending' && (
-                      <>
-                        <button onClick={() => handleApprove(l._id, 'approved')}
-                          className="px-3 py-1.5 bg-green-500/20 text-green-400 text-[10px] font-black rounded-lg hover:bg-green-500 hover:text-white transition-all flex items-center gap-1">
-                          <CheckCircle size={11} /> Approve
+                    <div className="gl-row" style={{ gap: 6, justifyContent: 'flex-end', marginLeft: 'auto' }}>
+                      <span className="gl-badge" style={{ background: st.soft, color: st.ink, borderColor: st.line, textTransform: 'uppercase' }}>{st.label}</span>
+                      {canApprove && canApproveLeave(l) && l.status === 'pending' && (
+                        <>
+                          <button onClick={() => handleApprove(l._id, 'approved')}
+                            className="gl-btn gl-btn-sm" style={{ background: 'var(--gl-success-soft)', color: '#15803d', borderColor: 'rgba(22, 163, 74, 0.26)' }}>
+                            <CheckCircle size={12} /> Approve
+                          </button>
+                          <button onClick={() => handleApprove(l._id, 'rejected')}
+                            className="gl-btn gl-btn-sm" style={{ background: 'var(--gl-error-soft)', color: '#b91c1c', borderColor: 'rgba(220, 38, 38, 0.24)' }}>
+                            <XCircle size={12} /> Reject
+                          </button>
+                        </>
+                      )}
+                      {mine && l.status === 'pending' && (
+                        <button onClick={() => setLeaveDelConfirm(l._id)}
+                          aria-label="Cancel leave request"
+                          className="gl-btn gl-btn-sm gl-btn-ghost" style={{ color: '#b91c1c' }}>
+                          <Trash2 size={12} />
                         </button>
-                        <button onClick={() => handleApprove(l._id, 'rejected')}
-                          className="px-3 py-1.5 bg-red-500/10 text-red-400 text-[10px] font-black rounded-lg hover:bg-red-500 hover:text-white transition-all flex items-center gap-1">
-                          <XCircle size={11} /> Reject
-                        </button>
-                      </>
-                    )}
-                    {String(l.user_id?._id || l.user_id) === String(user._id) && l.status === 'pending' && (
-                      <button onClick={() => handleDelete(l._id)}
-                        className="p-1.5 bg-red-500/10 text-red-400 rounded-lg hover:bg-red-500 hover:text-white transition-all">
-                        <Trash2 size={12} />
-                      </button>
-                    )}
+                      )}
+                    </div>
                   </div>
-                </div>
-                <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 gap-2 md:gap-3">
-                  <div className="bg-white/5 rounded-xl p-3">
-                    <p className="text-[9px] text-text-muted uppercase font-bold mb-1">Period</p>
-                    <p className="text-xs font-bold text-white">
-                      {new Date(l.from_date).toLocaleDateString()} → {new Date(l.to_date).toLocaleDateString()}
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2" style={{ marginTop: 12 }}>
+                    <div style={metaTile}>
+                      <span style={metaLabel}>Period</span>
+                      <p style={{ fontSize: 12, fontWeight: 700, color: 'var(--gl-ink-strong)', marginTop: 2 }}>
+                        {new Date(l.from_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
+                        {' → '}
+                        {new Date(l.to_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
+                      </p>
+                    </div>
+                    <div style={metaTile}>
+                      <span style={metaLabel}>Days</span>
+                      <p style={{ fontSize: 12, fontWeight: 700, color: 'var(--gl-accent-hover)', marginTop: 2 }}>
+                        {l.days} {Number(l.days) === 1 ? 'day' : 'days'}
+                      </p>
+                    </div>
+                    <div style={metaTile}>
+                      <span style={metaLabel}>Applied</span>
+                      <p style={{ fontSize: 12, fontWeight: 700, color: 'var(--gl-ink-strong)', marginTop: 2 }}>
+                        {new Date(l.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div style={{ ...metaTile, marginTop: 8 }}>
+                    <span style={metaLabel}>Reason</span>
+                    <p style={{ fontSize: 12, color: 'var(--gl-ink)', marginTop: 2, lineHeight: 1.5 }}>{l.reason}</p>
+                  </div>
+
+                  {l.approved_by && (
+                    <p className="gl-muted" style={{ fontSize: 11, marginTop: 8 }}>
+                      {l.status === 'approved' ? 'Approved' : 'Rejected'} by {l.approved_by?.name || '—'}
+                      {l.approved_at ? ` · ${new Date(l.approved_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}` : ''}
+                      {l.remarks ? ` · “${l.remarks}”` : ''}
                     </p>
-                  </div>
-                  <div className="bg-white/5 rounded-xl p-3">
-                    <p className="text-[9px] text-text-muted uppercase font-bold mb-1">Days</p>
-                    <p className="text-xs font-bold text-primary">{l.days} day{l.days !== 1 ? 's' : ''}</p>
-                  </div>
-                  <div className="bg-white/5 rounded-xl p-3">
-                    <p className="text-[9px] text-text-muted uppercase font-bold mb-1">Applied</p>
-                    <p className="text-xs font-bold text-white">{new Date(l.created_at).toLocaleDateString()}</p>
-                  </div>
+                  )}
                 </div>
-                <div className="mt-3 bg-white/5 rounded-xl p-3">
-                  <p className="text-[9px] text-text-muted uppercase font-bold mb-1">Reason</p>
-                  <p className="text-xs text-white/80">{l.reason}</p>
-                </div>
-                {l.approved_by && (
-                  <div className="mt-2 text-[10px] text-text-muted">
-                    {l.status === 'approved' ? '✓ Approved' : '✗ Rejected'} by {l.approved_by?.name} · {l.approved_at ? new Date(l.approved_at).toLocaleDateString() : ''}
-                    {l.remarks && <span> · "{l.remarks}"</span>}
-                  </div>
-                )}
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       )}
@@ -4736,7 +5538,7 @@ const CateringPanel = () => {
         updatePayload.quote_value = calcPrice;
       }
       await cateringAPI.update(id, updatePayload);
-      flash(calcPrice ? `Menu updated! New price: $${calcPrice.toLocaleString()}` : 'Menu updated successfully!');
+      flash(calcPrice ? `Menu updated! New price: ₹${calcPrice.toLocaleString()}` : 'Menu updated successfully!');
       setEditMenuOrderId(null);
       setEditMenuText('');
       setEditNewPrice('');
@@ -4750,11 +5552,18 @@ const CateringPanel = () => {
     catch (err) { flash(err.message, 'error'); }
   };
 
-  const statusColors = {
-    pending:   'bg-yellow-500/10 text-yellow-400 border-yellow-500/20',
-    confirmed: 'bg-green-500/10 text-green-400 border-green-500/20',
-    completed: 'bg-blue-500/10 text-blue-400 border-blue-500/20',
-    cancelled: 'bg-red-500/10 text-red-400 border-red-500/20',
+  // Badge modifier per status, plus the soft tint used by the KPI filter buttons.
+  const statusBadge = {
+    pending:   'gl-badge--warning',
+    confirmed: 'gl-badge--success',
+    completed: 'gl-badge--info',
+    cancelled: 'gl-badge--error',
+  };
+  const statusTone = {
+    pending:   { bg: 'var(--gl-warning-soft)', fg: '#b45309' },
+    confirmed: { bg: 'var(--gl-success-soft)', fg: '#15803d' },
+    completed: { bg: 'var(--gl-info-soft)',    fg: '#1d4ed8' },
+    cancelled: { bg: 'var(--gl-error-soft)',   fg: '#b91c1c' },
   };
 
   const totalRevenue = orders.filter(o => o.status === 'confirmed' || o.status === 'completed')
@@ -4764,18 +5573,20 @@ const CateringPanel = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between flex-wrap gap-3">
+      <div className="gl-section-head" style={{ marginBottom: 0 }}>
         <div>
-          <h2 className="text-2xl md:text-3xl font-black text-white flex items-center gap-3"><Utensils size={28} className="text-primary" />Catering Orders</h2>
-          <p className="text-text-muted text-sm mt-1">{orders.length} total orders · ${totalRevenue.toLocaleString()} confirmed revenue</p>
+          <span className="gl-eyebrow">Events</span>
+          <h2 className="gl-h2" style={{ marginTop: 2 }}>Catering Orders</h2>
+          <p className="gl-muted">
+            {orders.length} total orders · ₹{totalRevenue.toLocaleString()} confirmed revenue
+          </p>
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={load} className="flex items-center gap-2 px-4 py-2 bg-white/5 border border-white/10 rounded-xl text-xs font-bold text-text-muted hover:text-white hover:bg-white/10 transition-all">
-            <RefreshCw size={13} /> Refresh
+          <button onClick={load} className="gl-btn gl-btn-secondary">
+            <RefreshCw size={14} /> Refresh
           </button>
-          <button onClick={() => setShowNewForm(s => !s)}
-            className="flex items-center gap-2 px-5 py-3 bg-primary text-white rounded-xl text-xs font-black uppercase tracking-widest hover:bg-primary-hover transition-all">
-            <Plus size={14} /> New Catering Order
+          <button onClick={() => setShowNewForm(s => !s)} className="gl-btn gl-btn-primary">
+            <Plus size={14} /> {showNewForm ? 'Close form' : 'New catering order'}
           </button>
         </div>
       </div>
@@ -4786,71 +5597,69 @@ const CateringPanel = () => {
       <AnimatePresence>
         {showNewForm && (
           <motion.div initial={{ opacity: 0, y: -12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }}
-            className="bg-secondary/40 border border-primary/30 rounded-3xl p-6 space-y-5">
-            <h3 className="text-lg font-black text-white flex items-center gap-2"><Utensils size={18} className="text-primary" /> New Catering Order</h3>
+            className="gl-panel">
+            <h3 className="gl-h3" style={{ marginBottom: 18 }}>New catering order</h3>
             <form onSubmit={handleNewOrder} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1.5 block">Customer Name *</label>
+                <label className="gl-label">Customer Name *</label>
                 <input required value={newForm.customer_name} onChange={snf('customer_name')} placeholder="Full name"
-                  className="w-full bg-bg-main border border-white/10 p-3 rounded-xl text-sm text-white focus:border-primary outline-none" />
+                  className="gl-input w-full" />
               </div>
               <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1.5 block">Email</label>
+                <label className="gl-label">Email</label>
                 <input type="email" value={newForm.email} onChange={snf('email')} placeholder="customer@email.com"
-                  className="w-full bg-bg-main border border-white/10 p-3 rounded-xl text-sm text-white focus:border-primary outline-none" />
+                  className="gl-input w-full" />
               </div>
               <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1.5 block">Phone</label>
+                <label className="gl-label">Phone</label>
                 <input type="tel" value={newForm.phone} onChange={snf('phone')} placeholder="+91 98765 43210"
-                  className="w-full bg-bg-main border border-white/10 p-3 rounded-xl text-sm text-white focus:border-primary outline-none" />
+                  className="gl-input w-full" />
               </div>
               <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1.5 block">Event Type</label>
+                <label className="gl-label">Event Type</label>
                 <select value={newForm.event_type} onChange={snf('event_type')}
-                  className="w-full bg-bg-main border border-white/10 p-3 rounded-xl text-sm text-white focus:border-primary outline-none appearance-none">
+                  className="gl-input w-full appearance-none">
                   {['Wedding','Birthday','Corporate','Anniversary','Engagement','Festival','Other'].map(t => (
                     <option key={t} value={t}>{t}</option>
                   ))}
                 </select>
               </div>
               <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1.5 block">Event Date *</label>
+                <label className="gl-label">Event Date *</label>
                 <input type="date" required value={newForm.event_date} onChange={snf('event_date')}
-                  min={new Date().toISOString().split('T')[0]} style={{ colorScheme: 'dark' }}
-                  className="w-full bg-bg-main border border-white/10 p-3 rounded-xl text-sm text-white focus:border-primary outline-none" />
+                  min={new Date().toISOString().split('T')[0]}
+                  className="gl-input w-full" />
               </div>
               <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1.5 block">Delivery Time</label>
-                <input type="time" value={newForm.delivery_time} onChange={snf('delivery_time')} style={{ colorScheme: 'dark' }}
-                  className="w-full bg-bg-main border border-white/10 p-3 rounded-xl text-sm text-white focus:border-primary outline-none" />
+                <label className="gl-label">Delivery Time</label>
+                <input type="time" value={newForm.delivery_time} onChange={snf('delivery_time')}
+                  className="gl-input w-full" />
               </div>
               <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1.5 block">Guest Count *</label>
+                <label className="gl-label">Guest Count *</label>
                 <input type="number" required min="1" value={newForm.guest_count} onChange={snf('guest_count')} placeholder="e.g. 150"
-                  className="w-full bg-bg-main border border-white/10 p-3 rounded-xl text-sm text-white focus:border-primary outline-none" />
+                  className="gl-input w-full" />
               </div>
               <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1.5 block">Venue</label>
+                <label className="gl-label">Venue</label>
                 <input value={newForm.venue} onChange={snf('venue')} placeholder="Event hall or address"
-                  className="w-full bg-bg-main border border-white/10 p-3 rounded-xl text-sm text-white focus:border-primary outline-none" />
+                  className="gl-input w-full" />
               </div>
               <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1.5 block">Customer Budget ($)</label>
+                <label className="gl-label">Customer Budget (₹)</label>
                 <input type="number" min="0" value={newForm.budget} onChange={snf('budget')} placeholder="e.g. 5000"
-                  className="w-full bg-bg-main border border-white/10 p-3 rounded-xl text-sm text-white focus:border-primary outline-none" />
+                  className="gl-input w-full" />
               </div>
               <div className="md:col-span-2 lg:col-span-3">
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1.5 block">Notes / Special Requests</label>
+                <label className="gl-label">Notes / Special Requests</label>
                 <textarea value={newForm.notes} onChange={snf('notes')} rows={2} placeholder="Menu preferences, dietary requirements, special arrangements…"
-                  className="w-full bg-bg-main border border-white/10 p-3 rounded-xl text-sm text-white focus:border-primary outline-none resize-none" />
+                  className="gl-input w-full resize-none" />
               </div>
               <div className="md:col-span-2 lg:col-span-3 flex gap-3">
-                <button type="submit" disabled={savingNew}
-                  className="px-8 py-3 bg-primary text-white rounded-xl text-xs font-black uppercase tracking-widest hover:bg-primary-hover disabled:opacity-50 flex items-center gap-2 transition-all">
-                  {savingNew ? <><RefreshCw size={13} className="animate-spin" /> Saving…</> : <><Plus size={13} /> Create Order</>}
+                <button type="submit" disabled={savingNew} className="gl-btn gl-btn-primary">
+                  {savingNew ? <><RefreshCw size={13} className="animate-spin" /> Saving…</> : <><Plus size={13} /> Create order</>}
                 </button>
-                <button type="button" onClick={() => setShowNewForm(false)}
-                  className="px-8 py-3 border border-white/20 rounded-xl text-xs font-black uppercase tracking-widest hover:bg-white/5 transition-all">
+                <button type="button" onClick={() => setShowNewForm(false)} className="gl-btn gl-btn-secondary">
                   Cancel
                 </button>
               </div>
@@ -4861,17 +5670,18 @@ const CateringPanel = () => {
 
       {/* ── 48-Hour Upcoming Catering Alert Container ───────────────────── */}
       {upcomingOrders.length > 0 && (
-        <div className="rounded-3xl border-2 border-orange-500/50 bg-gradient-to-br from-orange-500/10 via-orange-500/5 to-transparent overflow-hidden">
+        <div className="gl-card overflow-hidden" style={{ padding: 0, borderColor: 'var(--gl-accent-line)' }}>
           {/* Header bar */}
-          <div className="flex items-center justify-between px-5 py-3 bg-orange-500/15 border-b border-orange-500/30">
-            <div className="flex items-center gap-2">
-              <span className="text-lg">⚠️</span>
-              <div>
-                <p className="text-xs font-black uppercase tracking-widest text-orange-400">Happening Within 48 Hours</p>
-                <p className="text-[10px] text-orange-400/60 font-bold">Action required — ensure all preparations are confirmed</p>
+          <div className="flex items-center justify-between gap-3 px-5 py-3"
+            style={{ background: 'var(--gl-accent-soft)', borderBottom: '1px solid var(--gl-accent-line)' }}>
+            <div className="flex items-center gap-2 min-w-0">
+              <span style={{ fontSize: 16 }}>⚠️</span>
+              <div className="min-w-0">
+                <p style={{ fontSize: 12, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-accent-hover)' }}>Happening within 48 hours</p>
+                <p className="gl-muted" style={{ fontSize: 11, fontWeight: 600 }}>Action required — ensure all preparations are confirmed</p>
               </div>
             </div>
-            <span className="px-3 py-1.5 bg-orange-500 text-white text-[11px] font-black rounded-full uppercase tracking-widest animate-pulse">
+            <span className="gl-badge shrink-0" style={{ background: 'var(--gl-accent)', color: '#ffffff', fontWeight: 800 }}>
               {upcomingOrders.length} Alert{upcomingOrders.length > 1 ? 's' : ''}
             </span>
           </div>
@@ -4885,47 +5695,49 @@ const CateringPanel = () => {
               const isToday    = evtDate.toDateString() === new Date().toDateString();
               const isTomorrow = evtDate.toDateString() === new Date(Date.now() + 86400000).toDateString();
               const dayLabel   = isToday ? '🔴 TODAY' : isTomorrow ? '🟡 TOMORROW' : '🟢 UPCOMING';
-              const urgencyColor = isToday
-                ? 'border-red-500/40 bg-red-500/5'
-                : 'border-yellow-500/30 bg-yellow-500/5';
+              const urgencyTone = isToday
+                ? { borderColor: 'rgba(220,38,38,.35)', background: 'var(--gl-error-soft)' }
+                : { borderColor: 'rgba(217,119,6,.3)', background: 'var(--gl-warning-soft)' };
 
               return (
-                <div key={o._id} className={`rounded-2xl border p-4 ${urgencyColor}`}>
+                <div key={o._id} className="rounded-xl border p-4" style={urgencyTone}>
                   <div className="flex items-start justify-between gap-3 flex-wrap">
                     <div className="space-y-2 flex-1 min-w-0">
                       {/* Name + day badge */}
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className={`text-[10px] font-black px-2.5 py-1 rounded-full uppercase tracking-widest ${isToday ? 'bg-red-500/20 text-red-400 border border-red-500/40' : 'bg-yellow-500/20 text-yellow-400 border border-yellow-500/30'}`}>
+                        <span className={`gl-badge ${isToday ? 'gl-badge--error' : 'gl-badge--warning'}`}>
                           {dayLabel}
                         </span>
-                        <span className={`text-[10px] font-black px-2.5 py-1 rounded-full uppercase border ${
-                          o.status === 'confirmed' ? 'bg-green-500/10 text-green-400 border-green-500/20' : 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20'
-                        }`}>{o.status}</span>
-                        <h4 className="text-sm font-black text-white">{o.contact_name || o.customer_name}</h4>
+                        <span className={`gl-badge capitalize ${o.status === 'confirmed' ? 'gl-badge--success' : 'gl-badge--warning'}`}>{o.status}</span>
+                        <h4 style={{ fontSize: 14, fontWeight: 700, color: 'var(--gl-ink-strong)' }}>{o.contact_name || o.customer_name}</h4>
                       </div>
 
                       {/* Key details row */}
-                      <div className="flex flex-wrap gap-3 text-[11px]">
-                        <span className="text-text-muted">🍽 <span className="text-white font-bold">{o.event_type || 'Catering'}</span></span>
-                        <span className="text-text-muted">👥 <span className="text-white font-bold">{o.guest_count || o.guests || '—'} guests</span></span>
+                      <div className="flex flex-wrap gap-3" style={{ fontSize: 11 }}>
+                        <span className="text-slate-500">🍽 <span className="text-slate-900 font-bold">{o.event_type || 'Catering'}</span></span>
+                        <span className="text-slate-500">👥 <span className="text-slate-900 font-bold">{o.guest_count || o.guests || '—'} guests</span></span>
                         {(o.email || o.contact_email) && (
-                          <span className="text-text-muted">📧 <span className="text-white/70">{o.email || o.contact_email}</span></span>
+                          <span className="text-slate-500">📧 <span className="text-slate-600">{o.email || o.contact_email}</span></span>
                         )}
                         {(o.phone || o.contact_phone) && (
-                          <span className="text-text-muted">📞 <span className="text-white/70">{o.phone || o.contact_phone}</span></span>
+                          <span className="text-slate-500">📞 <span className="text-slate-600">{o.phone || o.contact_phone}</span></span>
                         )}
                       </div>
                     </div>
 
                     {/* Countdown timer */}
-                    <div className={`text-center px-4 py-3 rounded-2xl shrink-0 ${isToday ? 'bg-red-500/15 border border-red-500/30' : 'bg-yellow-500/10 border border-yellow-500/20'}`}>
-                      <p className={`text-2xl font-black ${isToday ? 'text-red-400' : 'text-yellow-400'}`}>
+                    <div className="text-center shrink-0" style={{
+                      padding: '12px 16px', borderRadius: 'var(--gl-r-md)',
+                      background: isToday ? 'var(--gl-error-soft)' : 'var(--gl-warning-soft)',
+                      border: `1px solid ${isToday ? 'rgba(220,38,38,.3)' : 'rgba(217,119,6,.24)'}`,
+                    }}>
+                      <p style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-.02em', color: isToday ? 'var(--gl-error)' : '#b45309' }}>
                         {hoursLeft < 1 ? `${minsLeft}m` : `${hoursLeft}h`}
                       </p>
-                      <p className={`text-[9px] font-black uppercase tracking-widest ${isToday ? 'text-red-400/60' : 'text-yellow-400/60'}`}>
+                      <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-muted)' }}>
                         {hoursLeft < 1 ? 'minutes' : 'hours'} left
                       </p>
-                      <p className="text-[9px] text-text-muted mt-1">
+                      <p className="gl-muted" style={{ fontSize: 10, marginTop: 2 }}>
                         {evtDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                       </p>
                     </div>
@@ -4933,15 +5745,15 @@ const CateringPanel = () => {
 
                   {/* Quote status warning */}
                   {o.status === 'pending' && (
-                    <div className="mt-3 flex items-center gap-2 px-3 py-2 bg-red-500/10 border border-red-500/30 rounded-xl">
-                      <span className="text-red-400 text-xs">⚠</span>
-                      <p className="text-[11px] text-red-400 font-bold">No quotation sent yet — send quotation immediately!</p>
+                    <div className="mt-3 flex items-center gap-2" style={{ padding: '8px 12px', borderRadius: 'var(--gl-r-sm)', background: 'var(--gl-error-soft)', border: '1px solid rgba(220,38,38,.2)' }}>
+                      <span style={{ color: 'var(--gl-error)', fontSize: 12 }}>⚠</span>
+                      <p style={{ fontSize: 11, fontWeight: 700, color: '#b91c1c' }}>No quotation sent yet — send quotation immediately!</p>
                     </div>
                   )}
                   {o.status === 'confirmed' && o.total_price > 0 && (
-                    <div className="mt-3 flex items-center gap-2 px-3 py-2 bg-green-500/10 border border-green-500/30 rounded-xl">
-                      <span className="text-green-400 text-xs">✓</span>
-                      <p className="text-[11px] text-green-400 font-bold">Confirmed · ${Number(o.total_price).toLocaleString()} · Ensure kitchen & staff are prepped.</p>
+                    <div className="mt-3 flex items-center gap-2" style={{ padding: '8px 12px', borderRadius: 'var(--gl-r-sm)', background: 'var(--gl-success-soft)', border: '1px solid rgba(22,163,74,.2)' }}>
+                      <span style={{ color: 'var(--gl-success)', fontSize: 12 }}>✓</span>
+                      <p style={{ fontSize: 11, fontWeight: 700, color: '#15803d' }}>Confirmed · ₹{Number(o.total_price).toLocaleString()} · Ensure kitchen & staff are prepped.</p>
                     </div>
                   )}
                 </div>
@@ -4950,34 +5762,51 @@ const CateringPanel = () => {
           </div>
         </div>
       )}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
-        {['pending', 'confirmed', 'completed', 'cancelled'].map(s => (
-          <button key={s} onClick={() => setFilterStatus(filterStatus === s ? 'all' : s)}
-            className={`rounded-2xl border p-4 text-center transition-all ${filterStatus === s ? 'ring-2 ring-primary' : ''} ${statusColors[s] || 'bg-white/5 border-white/10'}`}>
-            <p className="text-2xl font-black">{orders.filter(o => o.status === s).length}</p>
-            <p className="text-[10px] uppercase font-bold tracking-widest mt-1 capitalize">{s}</p>
-          </button>
-        ))}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        {['pending', 'confirmed', 'completed', 'cancelled'].map(s => {
+          const tone = statusTone[s];
+          const active = filterStatus === s;
+          return (
+            <button key={s} onClick={() => setFilterStatus(active ? 'all' : s)}
+              className="gl-card text-center"
+              style={{
+                padding: 16,
+                cursor: 'pointer',
+                background: active ? tone.bg : undefined,
+                borderColor: active ? tone.fg : undefined,
+                boxShadow: active ? 'var(--gl-shadow-2)' : undefined,
+              }}>
+              <p style={{ fontSize: 24, fontWeight: 800, letterSpacing: '-.02em', color: tone.fg }}>
+                {orders.filter(o => o.status === s).length}
+              </p>
+              <p className="capitalize" style={{
+                fontSize: 10, fontWeight: 800, letterSpacing: '.08em',
+                textTransform: 'uppercase', color: 'var(--gl-ink-muted)', marginTop: 2,
+              }}>{s}</p>
+            </button>
+          );
+        })}
       </div>
 
       {loading ? <div className="flex justify-center py-20"><Loader size={28} className="animate-spin text-primary" /></div> : (
         <div className="space-y-4">
           {filtered.length === 0 ? (
-            <div className="py-20 text-center text-text-muted bg-secondary/40 rounded-3xl border border-white/5">
-              <Utensils size={40} className="mx-auto mb-3 opacity-20" />
-              <p className="font-bold text-sm uppercase tracking-widest">No {filterStatus !== 'all' ? filterStatus : ''} catering orders</p>
+            <div className="gl-empty">
+              <Utensils size={34} style={{ opacity: 0.28, margin: '0 auto 10px' }} />
+              <p className="gl-empty__title">No {filterStatus !== 'all' ? filterStatus : ''} catering orders</p>
+              <p className="gl-muted" style={{ fontSize: 12, marginTop: 4 }}>Orders placed from the website land here for review and quotation.</p>
             </div>
           ) : filtered.map(o => (
-            <div key={o._id} className="bg-secondary/40 rounded-2xl border border-white/5 hover:border-primary/20 transition-all overflow-hidden">
+            <div key={o._id} className="gl-card overflow-hidden" style={{ padding: 0 }}>
               {/* Header */}
               <div className="p-5 flex items-start justify-between gap-4 flex-wrap">
-                <div className="flex-1 min-w-0 space-y-3">
+                <div className="flex-1 min-w-0 space-y-3" style={{ minWidth: 240 }}>
 
                   {/* Name + badges */}
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="text-base font-black text-white">{o.contact_name || o.customer_name}</h3>
-                    <span className={`text-[10px] font-bold px-3 py-1 rounded-full uppercase border ${statusColors[o.status] || 'bg-white/5 border-white/10 text-text-muted'}`}>{o.status}</span>
-                    {o.total_price > 0 && <span className="text-[10px] font-black px-2.5 py-1 rounded-full bg-primary/20 text-primary border border-primary/30">✓ Quoted: ${Number(o.total_price).toLocaleString()}</span>}
+                    <h3 className="gl-h3">{o.contact_name || o.customer_name}</h3>
+                    <span className={`gl-badge capitalize ${statusBadge[o.status] || 'gl-badge--neutral'}`}>{o.status}</span>
+                    {o.total_price > 0 && <span className="gl-badge gl-badge--accent">✓ Quoted: ₹{Number(o.total_price).toLocaleString()}</span>}
                   </div>
 
                   {/* Event info grid */}
@@ -4986,18 +5815,22 @@ const CateringPanel = () => {
                       { label: 'Event Type', value: o.event_type || '—' },
                       { label: 'Event Date', value: o.event_date ? new Date(o.event_date).toLocaleDateString('en-US',{day:'numeric',month:'short',year:'numeric'}) : '—' },
                       { label: 'Guests', value: o.guest_count || o.guests || '—' },
-                      { label: 'Final Quote', value: o.total_price > 0 ? `$${Number(o.total_price).toLocaleString()}` : 'Pending', highlight: o.total_price > 0 },
+                      { label: 'Final Quote', value: o.total_price > 0 ? `₹${Number(o.total_price).toLocaleString()}` : 'Pending', highlight: o.total_price > 0 },
                     ].map(({ label, value, highlight }) => (
-                      <div key={label} className={`rounded-xl p-2.5 ${highlight ? 'bg-primary/10 border border-primary/20' : 'bg-white/5'}`}>
-                        <p className="text-[9px] text-text-muted uppercase font-black tracking-widest mb-0.5">{label}</p>
-                        <p className={`font-black text-sm ${highlight ? 'text-primary' : 'text-white'}`}>{value}</p>
+                      <div key={label} style={{
+                        background: highlight ? 'var(--gl-accent-soft)' : 'var(--gl-surface-sunken)',
+                        border: `1px solid ${highlight ? 'var(--gl-accent-line)' : 'var(--gl-line)'}`,
+                        borderRadius: 'var(--gl-r-sm)', padding: '8px 10px',
+                      }}>
+                        <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)', marginBottom: 2 }}>{label}</p>
+                        <p style={{ fontSize: 13, fontWeight: 800, color: highlight ? 'var(--gl-accent-hover)' : 'var(--gl-ink-strong)' }}>{value}</p>
                       </div>
                     ))}
                   </div>
 
                   {/* Contact */}
                   {(o.email || o.contact_email) && (
-                    <p className="text-[11px] text-text-muted">
+                    <p className="gl-muted" style={{ fontSize: 11 }}>
                       📧 {o.email || o.contact_email}
                       {(o.phone || o.contact_phone) && <span> · 📞 {o.phone || o.contact_phone}</span>}
                     </p>
@@ -5016,29 +5849,29 @@ const CateringPanel = () => {
                       items = raw.replace('Custom Menu:', '').trim().split(',').map(s => s.trim()).filter(Boolean);
                     }
                     return (
-                      <div className="bg-white/5 border border-white/8 rounded-2xl p-4 space-y-2.5">
-                        <div className="flex items-center justify-between">
-                          <p className="text-[10px] text-text-muted font-black uppercase tracking-widest">
+                      <div style={{ background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-md)', padding: 14 }}>
+                        <div className="flex items-center justify-between gap-2">
+                          <p style={{ fontSize: 10, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)' }}>
                             {isPkg ? '📦 Package' : '🍽 Custom Menu'}
                           </p>
                           {isPkg && pkgName && (
-                            <span className="text-[10px] font-black px-2.5 py-1 rounded-full bg-orange-500/20 text-orange-400 border border-orange-500/20">{pkgName}</span>
+                            <span className="gl-badge gl-badge--accent">{pkgName}</span>
                           )}
                         </div>
                         {items.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5">
+                          <div className="flex flex-wrap gap-1.5" style={{ marginTop: 10 }}>
                             {items.map((item, idx) => (
-                              <span key={idx} className="text-[10px] px-2.5 py-1 bg-white/8 border border-white/10 rounded-full text-white/80 font-bold">{item}</span>
+                              <span key={idx} className="gl-chip" style={{ fontSize: 11 }}>{item}</span>
                             ))}
                           </div>
                         )}
                         {o.quote_value > 0 && (
-                          <div className="flex items-center justify-between pt-2 border-t border-white/5">
-                            <p className="text-[10px] text-text-muted font-bold">Customer Budget Estimate</p>
+                          <div className="flex items-center justify-between" style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--gl-line)' }}>
+                            <p style={{ fontSize: 10, fontWeight: 700, color: 'var(--gl-ink-muted)' }}>Customer budget estimate</p>
                             <div className="text-right">
-                              <p className="text-sm font-black text-yellow-400">${Number(o.quote_value).toLocaleString()}</p>
+                              <p style={{ fontSize: 14, fontWeight: 800, color: '#b45309' }}>₹{Number(o.quote_value).toLocaleString()}</p>
                               {(o.guest_count || o.guests) > 0 && (
-                                <p className="text-[10px] text-text-muted">${(o.quote_value / Number(o.guest_count || o.guests)).toFixed(2)} / guest</p>
+                                <p className="gl-muted" style={{ fontSize: 10 }}>₹{(o.quote_value / Number(o.guest_count || o.guests)).toFixed(2)} / guest</p>
                               )}
                             </div>
                           </div>
@@ -5049,58 +5882,62 @@ const CateringPanel = () => {
 
                   {/* Notes */}
                   {o.notes && (
-                    <div className="bg-white/5 rounded-xl px-3 py-2">
-                      <p className="text-[9px] text-text-muted uppercase font-black tracking-widest mb-0.5">Customer Notes</p>
-                      <p className="text-xs text-white/70 italic">"{o.notes}"</p>
+                    <div style={{ background: 'var(--gl-surface-subtle)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-sm)', padding: '8px 12px' }}>
+                      <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)', marginBottom: 2 }}>Customer notes</p>
+                      <p style={{ fontSize: 12, color: 'var(--gl-ink-muted)', fontStyle: 'italic' }}>"{o.notes}"</p>
                     </div>
                   )}
                   {o.quotation_message && (
-                    <div className="bg-primary/5 border border-primary/20 rounded-xl px-3 py-2">
-                      <p className="text-[9px] text-primary font-black uppercase tracking-widest mb-0.5">Quotation Note Sent</p>
-                      <p className="text-xs text-white/70">{o.quotation_message}</p>
+                    <div style={{ background: 'var(--gl-accent-soft)', border: '1px solid var(--gl-accent-line)', borderRadius: 'var(--gl-r-sm)', padding: '8px 12px' }}>
+                      <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-accent-hover)', marginBottom: 2 }}>Quotation note sent</p>
+                      <p style={{ fontSize: 12, color: 'var(--gl-ink-muted)' }}>{o.quotation_message}</p>
                     </div>
                   )}
                 </div>
 
-                {/* Actions */}
-                <div className="flex flex-col gap-2 shrink-0">
+                {/* Actions — full width once the card content wraps on small screens. */}
+                <div className="flex flex-col gap-2 shrink-0 w-full sm:w-[152px]">
                   {o.status === 'pending' && (
                     <>
                       <button onClick={() => { setSelected(selected === o._id ? null : o._id); if (selected !== o._id && o.quote_value > 0) setPriceForm(String(o.quote_value)); }}
-                        className="px-3 py-2 bg-primary/20 text-primary text-[10px] font-black rounded-xl hover:bg-primary hover:text-white transition-all">
-                        ✉ Send Quotation
+                        className="gl-btn gl-btn-primary gl-btn-sm gl-btn-block">
+                        ✉ Send quotation
                       </button>
                       <button onClick={() => updateStatus(o._id, 'confirmed')}
                         disabled={!o.total_price && !o.quotation_message}
                         title={!o.total_price ? 'Send quotation first' : 'Confirm'}
-                        className="px-3 py-2 bg-green-500/20 text-green-400 text-[10px] font-black rounded-xl hover:bg-green-500 hover:text-white disabled:opacity-40 transition-all">
-                        {o.total_price ? '✓ Confirm' : '⚠ Needs Quote'}
+                        className="gl-btn gl-btn-sm gl-btn-block"
+                        style={{ background: 'var(--gl-success-soft)', color: '#15803d', border: '1px solid rgba(22,163,74,.28)' }}>
+                        {o.total_price ? '✓ Confirm' : '⚠ Needs quote'}
                       </button>
                     </>
                   )}
                   {o.status === 'confirmed' && (
                     <>
                       <button onClick={() => updateStatus(o._id, 'completed')}
-                        className="px-3 py-2 bg-blue-500/20 text-blue-400 text-[10px] font-black rounded-xl hover:bg-blue-500 hover:text-white transition-all">
+                        className="gl-btn gl-btn-sm gl-btn-block"
+                        style={{ background: 'var(--gl-info-soft)', color: '#1d4ed8', border: '1px solid rgba(37,99,235,.28)' }}>
                         ✓ Complete
                       </button>
                       <button onClick={() => {
                         if (editMenuOrderId === o._id) { setEditMenuOrderId(null); setEditMenuText(''); }
                         else { setEditMenuOrderId(o._id); setEditMenuText(o.menu_selection || ''); }
                       }}
-                        className="px-3 py-2 bg-orange-500/20 text-orange-400 text-[10px] font-black rounded-xl hover:bg-orange-500 hover:text-white transition-all">
-                        ✏ Edit Menu
+                        className="gl-btn gl-btn-sm gl-btn-block"
+                        style={{ background: 'var(--gl-accent-soft)', color: 'var(--gl-accent-hover)', border: '1px solid var(--gl-accent-line)' }}>
+                        ✏ Edit menu
                       </button>
                     </>
                   )}
                   {o.status !== 'cancelled' && o.status !== 'completed' && (
                     <button onClick={() => updateStatus(o._id, 'cancelled')}
-                      className="px-3 py-2 bg-red-500/10 text-red-400 text-[10px] font-black rounded-xl hover:bg-red-500 hover:text-white transition-all">
+                      className="gl-btn gl-btn-sm gl-btn-block"
+                      style={{ background: 'var(--gl-error-soft)', color: '#b91c1c', border: '1px solid rgba(220,38,38,.24)' }}>
                       ✕ Cancel
                     </button>
                   )}
                   <button onClick={() => deleteOrder(o._id)}
-                    className="px-3 py-2 bg-white/5 text-text-muted text-[10px] font-black rounded-xl hover:bg-red-500/20 hover:text-red-400 transition-all">
+                    className="gl-btn gl-btn-sm gl-btn-ghost gl-btn-block" style={{ color: 'var(--gl-error)' }}>
                     Delete
                   </button>
                 </div>
@@ -5112,20 +5949,20 @@ const CateringPanel = () => {
                 const currentPrice = o.total_price || o.quote_value || 0;
                 const priceChanged = calcedPrice && Number(calcedPrice) !== Number(currentPrice);
                 return (
-                  <div className="px-5 pb-5 border-t border-orange-500/30 pt-4 bg-orange-500/5 space-y-4">
-                    <div className="flex items-center justify-between">
-                      <p className="text-xs font-black uppercase tracking-widest text-orange-400">✏ Edit Menu — Confirmed Order</p>
+                  <div className="px-5 pb-5 pt-4 space-y-4" style={{ borderTop: '1px solid var(--gl-accent-line)', background: 'var(--gl-surface-subtle)' }}>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="gl-eyebrow" style={{ marginBottom: 0 }}>✏ Edit menu — confirmed order</p>
                       <button onClick={() => { setEditMenuOrderId(null); setEditMenuText(''); setEditNewPrice(''); }}
-                        className="text-text-muted hover:text-white text-xs">✕ Close</button>
+                        className="gl-btn gl-btn-sm gl-btn-ghost">✕ Close</button>
                     </div>
 
-                    <div className="bg-orange-500/10 border border-orange-500/20 rounded-xl px-3 py-2">
-                      <p className="text-[10px] text-orange-300 font-bold">⚠ Editing a CONFIRMED order. Changes update menu + recalculate price automatically.</p>
+                    <div style={{ background: 'var(--gl-warning-soft)', border: '1px solid rgba(217,119,6,.24)', borderRadius: 'var(--gl-r-sm)', padding: '8px 12px' }}>
+                      <p style={{ fontSize: 11, fontWeight: 700, color: '#b45309' }}>⚠ Editing a confirmed order — saving updates the menu and recalculates the price.</p>
                     </div>
 
                     {/* Menu text editor */}
                     <div>
-                      <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Menu Selection</label>
+                      <label className="gl-label">Menu Selection</label>
                       <textarea
                         value={editMenuText}
                         onChange={e => {
@@ -5135,65 +5972,69 @@ const CateringPanel = () => {
                         }}
                         rows={4}
                         placeholder="e.g. Package: Royal Banquet | Items: Mutton Biryani, Chicken Tikka, Dal Makhani"
-                        className="w-full bg-bg-main border border-white/10 p-3 rounded-xl text-sm text-white focus:border-orange-400 outline-none resize-none"
+                        className="gl-input gl-textarea w-full"
                       />
-                      <p className="text-[10px] text-text-muted mt-1">
-                        Use format: <span className="text-white/60">Package: [Name] | Items: [item1, item2…]</span> or <span className="text-white/60">Custom Menu: [item ×qty, …]</span>
+                      <p className="gl-muted" style={{ fontSize: 10, marginTop: 4 }}>
+                        Use format: <span style={{ color: 'var(--gl-ink)' }}>Package: [Name] | Items: [item1, item2…]</span> or <span style={{ color: 'var(--gl-ink)' }}>Custom Menu: [item ×qty, …]</span>
                       </p>
                     </div>
 
                     {/* Live price recalculation block */}
-                    <div className={`rounded-2xl border p-4 grid grid-cols-3 gap-3 ${priceChanged ? 'bg-green-500/10 border-green-500/30' : 'bg-white/5 border-white/10'}`}>
+                    <div className="grid grid-cols-3 gap-3" style={{
+                      padding: 14, borderRadius: 'var(--gl-r-md)',
+                      background: priceChanged ? 'var(--gl-success-soft)' : 'var(--gl-surface-sunken)',
+                      border: `1px solid ${priceChanged ? 'rgba(22,163,74,.3)' : 'var(--gl-line)'}`,
+                    }}>
                       <div>
-                        <p className="text-[9px] text-text-muted uppercase font-black tracking-widest mb-1">Guests</p>
-                        <p className="text-xl font-black text-white">{o.guest_count || o.guests || '—'}</p>
+                        <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)', marginBottom: 2 }}>Guests</p>
+                        <p style={{ fontSize: 18, fontWeight: 800, color: 'var(--gl-ink-strong)' }}>{o.guest_count || o.guests || '—'}</p>
                       </div>
                       <div>
-                        <p className="text-[9px] text-text-muted uppercase font-black tracking-widest mb-1">Current Price</p>
-                        <p className="text-xl font-black text-yellow-400">{currentPrice > 0 ? `$${Number(currentPrice).toLocaleString()}` : '—'}</p>
+                        <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)', marginBottom: 2 }}>Current price</p>
+                        <p style={{ fontSize: 18, fontWeight: 800, color: '#b45309' }}>{currentPrice > 0 ? `₹${Number(currentPrice).toLocaleString()}` : '—'}</p>
                       </div>
                       <div>
-                        <p className="text-[9px] uppercase font-black tracking-widest mb-1 text-green-400">New Price</p>
+                        <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: priceChanged ? '#15803d' : 'var(--gl-ink-faint)', marginBottom: 2 }}>New price</p>
                         {calcedPrice ? (
-                          <p className={`text-xl font-black ${priceChanged ? 'text-green-400' : 'text-white/50'}`}>
-                            ${Number(calcedPrice).toLocaleString()}
-                            {priceChanged && <span className="text-[10px] font-bold text-green-400 ml-1">↑ updated</span>}
+                          <p style={{ fontSize: 18, fontWeight: 800, color: priceChanged ? '#15803d' : 'var(--gl-ink-muted)' }}>
+                            ₹{Number(calcedPrice).toLocaleString()}
+                            {priceChanged && <span style={{ fontSize: 10, fontWeight: 700, marginLeft: 4 }}>↑ updated</span>}
                           </p>
                         ) : (
-                          <p className="text-sm text-text-muted font-bold">Auto-calc…</p>
+                          <p style={{ fontSize: 12, fontWeight: 700, color: 'var(--gl-ink-faint)' }}>Auto-calc…</p>
                         )}
                       </div>
                     </div>
 
                     {/* Manual price override */}
                     <div>
-                      <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1.5 block">
-                        Override Price ($) <span className="normal-case font-normal text-text-muted">— leave blank to use auto-calculated</span>
+                      <label className="gl-label">
+                        Override price (₹) <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--gl-ink-muted)' }}>— leave blank to use the auto-calculated price</span>
                       </label>
                       <input
                         type="number" min="0"
                         value={editNewPrice}
                         onChange={e => setEditNewPrice(e.target.value)}
                         placeholder={calcedPrice || 'e.g. 3500'}
-                        className="w-full bg-bg-main border border-white/10 p-2.5 rounded-xl focus:border-orange-400 outline-none text-white text-sm"
+                        className="gl-input w-full"
                       />
                       {editNewPrice && Number(o.guest_count || o.guests) > 0 && (
-                        <p className="text-[10px] text-orange-400 font-bold mt-1">
-                          = ${(Number(editNewPrice) / Number(o.guest_count || o.guests)).toFixed(2)} per guest
+                        <p style={{ fontSize: 10, fontWeight: 700, color: 'var(--gl-accent-hover)', marginTop: 4 }}>
+                          = ₹{(Number(editNewPrice) / Number(o.guest_count || o.guests)).toFixed(2)} per guest
                         </p>
                       )}
                     </div>
 
-                    <div className="flex gap-2">
+                    <div className="flex gap-2 flex-wrap">
                       <button onClick={() => handleSaveMenuEdit(o._id, o.guest_count || o.guests)} disabled={savingMenuEdit}
-                        className="px-5 py-2 bg-orange-500 text-white text-xs font-black rounded-xl hover:bg-orange-600 disabled:opacity-50 transition-all flex items-center gap-2">
+                        className="gl-btn gl-btn-primary">
                         {savingMenuEdit
-                          ? <><span className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin"/> Saving…</>
-                          : <>✓ Save Menu {editNewPrice ? `& Update Price to $${Number(editNewPrice).toLocaleString()}` : 'Changes'}</>
+                          ? <><RefreshCw size={13} className="animate-spin" /> Saving…</>
+                          : <>✓ Save menu {editNewPrice ? `& update price to ₹${Number(editNewPrice).toLocaleString()}` : 'changes'}</>
                         }
                       </button>
                       <button onClick={() => { setEditMenuOrderId(null); setEditMenuText(''); setEditNewPrice(''); }}
-                        className="px-4 py-2 border border-white/20 text-text-muted text-xs font-black rounded-xl hover:bg-white/5 transition-all">Cancel</button>
+                        className="gl-btn gl-btn-secondary">Cancel</button>
                     </div>
                   </div>
                 );
@@ -5201,58 +6042,52 @@ const CateringPanel = () => {
 
               {/* ── Quotation Form ── */}
               {selected === o._id && (
-                <div className="px-5 pb-5 border-t border-primary/20 pt-4 bg-primary/5 space-y-4">
-                  <p className="text-xs font-black uppercase tracking-widest text-primary">✉ Quotation Details — Sent to Customer & Confirms Order</p>
+                <div className="px-5 pb-5 pt-4 space-y-4" style={{ borderTop: '1px solid var(--gl-accent-line)', background: 'var(--gl-accent-soft)' }}>
+                  <p className="gl-eyebrow" style={{ marginBottom: 0 }}>✉ Quotation — sent to customer &amp; confirms the order</p>
 
                   {/* Summary row */}
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 md:gap-3 bg-white/5 rounded-2xl p-4">
-                    <div>
-                      <p className="text-[9px] text-text-muted uppercase font-black tracking-widest mb-1">Guests</p>
-                      <p className="text-xl font-black text-white">{o.guest_count || o.guests || '—'}</p>
-                    </div>
-                    <div>
-                      <p className="text-[9px] text-text-muted uppercase font-black tracking-widest mb-1">Cust. Estimate</p>
-                      <p className="text-xl font-black text-yellow-400">{o.quote_value > 0 ? `$${Number(o.quote_value).toLocaleString()}` : '—'}</p>
-                    </div>
-                    <div>
-                      <p className="text-[9px] text-text-muted uppercase font-black tracking-widest mb-1">Est. Per Head</p>
-                      <p className="text-xl font-black text-green-400">
-                        {o.quote_value > 0 && (o.guest_count || o.guests) > 0
-                          ? `$${(o.quote_value / Number(o.guest_count || o.guests)).toFixed(2)}`
-                          : '—'}
-                      </p>
-                    </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 md:gap-3">
+                    {[
+                      { label: 'Guests', value: o.guest_count || o.guests || '—', color: 'var(--gl-ink-strong)' },
+                      { label: 'Customer estimate', value: o.quote_value > 0 ? `₹${Number(o.quote_value).toLocaleString()}` : '—', color: '#b45309' },
+                      { label: 'Est. per head', value: o.quote_value > 0 && (o.guest_count || o.guests) > 0 ? `₹${(o.quote_value / Number(o.guest_count || o.guests)).toFixed(2)}` : '—', color: '#15803d' },
+                    ].map(s => (
+                      <div key={s.label} style={{ background: 'var(--gl-surface)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-sm)', padding: '10px 12px' }}>
+                        <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)', marginBottom: 2 }}>{s.label}</p>
+                        <p style={{ fontSize: 18, fontWeight: 800, color: s.color }}>{s.value}</p>
+                      </div>
+                    ))}
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1 block">
-                        Your Quote ($) *
-                        {o.quote_value > 0 && <span className="text-yellow-400 normal-case font-normal ml-1">· customer estimated ${Number(o.quote_value).toLocaleString()}</span>}
+                      <label className="gl-label" htmlFor={`cat-quote-${o._id}`}>
+                        Your quote (₹) *
+                        {o.quote_value > 0 && <span style={{ fontSize: 11, fontWeight: 500, color: '#b45309', marginLeft: 4 }}>· customer estimated ₹{Number(o.quote_value).toLocaleString()}</span>}
                       </label>
-                      <input type="number" value={priceForm} onChange={e => setPriceForm(e.target.value)}
+                      <input id={`cat-quote-${o._id}`} type="number" value={priceForm} onChange={e => setPriceForm(e.target.value)}
                         placeholder={o.quote_value ? String(o.quote_value) : 'e.g. 2500'}
-                        className="w-full bg-bg-main border border-white/10 p-2.5 rounded-xl focus:border-primary outline-none text-white text-sm" />
+                        className="gl-input w-full" />
                       {priceForm && Number(o.guest_count || o.guests) > 0 && (
-                        <p className="text-[10px] text-primary font-bold mt-1">
-                          = ${(Number(priceForm) / Number(o.guest_count || o.guests)).toFixed(2)} per guest
+                        <p style={{ fontSize: 10, fontWeight: 700, color: 'var(--gl-accent-hover)', marginTop: 4 }}>
+                          = ₹{(Number(priceForm) / Number(o.guest_count || o.guests)).toFixed(2)} per guest
                         </p>
                       )}
                     </div>
                     <div>
-                      <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1 block">Message to Customer</label>
-                      <textarea value={quotationMsg} onChange={e => setQuotationMsg(e.target.value)} rows={3}
+                      <label className="gl-label" htmlFor={`cat-quote-msg-${o._id}`}>Message to Customer</label>
+                      <textarea id={`cat-quote-msg-${o._id}`} value={quotationMsg} onChange={e => setQuotationMsg(e.target.value)} rows={3}
                         placeholder="e.g. Includes serving staff, cutlery, setup…"
-                        className="w-full bg-bg-main border border-white/10 p-2.5 rounded-xl focus:border-primary outline-none text-white text-sm resize-none" />
+                        className="gl-input gl-textarea w-full" />
                     </div>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex gap-2 flex-wrap">
                     <button onClick={() => handleSendQuotation(o._id)} disabled={sendingQuote}
-                      className="px-5 py-2 bg-primary text-white text-xs font-black rounded-xl hover:bg-primary-hover disabled:opacity-50 transition-all">
-                      {sendingQuote ? 'Sending…' : '✓ Send Quotation & Confirm'}
+                      className="gl-btn gl-btn-primary">
+                      {sendingQuote ? <><RefreshCw size={13} className="animate-spin" /> Sending…</> : '✓ Send quotation & confirm'}
                     </button>
                     <button onClick={() => { setSelected(null); setPriceForm(''); setQuotationMsg(''); }}
-                      className="px-4 py-2 border border-white/20 text-text-muted text-xs font-black rounded-xl hover:bg-white/5 transition-all">Cancel</button>
+                      className="gl-btn gl-btn-secondary">Cancel</button>
                   </div>
                 </div>
               )}
@@ -5265,29 +6100,28 @@ const CateringPanel = () => {
       <AnimatePresence>
         {catCancelConfirm && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            className="gl-modal-backdrop">
             <motion.div initial={{ scale: 0.92, y: 16 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.92, y: 16 }}
-              className="bg-secondary rounded-3xl border border-red-500/30 p-8 max-w-sm w-full mx-auto text-center space-y-5 shadow-2xl">
-              <div className="w-16 h-16 bg-red-500/10 border border-red-500/20 rounded-full flex items-center justify-center mx-auto">
-                <span className="text-3xl">😔</span>
+              className="gl-modal" style={{ maxWidth: 400, textAlign: 'center' }}>
+              <div style={{
+                width: 60, height: 60, margin: '0 auto 16px', borderRadius: '50%',
+                background: 'var(--gl-error-soft)', border: '1px solid rgba(220,38,38,.22)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26,
+              }}>😔</div>
+              <h3 className="gl-h3">Cancel this catering order?</h3>
+              <p className="gl-muted" style={{ fontSize: 13, marginTop: 6 }}>
+                Cancelling <strong style={{ color: 'var(--gl-ink-strong)' }}>{catCancelConfirm.name}</strong>'s order will:
+              </p>
+              <div style={{
+                marginTop: 14, textAlign: 'left', borderRadius: 'var(--gl-r-sm)',
+                background: 'var(--gl-error-soft)', border: '1px solid rgba(220,38,38,.2)', padding: '10px 12px',
+              }}>
+                <p style={{ fontSize: 12, color: '#b91c1c', fontWeight: 600 }}>✕ Mark the order as cancelled</p>
+                <p style={{ fontSize: 12, color: '#b91c1c', fontWeight: 600, marginTop: 4 }}>✉ Send a sincere apology email to the customer</p>
               </div>
-              <div>
-                <h3 className="text-xl font-black text-white mb-2">Cancel Catering Order?</h3>
-                <p className="text-white/50 text-sm mb-1">Cancelling <span className="text-white font-bold">{catCancelConfirm.name}</span>'s order will:</p>
-                <div className="text-left bg-red-500/5 border border-red-500/20 rounded-xl p-3 space-y-1.5">
-                  <p className="text-xs text-red-400 flex items-center gap-2">✕ Mark the order as cancelled</p>
-                  <p className="text-xs text-red-400 flex items-center gap-2">✉ Send a sincere apology email to the customer</p>
-                </div>
-              </div>
-              <div className="flex gap-3">
-                <button onClick={() => setCatCancelConfirm(null)}
-                  className="flex-1 py-3 border border-white/20 rounded-xl text-xs font-black uppercase tracking-widest hover:bg-white/5 transition-all">
-                  Keep Order
-                </button>
-                <button onClick={confirmCatCancel}
-                  className="flex-1 py-3 bg-red-500 hover:bg-red-600 text-white rounded-xl text-xs font-black uppercase tracking-widest transition-all">
-                  Cancel & Apologise
-                </button>
+              <div className="flex gap-3" style={{ marginTop: 20 }}>
+                <button onClick={() => setCatCancelConfirm(null)} className="gl-btn gl-btn-secondary gl-btn-block">Keep order</button>
+                <button onClick={confirmCatCancel} className="gl-btn gl-btn-danger gl-btn-block">Cancel &amp; apologise</button>
               </div>
             </motion.div>
           </motion.div>
@@ -5296,15 +6130,17 @@ const CateringPanel = () => {
     </div>
   );
 };
-const PasswordField = ({ value, onChange, placeholder, required }) => {
+const PasswordField = ({ id, value, onChange, placeholder, required, autoComplete = 'new-password', invalid }) => {
   const [show, setShow] = useState(false);
   return (
     <div className="relative">
-      <input type={show ? 'text' : 'password'} value={value} onChange={onChange}
-        placeholder={placeholder} required={required}
-        className="w-full bg-[#252525] border border-white/10 p-3.5 pr-12 rounded-xl focus:border-primary outline-none text-white text-sm placeholder:text-white/20" />
+      <input id={id} type={show ? 'text' : 'password'} value={value} onChange={onChange}
+        placeholder={placeholder} required={required} autoComplete={autoComplete}
+        className={`gl-input${invalid ? ' is-invalid' : ''}`} style={{ paddingRight: 44 }} />
       <button type="button" onClick={() => setShow(s => !s)}
-        className="absolute right-3.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-white transition-colors">
+        className="absolute top-1/2 -translate-y-1/2"
+        style={{ right: 12, color: 'var(--gl-ink-faint)' }}
+        aria-label={show ? 'Hide password' : 'Show password'}>
         <Eye size={16} />
       </button>
     </div>
@@ -5321,10 +6157,13 @@ const MenuMaster = ({ menu: ctxMenu, updateMenuStock, toggleMenuAvailability, in
   const [msg, setMsg] = useState({ text: '', type: '' });
   const [submitting, setSubmitting] = useState(false);
   const [form, setForm] = useState({
-    name: '', category: 'Biryani', price: '', description: '',
+    name: '', category: 'Biryani', price: '', description: '', image_url: '',
     spice_level: 1, is_veg: false, is_halal: true,
     stock: 100,
   });
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [imageError, setImageError] = useState('');
+  const fileInputRef = useRef(null);
   const sf = f => e => setForm(p => ({ ...p, [f]: e.target.value }));
   const sb = f => e => setForm(p => ({ ...p, [f]: e.target.checked }));
 
@@ -5343,15 +6182,18 @@ const MenuMaster = ({ menu: ctxMenu, updateMenuStock, toggleMenuAvailability, in
 
   const openAdd = () => {
     setEditItem(null);
-    setForm({ name: '', category: 'Biryani', price: '', description: '', spice_level: 1, is_veg: false, is_halal: true, stock: 100 });
+    setImageError('');
+    setForm({ name: '', category: 'Biryani', price: '', description: '', image_url: '', spice_level: 1, is_veg: false, is_halal: true, stock: 100 });
     setShowAddModal(true);
   };
 
   const openEdit = (item) => {
     setEditItem(item);
+    setImageError('');
     setForm({
       name: item.name, category: item.category, price: item.price,
-      description: item.description || '', spice_level: item.spice_level ?? 1,
+      description: item.description || '', image_url: item.image_url || '',
+      spice_level: item.spice_level ?? 1,
       is_veg: item.is_veg || false, is_halal: item.is_halal !== false,
       stock: item.stock || 100,
     });
@@ -5389,43 +6231,65 @@ const MenuMaster = ({ menu: ctxMenu, updateMenuStock, toggleMenuAvailability, in
     } catch (err) { flash(err.message, 'error'); }
   };
 
-  const spiceLabel = { 1: '🌶', 2: '🌶🌶', 3: '🌶🌶🌶' };
+  // Uploads the picked file straight to Supabase Storage and keeps the returned
+  // public URL in form state; the item is only saved when the form is submitted.
+  const handleImagePick = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = ''; // allow re-picking the same file after a failed upload
+    if (!file) return;
+    if (!/^image\//.test(file.type)) { setImageError('Choose a JPG, PNG, WebP or AVIF image.'); return; }
+    if (file.size > 5 * 1024 * 1024) { setImageError('Image must be 5 MB or smaller.'); return; }
+
+    setImageError('');
+    setUploadingImage(true);
+    try {
+      const res = await menuAPI.uploadImage(file);
+      const url = res?.data?.url;
+      if (!url) throw new Error('Upload did not return an image URL.');
+      setForm(p => ({ ...p, image_url: url }));
+    } catch (err) {
+      setImageError(err.message || 'Upload failed.');
+    } finally {
+      setUploadingImage(false);
+    }
+  };
 
   return (
     <div className="space-y-8">
       {/* Header */}
-      <div className="flex items-center justify-between flex-wrap gap-4">
+      <div className="flex items-end justify-between flex-wrap gap-4">
         <div>
-          <h2 className="text-2xl md:text-3xl font-black text-white flex items-center gap-3"><FileText size={28} className="text-primary" />Menu Master</h2>
-          <p className="text-text-muted text-sm mt-1">{menuItems.length} items · {filtered.length} shown</p>
+          <span className="gl-eyebrow">Menu</span>
+          <h2 className="gl-h2" style={{ marginTop: 2 }}>Menu Master</h2>
+          <p className="gl-muted">{menuItems.length} items · {filtered.length} shown</p>
         </div>
-        <button onClick={openAdd}
-          className="flex items-center gap-2 px-5 py-3 bg-primary text-white rounded-xl text-xs font-black uppercase tracking-widest hover:bg-primary-hover transition-all">
-          <Plus size={14} /> Add Item
+        <button onClick={openAdd} className="gl-btn gl-btn-primary">
+          <Plus size={14} /> Add item
         </button>
       </div>
 
       <AnimatePresence>{msg.text && <Flash msg={msg} />}</AnimatePresence>
 
       {/* Search + category filters */}
-      <div className="flex flex-col md:flex-row gap-3">
+      <div className="flex flex-col md:flex-row md:items-center gap-3">
         <div className="relative flex-1">
-          <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted" />
+          <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
           <input
             type="text" placeholder="Search items by name or category…"
             value={search} onChange={e => setSearch(e.target.value)}
-            className="w-full bg-secondary/40 border border-white/10 pl-10 pr-4 py-3 rounded-xl focus:border-primary outline-none text-white text-sm placeholder:text-text-muted"
+            className="gl-input w-full" style={{ paddingLeft: 38, paddingRight: 34 }}
           />
           {search && (
-            <button onClick={() => setSearch('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted hover:text-white">
+            <button onClick={() => setSearch('')} aria-label="Clear search"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700">
               <X size={14} />
             </button>
           )}
         </div>
-        <div className="flex gap-1 bg-white/5 p-1.5 rounded-xl border border-white/5 overflow-x-auto">
+        <div className="flex gap-1.5 overflow-x-auto pb-1">
           {['all', ...categories].map(c => (
             <button key={c} onClick={() => setCatFilter(c)}
-              className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest shrink-0 transition-all ${catFilter === c ? 'bg-primary text-white' : 'text-text-muted hover:text-white'}`}>
+              className={`gl-chip shrink-0 ${catFilter === c ? 'is-active' : ''}`}>
               {c}
             </button>
           ))}
@@ -5433,58 +6297,76 @@ const MenuMaster = ({ menu: ctxMenu, updateMenuStock, toggleMenuAvailability, in
       </div>
 
       {/* Menu grid */}
-      <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">
+      <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4" style={{ alignItems: 'stretch' }}>
         {filtered.map(item => {
           const id = item._id || item.id;
           const avail = item.is_available ?? item.available ?? true;
           return (
-            <div key={id} className="p-5 bg-secondary/40 border border-white/10 rounded-2xl hover:border-primary/30 transition-all group">
-              <div className="flex items-start justify-between mb-3">
-                <div className="flex-1 min-w-0 mr-3">
-                  <h4 className="font-bold text-white truncate">{item.name}</h4>
-                  <p className="text-[10px] text-text-muted mt-0.5">{item.category}</p>
-                </div>
-                <div className="flex flex-col items-end gap-1 shrink-0">
-                  <span className={`text-[9px] font-bold px-2 py-1 rounded-full ${avail ? 'bg-green-500/20 text-green-300' : 'bg-red-500/20 text-red-300'}`}>
-                    {avail ? 'Available' : 'Off Menu'}
+            <div key={id} className="gl-card gl-card--interactive flex flex-col" style={{ padding: 0, overflow: 'hidden' }}>
+              {/* Photo band: uploaded image when present, otherwise the curated
+                  local fallback that menuImage.js already knows how to resolve. */}
+              <div style={{ position: 'relative', height: 140, background: 'var(--gl-surface-sunken)' }}>
+                <img
+                  src={resolveMenuImage(item)}
+                  alt={item.name}
+                  loading="lazy"
+                  style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                />
+                {/* Solid pills — the soft tints are unreadable on a photo. */}
+                <span className="gl-badge" style={{ position: 'absolute', top: 8, left: 8, background: 'rgba(255,255,255,0.94)', color: 'var(--gl-ink-strong)', borderColor: 'var(--gl-line-strong)', boxShadow: 'var(--gl-shadow-1)' }}>
+                  {item.category}
+                </span>
+                <span className="gl-badge" style={{ position: 'absolute', top: 8, right: 8, background: 'rgba(255,255,255,0.94)', color: avail ? '#15803d' : 'var(--gl-ink-muted)', borderColor: avail ? 'rgba(22,163,74,.28)' : 'var(--gl-line-strong)', boxShadow: 'var(--gl-shadow-1)' }}>
+                  {avail ? 'Available' : 'Off menu'}
+                </span>
+              </div>
+              <div className="flex flex-col" style={{ padding: 16, flex: 1 }}>
+                <div className="flex items-start justify-between gap-3">
+                  <h4 className="truncate" style={{ fontSize: 15, fontWeight: 700, color: 'var(--gl-ink-strong)' }}>{item.name}</h4>
+                  <span className={`gl-badge shrink-0 ${item.is_veg ? 'gl-badge--success' : 'gl-badge--warning'}`}>
+                    <span style={{ width: 6, height: 6, borderRadius: 999, background: item.is_veg ? 'var(--gl-success)' : 'var(--gl-accent)' }} />
+                    {item.is_veg ? 'Veg' : 'Non-veg'}
                   </span>
-                  {item.is_veg
-                    ? <span className="flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-green-700/30 text-green-500 border border-green-700/40"><span className="w-1.5 h-1.5 rounded-full bg-green-500" />VEG</span>
-                    : <span className="flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-orange-700/30 text-orange-400 border border-orange-700/40"><span className="w-1.5 h-1.5 rounded-full bg-orange-500" />NON-VEG</span>
-                  }
                 </div>
-              </div>
-              <div className="flex items-center gap-3 mb-3">
-                <p className="text-lg font-black text-primary">${(item.price || 0).toFixed(0)}</p>
-                <span className="text-sm">{spiceLabel[item.spice_level] || '🌶'}</span>
-                {item.description && <p className="text-xs text-text-muted mb-3 line-clamp-2">{item.description}</p>}
-              </div>
-              {item.description && <p className="text-xs text-text-muted mb-3 line-clamp-2">{item.description}</p>}
-              <div className="flex gap-2 mt-1">
-                <button onClick={() => toggleMenuAvailability(id)}
-                  className={`flex-1 py-2 border text-xs font-black uppercase rounded-lg transition-all
-                    ${avail
-                      ? 'bg-red-500/10 border-red-500/20 text-red-400 hover:bg-red-500 hover:text-white'
-                      : 'bg-green-500/10 border-green-500/20 text-green-400 hover:bg-green-500 hover:text-white'}`}>
-                  {avail ? 'Disable' : 'Enable'}
-                </button>
-                <button onClick={() => openEdit(item)}
-                  className="p-2 bg-primary/20 text-primary rounded-lg hover:bg-primary hover:text-white transition-all">
-                  <Edit2 size={13} />
-                </button>
-                <button onClick={() => handleDeleteClick(id)}
-                  title="Delete menu item"
-                  className="p-2 bg-red-500/10 text-red-400 rounded-lg hover:bg-red-500 hover:text-white transition-all">
-                  <Trash2 size={13} />
-                </button>
+                <div className="flex items-center justify-between gap-2" style={{ marginTop: 10 }}>
+                  <span style={{ fontSize: 20, fontWeight: 800, color: 'var(--gl-accent)', letterSpacing: '-.02em' }}>
+                    ₹{(item.price || 0).toFixed(0)}
+                  </span>
+                  <SpiceMeter level={item.spice_level ?? 1} size={14} showLabel />
+                </div>
+                {/* Rendered once: the description used to appear twice per card. */}
+                <p className="gl-muted" style={{
+                  fontSize: 12, lineHeight: 1.5, marginTop: 8, minHeight: 36,
+                  display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+                }}>
+                  {item.description || 'No description yet.'}
+                </p>
+                <div className="flex items-center gap-2" style={{ marginTop: 'auto', paddingTop: 14 }}>
+                  <button onClick={() => toggleMenuAvailability(id)}
+                    className={`gl-btn gl-btn-sm flex-1 ${avail ? 'gl-btn-secondary' : 'gl-btn-primary'}`}>
+                    {avail ? 'Disable' : 'Enable'}
+                  </button>
+                  <button onClick={() => openEdit(item)} title="Edit menu item" aria-label="Edit menu item"
+                    className="gl-btn gl-btn-secondary gl-btn-sm">
+                    <Edit2 size={13} />
+                  </button>
+                  <button onClick={() => handleDeleteClick(id)} title="Delete menu item" aria-label="Delete menu item"
+                    className="gl-btn gl-btn-sm"
+                    style={{ color: 'var(--gl-error)', border: '1px solid rgba(220,38,38,.24)', background: 'rgba(220,38,38,.06)' }}>
+                    <Trash2 size={13} />
+                  </button>
+                </div>
               </div>
             </div>
           );
         })}
         {filtered.length === 0 && (
-          <div className="col-span-full py-20 text-center text-text-muted">
-            <FileText size={40} className="mx-auto mb-3 opacity-20" />
-            <p className="font-bold text-sm uppercase tracking-widest">{search ? 'No items match your search' : 'No menu items yet'}</p>
+          <div className="gl-empty col-span-full">
+            <FileText size={30} style={{ opacity: 0.4 }} />
+            <p className="gl-empty__title">{search ? 'No items match your search' : 'No menu items yet'}</p>
+            <p className="gl-muted" style={{ fontSize: 12 }}>
+              {search ? 'Try a different name or category.' : 'Use “Add item” to build the menu.'}
+            </p>
           </div>
         )}
       </div>
@@ -5493,76 +6375,111 @@ const MenuMaster = ({ menu: ctxMenu, updateMenuStock, toggleMenuAvailability, in
       <AnimatePresence>
         {showAddModal && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
-            <motion.div initial={{ scale: 0.92, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.92, opacity: 0 }}
-              className="bg-[#1a1a1a] rounded-3xl border border-white/10 w-full max-w-lg shadow-2xl my-4">
-              <div className="flex items-center justify-between p-6 border-b border-white/10">
-                <h3 className="text-xl font-black text-white">{editItem ? 'Edit Menu Item' : 'Add New Item'}</h3>
-                <button onClick={() => setShowAddModal(false)} className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-all">
+            className="gl-modal-backdrop" style={{ alignItems: 'flex-start', overflowY: 'auto' }}>
+            <motion.div initial={{ scale: 0.96, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.96, opacity: 0 }}
+              className="gl-modal" style={{ padding: 0, maxWidth: 620, margin: '0 auto', background: 'var(--gl-surface)' }}>
+              <div className="flex items-center justify-between p-6" style={{ borderBottom: '1px solid var(--gl-line)' }}>
+                <h3 className="gl-h3">{editItem ? 'Edit menu item' : 'Add new item'}</h3>
+                <button onClick={() => setShowAddModal(false)} aria-label="Close"
+                  className="gl-btn gl-btn-ghost gl-btn-sm" style={{ width: 32, padding: 0 }}>
                   <X size={16} />
                 </button>
               </div>
               <form onSubmit={handleSubmit} className="p-6 space-y-4">
+                {/* Dish photo — uploaded to Supabase Storage, URL saved on the item */}
+                <div>
+                  <label className="gl-label">Dish photo</label>
+                  <div className="flex items-center gap-3">
+                    <div style={{ position: 'relative', width: 92, height: 92, borderRadius: 'var(--gl-r-md)', overflow: 'hidden', border: '1px solid var(--gl-line)', background: 'var(--gl-surface-sunken)', flexShrink: 0 }}>
+                      {form.image_url ? (
+                        <img src={form.image_url} alt="Selected dish" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                      ) : (
+                        <span style={{ display: 'flex', height: '100%', width: '100%', alignItems: 'center', justifyContent: 'center', color: 'var(--gl-ink-faint)' }}>
+                          <Utensils size={22} />
+                        </span>
+                      )}
+                      {uploadingImage && (
+                        <span style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(255,255,255,.74)' }}>
+                          <Loader size={18} className="animate-spin" style={{ color: 'var(--gl-accent)' }} />
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <button type="button" onClick={() => fileInputRef.current?.click()} disabled={uploadingImage}
+                          className="gl-btn gl-btn-secondary gl-btn-sm">
+                          <Upload size={13} /> {form.image_url ? 'Replace photo' : 'Upload photo'}
+                        </button>
+                        {form.image_url && (
+                          <button type="button" disabled={uploadingImage}
+                            onClick={() => { setImageError(''); setForm(p => ({ ...p, image_url: '' })); }}
+                            className="gl-btn gl-btn-ghost gl-btn-sm" style={{ color: 'var(--gl-error)' }}>
+                            <X size={13} /> Remove
+                          </button>
+                        )}
+                      </div>
+                      <p className={imageError ? 'gl-error-text' : 'gl-help'} style={{ marginTop: 6 }}>
+                        {imageError || 'JPG, PNG, WebP or AVIF · up to 5 MB · stored in Supabase'}
+                      </p>
+                    </div>
+                  </div>
+                  <input ref={fileInputRef} type="file" accept="image/jpeg,image/png,image/webp,image/avif"
+                    onChange={handleImagePick} style={{ display: 'none' }} />
+                </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div className="col-span-2">
-                    <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Item Name *</label>
+                    <label className="gl-label">Item Name *</label>
                     <input required type="text" value={form.name} onChange={sf('name')} placeholder="e.g. Chicken Biryani"
-                      className="w-full bg-[#252525] border border-white/10 p-3 rounded-xl focus:border-primary outline-none text-white text-sm" />
+                      className="gl-input w-full" />
                   </div>
                   <div>
-                    <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Category *</label>
+                    <label className="gl-label">Category *</label>
                     <select required value={form.category} onChange={sf('category')}
-                      className="w-full bg-[#252525] border border-white/10 p-3 rounded-xl focus:border-primary outline-none text-white text-sm">
+                      className="gl-input w-full">
                       {categories.map(c => <option key={c} value={c}>{c}</option>)}
                     </select>
                   </div>
                   <div>
-                    <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Price ($) *</label>
+                    <label className="gl-label">Price (₹) *</label>
                     <input required type="number" min="0" step="0.5" value={form.price} onChange={sf('price')} placeholder="0.00"
-                      className="w-full bg-[#252525] border border-white/10 p-3 rounded-xl focus:border-primary outline-none text-white text-sm" />
-                  </div>
-                  <div>
-                    <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Spice Level</label>
-                    <select value={form.spice_level} onChange={sf('spice_level')}
-                      className="w-full bg-[#252525] border border-white/10 p-3 rounded-xl focus:border-primary outline-none text-white text-sm">
-                      <option value={0}>🇺🇸 American Spice (No Heat)</option>
-                      <option value={1}>🌶 Mild</option>
-                      <option value={2}>🌶🌶 Medium</option>
-                      <option value={3}>🌶🌶🌶 Hot</option>
-                    </select>
+                      className="gl-input w-full" />
                   </div>
                   <div className="col-span-2">
-                    <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Description</label>
+                    <label className="gl-label">Spice level</label>
+                    <SpicePicker value={Number(form.spice_level)} onChange={v => setForm(p => ({ ...p, spice_level: v }))} />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="gl-label">Description</label>
                     <textarea value={form.description} onChange={sf('description')} rows={2} placeholder="Short description..."
-                      className="w-full bg-[#252525] border border-white/10 p-3 rounded-xl focus:border-primary outline-none text-white text-sm" />
+                      className="gl-input w-full" />
                   </div>
                   <div className="flex items-center gap-6">
                     <label className="flex items-center gap-2 cursor-pointer">
                       {/* Veg / Non-Veg radio buttons */}
                       <button type="button" onClick={() => setForm(p => ({ ...p, is_veg: true, is_halal: false }))}
-                        className={`flex items-center gap-2 px-4 py-2 rounded-xl border text-xs font-black transition-all ${form.is_veg ? 'bg-green-500/20 border-green-500 text-green-400' : 'bg-white/5 border-white/10 text-text-muted hover:text-green-400'}`}>
+                        className={`flex items-center gap-2 px-4 py-2 rounded-xl border text-xs font-black whitespace-nowrap transition-all ${form.is_veg ? 'bg-green-50 border-green-500 text-green-700' : 'bg-white border-slate-200 text-slate-500 hover:text-green-700'}`}>
                         <span className="w-2.5 h-2.5 rounded-full bg-green-500 shrink-0" /> VEG
                       </button>
                       <button type="button" onClick={() => setForm(p => ({ ...p, is_veg: false }))}
-                        className={`flex items-center gap-2 px-4 py-2 rounded-xl border text-xs font-black transition-all ${!form.is_veg ? 'bg-orange-500/20 border-orange-500 text-orange-400' : 'bg-white/5 border-white/10 text-text-muted hover:text-orange-400'}`}>
+                        className={`flex items-center gap-2 px-4 py-2 rounded-xl border text-xs font-black whitespace-nowrap transition-all ${!form.is_veg ? 'bg-orange-50 border-orange-500 text-orange-700' : 'bg-white border-slate-200 text-slate-500 hover:text-orange-700'}`}>
                         <span className="w-2.5 h-2.5 rounded-full bg-orange-500 shrink-0" /> NON-VEG
                       </button>
                     </label>
                     {!form.is_veg && (
                       <label className="flex items-center gap-2 cursor-pointer">
                         <input type="checkbox" checked={form.is_halal} onChange={sb('is_halal')} className="w-4 h-4 rounded accent-primary" />
-                        <span className="text-sm text-white font-bold">Halal</span>
+                        <span className="text-sm text-slate-700 font-bold">Halal</span>
                       </label>
                     )}
                   </div>
                 </div>
                 <div className="flex gap-3 pt-2">
                   <button type="button" onClick={() => setShowAddModal(false)}
-                    className="flex-1 py-3.5 border border-white/20 rounded-2xl text-sm font-bold text-white/70 hover:bg-white/5 transition-all">
+                    className="gl-btn gl-btn-secondary flex-1">
                     Cancel
                   </button>
                   <button type="submit" disabled={submitting}
-                    className="flex-1 py-3.5 bg-primary hover:bg-primary-hover text-white rounded-2xl text-sm font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2 disabled:opacity-60">
+                    className="gl-btn gl-btn-primary flex-1">
                     {submitting ? <Loader size={15} className="animate-spin" /> : <Save size={15} />}
                     {editItem ? 'UPDATE ITEM' : 'ADD ITEM'}
                   </button>
@@ -5601,6 +6518,7 @@ const WasteManagement = ({ ingredients }) => {
   const [msg, setMsg] = useState({ text: '', type: 'success' });
   const [wasteLoading, setWasteLoading] = useState(true);
   const [wasteFilter, setWasteFilter] = useState('all'); // 'all' | 'ingredient' | 'menu_item'
+  const [wasteDelConfirm, setWasteDelConfirm] = useState(null);
 
   const loadWaste = useCallback(async () => {
     setWasteLoading(true);
@@ -5657,106 +6575,106 @@ const WasteManagement = ({ ingredients }) => {
   const byReason = REASONS.map(r => ({ reason: r, count: filteredEntries.filter(e => e.reason === r).length, cost: filteredEntries.filter(e => e.reason === r).reduce((s, e) => s + (e.total_loss || e.cost || 0), 0) })).filter(r => r.count > 0);
 
   return (
-    <div className="space-y-6 mt-10 pt-8 border-t border-white/5">
-      <div className="flex items-center justify-between flex-wrap gap-3">
+    <div className="space-y-6 mt-12">
+      <div className="gl-section-head" style={{ marginBottom: 0 }}>
         <div>
-          <h3 className="text-2xl font-bold text-white flex items-center gap-2">
-            <Trash2 size={20} className="text-red-400" />Waste Management
+          <span className="gl-eyebrow">Kitchen</span>
+          <h3 className="gl-h3" style={{ marginTop: 2, display: 'flex', alignItems: 'center', gap: 7 }}>
+            <Trash2 size={17} style={{ color: 'var(--gl-error)' }} />
+            Waste Management
           </h3>
-          <p className="text-text-muted text-sm mt-0.5">Track ingredient waste & calculate losses</p>
+          <p className="gl-muted">Track ingredient and food waste, and what it costs the kitchen.</p>
         </div>
-        <div className="flex items-center gap-3 flex-wrap">
-          {/* Waste filter buttons */}
-          <div className="flex gap-1 bg-white/5 p-1 rounded-xl border border-white/5">
-            {[['all', '🗂 All'], ['ingredient', '📦 Inventory Waste'], ['menu_item', '🍽 Food Waste']].map(([val, label]) => (
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex gap-1.5 overflow-x-auto pb-1">
+            {[['all', 'All'], ['ingredient', 'Inventory waste'], ['menu_item', 'Food waste']].map(([val, label]) => (
               <button key={val} type="button" onClick={() => setWasteFilter(val)}
-                className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${wasteFilter === val ? 'bg-red-500 text-white' : 'text-text-muted hover:text-white'}`}>{label}</button>
+                className={`gl-chip shrink-0 ${wasteFilter === val ? 'is-active' : ''}`}>{label}</button>
             ))}
           </div>
-          <button onClick={() => setShowForm(s => !s)}
-            className="flex items-center gap-2 px-5 py-2 bg-red-500/20 border border-red-500/30 text-red-400 rounded-xl text-xs font-black uppercase tracking-widest hover:bg-red-500 hover:text-white transition-all">
-            <Plus size={13} /> Log Waste
+          <button onClick={() => setShowForm(s => !s)} className="gl-btn gl-btn-primary">
+            <Plus size={14} /> {showForm ? 'Close form' : 'Log waste'}
           </button>
         </div>
       </div>
 
-      {msg.text && <p className={`text-xs font-bold px-3 py-2 rounded-xl border ${msg.type === 'error' ? 'text-red-400 bg-red-500/10 border-red-500/20' : 'text-primary bg-primary/10 border-primary/20'}`}>{msg.text}</p>}
+      {msg.text && (
+        <p className={`gl-badge ${msg.type === 'error' ? 'gl-badge--error' : 'gl-badge--success'}`}
+          style={{ padding: '8px 12px', fontSize: 12 }}>
+          {msg.text}
+        </p>
+      )}
 
       {/* Summary cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div className="bg-red-500/10 border border-red-500/20 rounded-2xl p-4 text-center">
-          <p className="text-[10px] text-text-muted uppercase tracking-widest mb-1">Total Entries</p>
-          <p className="text-2xl font-black text-red-400">{filteredEntries.length}</p>
-        </div>
-        <div className="bg-orange-500/10 border border-orange-500/20 rounded-2xl p-4 text-center">
-          <p className="text-[10px] text-text-muted uppercase tracking-widest mb-1">Total Loss</p>
-          <p className="text-2xl font-black text-orange-400">${totalCost.toFixed(0)}</p>
-        </div>
-        <div className="bg-yellow-500/10 border border-yellow-500/20 rounded-2xl p-4 text-center">
-          <p className="text-[10px] text-text-muted uppercase tracking-widest mb-1">This Week</p>
-          <p className="text-2xl font-black text-yellow-400">{filteredEntries.filter(e => new Date(e.date) > new Date(Date.now() - 7*86400000)).length}</p>
-        </div>
-        <div className="bg-white/5 border border-white/10 rounded-2xl p-4 text-center">
-          <p className="text-[10px] text-text-muted uppercase tracking-widest mb-1">Top Reason</p>
-          <p className="text-sm font-black text-white capitalize">{byReason.sort((a,b)=>b.count-a.count)[0]?.reason || '—'}</p>
-        </div>
+        {[
+          { label: 'Total entries', value: filteredEntries.length, color: 'var(--gl-error)' },
+          { label: 'Total loss', value: `₹${totalCost.toFixed(0)}`, color: 'var(--gl-accent)' },
+          { label: 'This week', value: filteredEntries.filter(e => new Date(e.date) > new Date(Date.now() - 7*86400000)).length, color: '#b45309' },
+          { label: 'Top reason', value: (byReason.sort((a,b)=>b.count-a.count)[0]?.reason || '—').replace('_', ' '), color: 'var(--gl-ink)' },
+        ].map(c => (
+          <div key={c.label} className="gl-card" style={{ padding: 16, textAlign: 'center' }}>
+            <p className="gl-muted" style={{ fontSize: 10, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase' }}>{c.label}</p>
+            <p className="capitalize" style={{ marginTop: 4, fontSize: 22, fontWeight: 800, color: c.color, letterSpacing: '-.02em' }}>{c.value}</p>
+          </div>
+        ))}
       </div>
 
       {/* Log Waste Form */}
       <AnimatePresence>
         {showForm && (
           <motion.div initial={{ opacity: 0, y: -12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }}
-            className="bg-red-500/5 border border-red-500/20 rounded-2xl p-6">
-            <h4 className="text-base font-bold text-white mb-4">Log Waste Entry</h4>
+            className="gl-panel">
+            <h4 className="gl-h3" style={{ marginBottom: 16 }}>Log waste entry</h4>
             <form onSubmit={handleAdd} className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
               <div>
                 {/* Type selector */}
-          <div className="flex gap-1 bg-white/5 p-1 rounded-xl border border-white/5">
-            {[['ingredients', '🧂 Ingredients'], ['food_items', '🍽 Food Items']].map(([val, label]) => (
+          <div className="flex gap-1.5 mb-2">
+            {[['ingredients', 'Ingredients'], ['food_items', 'Food items']].map(([val, label]) => (
               <button key={val} type="button" onClick={() => { setWasteType(val); setForm(p => ({ ...p, ingredient_id: '' })); }}
-                className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${wasteType === val ? 'bg-primary text-white' : 'text-text-muted hover:text-white'}`}>{label}</button>
+                className={`gl-chip ${wasteType === val ? 'is-active' : ''}`}>{label}</button>
             ))}
           </div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1 block">{wasteType === 'ingredients' ? 'Ingredient' : 'Food Item'} *</label>
+                <label className="gl-label">{wasteType === 'ingredients' ? 'Ingredient' : 'Food Item'} *</label>
                 <select required value={form.ingredient_id} onChange={e => setForm(p => ({ ...p, ingredient_id: e.target.value }))}
-                  className="w-full bg-bg-main border border-white/10 p-2.5 rounded-xl text-white text-sm outline-none focus:border-red-400">
+                  className="gl-input w-full">
                   <option value="">Select {wasteType === 'ingredients' ? 'ingredient' : 'food item'}...</option>
                   {wasteType === 'ingredients'
                     ? ingredients.map(i => <option key={i._id || i.id} value={i._id || i.id}>{i.name} ({i.unit})</option>)
-                    : menuItems.map(i => <option key={i._id || i.id} value={i._id || i.id}>{i.name} (${i.price})</option>)
+                    : menuItems.map(i => <option key={i._id || i.id} value={i._id || i.id}>{i.name} (₹{i.price})</option>)
                   }
                 </select>
               </div>
               <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1 block">Quantity Wasted *</label>
+                <label className="gl-label">Quantity Wasted *</label>
                 <input type="number" required min="0.01" step="0.01" value={form.quantity} onChange={e => setForm(p => ({ ...p, quantity: e.target.value }))}
-                  className="w-full bg-bg-main border border-white/10 p-2.5 rounded-xl text-white text-sm outline-none focus:border-red-400" />
+                  className="gl-input w-full" />
               </div>
               <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1 block">Reason *</label>
+                <label className="gl-label">Reason *</label>
                 <select value={form.reason} onChange={e => setForm(p => ({ ...p, reason: e.target.value }))}
-                  className="w-full bg-bg-main border border-white/10 p-2.5 rounded-xl text-white text-sm outline-none focus:border-red-400">
+                  className="gl-input w-full">
                   {REASONS.map(r => <option key={r} value={r}>{r.replace('_', ' ').replace(/\b\w/g, c => c.toUpperCase())}</option>)}
                 </select>
               </div>
               <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1 block">Notes</label>
+                <label className="gl-label">Notes</label>
                 <input type="text" value={form.notes} onChange={e => setForm(p => ({ ...p, notes: e.target.value }))} placeholder="Optional details..."
-                  className="w-full bg-bg-main border border-white/10 p-2.5 rounded-xl text-white text-sm outline-none focus:border-red-400" />
+                  className="gl-input w-full" />
               </div>
               <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1 block flex items-center gap-1">
-                  <Calendar size={10} /> Date of Waste
+                <label className="gl-label" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <Calendar size={11} /> Date of Waste
                 </label>
-                <input type="date" value={form.waste_date} style={{ colorScheme: "dark" }}
+                <input type="date" value={form.waste_date}
                   max={new Date().toISOString().split('T')[0]}
                   onChange={e => setForm(p => ({ ...p, waste_date: e.target.value }))}
                   placeholder="Leave blank for today"
-                  className="w-full bg-bg-main border border-white/10 p-2.5 rounded-xl text-white text-sm outline-none focus:border-red-400" />
+                  className="gl-input w-full" />
               </div>
               <div className="md:col-span-2 flex gap-3">
-                <button type="submit" className="px-6 py-2 bg-red-500 text-white rounded-xl text-xs font-black uppercase flex items-center gap-2"><Plus size={12} />Log Waste</button>
-                <button type="button" onClick={() => setShowForm(false)} className="px-6 py-2 border border-white/20 rounded-xl text-xs font-black uppercase hover:bg-white/5">Cancel</button>
+                <button type="submit" className="gl-btn gl-btn-primary"><Plus size={13} /> Log waste</button>
+                <button type="button" onClick={() => setShowForm(false)} className="gl-btn gl-btn-secondary">Cancel</button>
               </div>
             </form>
           </motion.div>
@@ -5765,44 +6683,57 @@ const WasteManagement = ({ ingredients }) => {
 
       {/* Waste Log Table */}
       {filteredEntries.length > 0 ? (
-        <div className="bg-bg-main/50 border border-white/10 rounded-2xl overflow-hidden">
-          <div className="overflow-x-auto rounded-2xl -mx-1 md:mx-0">
-            <table className="w-full text-sm min-w-[560px]">
-              <thead>
-                <tr className="border-b border-white/10 bg-white/5">
-                  <th className="text-left p-3 text-[10px] text-text-muted font-black uppercase tracking-widest">Date</th>
-                  <th className="text-left p-3 text-[10px] text-text-muted font-black uppercase tracking-widest">Ingredient</th>
-                  <th className="text-left p-3 text-[10px] text-text-muted font-black uppercase tracking-widest">Qty</th>
-                  <th className="text-left p-3 text-[10px] text-text-muted font-black uppercase tracking-widest">Reason</th>
-                  <th className="text-left p-3 text-[10px] text-text-muted font-black uppercase tracking-widest">Loss ($)</th>
-                  <th className="text-left p-3 text-[10px] text-text-muted font-black uppercase tracking-widest">Notes</th>
-                  <th className="p-3"></th>
+        <div className="gl-table-wrap">
+          <table className="gl-table" style={{ minWidth: 620 }}>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Item</th>
+                <th>Qty</th>
+                <th>Reason</th>
+                <th className="is-num">Loss</th>
+                <th>Notes</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredEntries.slice(0, 20).map(e => (
+                <tr key={e._id || e.id}>
+                  <td className="whitespace-nowrap" style={{ color: 'var(--gl-ink-muted)', fontSize: 12 }}>
+                    {new Date(e.created_at || e.date).toLocaleDateString(undefined, { day: '2-digit', month: 'short' })}
+                  </td>
+                  <td style={{ fontWeight: 700, color: 'var(--gl-ink)' }}>{e.item_name || e.ingredient_name}</td>
+                  <td className="whitespace-nowrap">{e.quantity_wasted || e.quantity} {e.unit}</td>
+                  <td><span className="gl-badge gl-badge--error capitalize">{(e.reason||'').replace('_',' ')}</span></td>
+                  <td className="is-num" style={{ fontWeight: 700, color: 'var(--gl-error)' }}>₹{(e.total_loss || e.cost || 0).toFixed(2)}</td>
+                  <td style={{ color: 'var(--gl-ink-muted)', fontSize: 12 }}>{e.notes || '—'}</td>
+                  <td style={{ textAlign: 'right', width: 48 }}>
+                    <button onClick={() => setWasteDelConfirm(e._id || e.id)} aria-label="Delete waste entry"
+                      className="gl-btn gl-btn-sm gl-btn-ghost" style={{ color: 'var(--gl-error)', width: 30, padding: 0 }}>
+                      <Trash2 size={13} />
+                    </button>
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {filteredEntries.slice(0, 20).map(e => (
-                  <tr key={e._id || e.id} className="border-b border-white/5 hover:bg-white/5 transition-all">
-                    <td className="p-3 text-text-muted text-xs">{new Date(e.created_at || e.date).toLocaleDateString(undefined, { day: '2-digit', month: 'short' })}</td>
-                    <td className="p-3 text-white font-bold">{e.item_name || e.ingredient_name}</td>
-                    <td className="p-3 text-white">{e.quantity_wasted || e.quantity} {e.unit}</td>
-                    <td className="p-3"><span className="text-[10px] px-2 py-1 rounded-full bg-red-500/20 text-red-300 capitalize">{(e.reason||'').replace('_',' ')}</span></td>
-                    <td className="p-3 text-orange-400 font-bold">${(e.total_loss || e.cost || 0).toFixed(2)}</td>
-                    <td className="p-3 text-text-muted text-xs">{e.notes || '—'}</td>
-                    <td className="p-3">
-                      <button onClick={() => setBudgetDelConfirm(e._id || e.id)} className="text-text-muted hover:text-red-400 transition-colors"><Trash2 size={13} /></button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              ))}
+            </tbody>
+          </table>
         </div>
       ) : (
-        <div className="py-12 text-center text-text-muted border border-white/5 rounded-2xl">
-          <Trash2 size={32} className="mx-auto mb-3 opacity-20" />
-          <p className="font-bold text-sm uppercase tracking-widest">No waste logged yet</p>
+        <div className="gl-empty">
+          <Trash2 size={30} style={{ opacity: 0.4 }} />
+          <p className="gl-empty__title">No waste logged yet</p>
+          <p className="gl-muted" style={{ fontSize: 12 }}>Use “Log waste” to record the first entry.</p>
         </div>
       )}
+
+      <ConfirmDialog
+        open={!!wasteDelConfirm}
+        title="Delete waste entry?"
+        message="This removes the entry from the loss report. It cannot be undone."
+        confirmText="Delete entry"
+        onCancel={() => setWasteDelConfirm(null)}
+        onConfirm={() => { const id = wasteDelConfirm; setWasteDelConfirm(null); handleDelete(id); }}
+      />
     </div>
   );
 };
@@ -5882,53 +6813,83 @@ const IngredientManager = ({ ingredients, updateIngredientStock }) => {
   ];
   const [ingGroup, setIngGroup] = useState('all');
   const groupedIngs = ingGroup === 'all' ? localIngredients : localIngredients.filter(i => (i.category||'other') === ingGroup);
+  // Group chips only earn their space once ingredients are actually categorised —
+  // a strip offering one real bucket ("Other") is just noise.
+  const ingGroupCounts = ING_GROUPS
+    .map(g => ({ ...g, count: g.key === 'all'
+      ? localIngredients.length
+      : localIngredients.filter(i => (i.category || 'other') === g.key).length }))
+    .filter((g, i) => i === 0 || g.count > 0);
+  const showGroupChips = ingGroupCounts.length > 2;
   const FORM_FIELDS = [
     { l: 'Name', f: 'name', t: 'text' },
     { l: 'Stock', f: 'stock', t: 'number' },
     { l: 'Min Stock (Reorder Level)', f: 'min_stock', t: 'number' },
-    { l: 'Unit Cost ($)', f: 'unit_cost', t: 'number' },
+    { l: 'Unit Cost (₹)', f: 'unit_cost', t: 'number' },
   ];
 
   return (
     <div className="space-y-6 mt-10">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <h3 className="text-2xl font-bold text-white flex items-center gap-2"><Package size={20} className="text-primary" />Ingredients</h3>
-        <button onClick={() => setShowAdd(s => !s)}
-          className="flex items-center gap-2 px-5 py-2 bg-primary text-white rounded-xl text-xs font-black uppercase tracking-widest hover:bg-primary-hover">
-          <Plus size={13} /> Add Ingredient
+      <div className="gl-section-head">
+        <div>
+          <span className="gl-eyebrow">Kitchen</span>
+          <h3 className="gl-h3" style={{ marginTop: 2, display: 'flex', alignItems: 'center', gap: 7 }}>
+            <Package size={17} style={{ color: 'var(--gl-accent)' }} />
+            Ingredients
+          </h3>
+          <p className="gl-muted">
+            {localIngredients.length} ingredients · {localIngredients.filter(i => (i.stock || 0) < (i.min_stock || i.minStock || 0)).length} below reorder level
+          </p>
+        </div>
+        <button onClick={() => setShowAdd(s => !s)} className="gl-btn gl-btn-primary">
+          <Plus size={14} /> {showAdd ? 'Close form' : 'Add ingredient'}
         </button>
       </div>
 
-      {msg.text && <p className={`text-xs font-bold px-3 py-2 rounded-xl border ${msg.type === 'error' ? 'text-red-400 bg-red-500/10 border-red-500/20' : 'text-primary bg-primary/10 border-primary/20'}`}>{msg.text}</p>}
+      {/* `msg` is a plain string here, so the old `msg.text` guard never rendered. */}
+      {msg && <p className="gl-badge gl-badge--success" style={{ padding: '8px 12px', fontSize: 12 }}>{msg}</p>}
+
+      {/* Category chips — the old dark pill strip was commented out; this is the
+          same filter rebuilt on gl-chip, so stock can be scanned group by group. */}
+      {showGroupChips && (
+        <div className="gl-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+          {ingGroupCounts.map(g => (
+            <button key={g.key} type="button" onClick={() => setIngGroup(g.key)}
+              aria-pressed={ingGroup === g.key}
+              className={`gl-chip gl-chip--interactive ${ingGroup === g.key ? 'is-active' : ''}`}>
+              {g.label} · {g.count}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Add Form */}
       <AnimatePresence>
         {showAdd && (
           <motion.div initial={{ opacity: 0, y: -12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }}
-            className="bg-secondary/50 rounded-2xl border border-primary/30 p-6">
-            <h4 className="text-base font-bold text-white mb-4 flex items-center gap-2"><Plus size={14} className="text-primary" />New Ingredient</h4>
+            className="gl-panel">
+            <h4 className="gl-h3" style={{ marginBottom: 16 }}>New ingredient</h4>
             <form onSubmit={handleAdd} className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">
               {FORM_FIELDS.map(({ l, f, t }) => (
                 <div key={f}>
-                  <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1 block">{l}</label>
+                  <label className="gl-label">{l}</label>
                   <input type={t} required value={newIng[f]} onChange={e => setNewIng(p => ({ ...p, [f]: e.target.value }))}
-                    className="w-full bg-bg-main border border-white/10 p-2.5 rounded-xl text-white text-sm outline-none focus:border-primary" />
+                    className="gl-input w-full" />
                 </div>
               ))}
               <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1 block">Unit</label>
+                <label className="gl-label">Unit</label>
                 <select value={newIng.unit} onChange={e => setNewIng(p => ({ ...p, unit: e.target.value }))}
-                  className="w-full bg-bg-main border border-white/10 p-2.5 rounded-xl text-white text-sm outline-none focus:border-primary">
+                  className="gl-input w-full">
                   {UNITS.map(u => <option key={u} value={u}>{u}</option>)}
                 </select>
               </div>
               <div className="md:col-span-full flex gap-3">
-                <button type="submit" disabled={submitting}
-                  className="px-6 py-2 bg-primary text-white rounded-xl text-xs font-black uppercase flex items-center gap-2 disabled:opacity-60">
-                  {submitting ? <Loader size={12} className="animate-spin" /> : <Save size={12} />} Save
+                <button type="submit" disabled={submitting} className="gl-btn gl-btn-primary">
+                  {submitting ? <Loader size={13} className="animate-spin" /> : <Save size={13} />} Save
                 </button>
-                <button type="button" onClick={() => setShowAdd(false)} className="px-6 py-2 border border-white/20 rounded-xl text-xs font-black uppercase hover:bg-white/5">Cancel</button>
+                <button type="button" onClick={() => setShowAdd(false)} className="gl-btn gl-btn-secondary">Cancel</button>
               </div>
             </form>
           </motion.div>
@@ -5939,33 +6900,36 @@ const IngredientManager = ({ ingredients, updateIngredientStock }) => {
       <AnimatePresence>
         {editItem && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            className="gl-modal-backdrop">
             <motion.div initial={{ scale: 0.92 }} animate={{ scale: 1 }} exit={{ scale: 0.92 }}
-              className="bg-[#1a1a1a] rounded-3xl border border-primary/30 w-full max-w-lg shadow-2xl p-6">
-              <div className="flex flex-wrap items-center justify-between gap-3 mb-4 md:mb-5">
-                <h3 className="text-base md:text-lg font-black text-white flex items-center gap-2"><Edit2 size={16} className="text-primary" />Edit Ingredient</h3>
-                <button onClick={() => setEditItem(null)} className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white"><X size={16} /></button>
+              className="gl-modal my-4" style={{ padding: 0, maxWidth: 520, background: 'var(--gl-surface)' }}>
+              <div className="flex items-center justify-between p-6" style={{ borderBottom: '1px solid var(--gl-line)' }}>
+                <h3 className="gl-h3">Edit ingredient</h3>
+                <button onClick={() => setEditItem(null)} aria-label="Close"
+                  className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600 transition-colors">
+                  <X size={16} />
+                </button>
               </div>
-              <form onSubmit={handleUpdate} className="grid grid-cols-2 gap-4">
+              <form onSubmit={handleUpdate} className="grid grid-cols-2 gap-4 p-6">
                 {FORM_FIELDS.map(({ l, f, t }) => (
                   <div key={f} className={f === 'name' ? 'col-span-2' : ''}>
-                    <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1 block">{l}</label>
+                    <label className="gl-label">{l}</label>
                     <input type={t} required value={editForm[f]} onChange={e => setEditForm(p => ({ ...p, [f]: e.target.value }))}
-                      className="w-full bg-[#252525] border border-white/10 p-3 rounded-xl text-white text-sm outline-none focus:border-primary" />
+                      className="gl-input w-full" />
                   </div>
                 ))}
                 <div>
-                  <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1 block">Unit</label>
+                  <label className="gl-label">Unit</label>
                   <select value={editForm.unit} onChange={e => setEditForm(p => ({ ...p, unit: e.target.value }))}
-                    className="w-full bg-[#252525] border border-white/10 p-3 rounded-xl text-white text-sm outline-none focus:border-primary">
+                    className="gl-input w-full">
                     {UNITS.map(u => <option key={u} value={u}>{u}</option>)}
                   </select>
                 </div>
                 <div className="col-span-2 flex gap-3 pt-2">
                   <button type="button" onClick={() => setEditItem(null)}
-                    className="flex-1 py-3 border border-white/20 rounded-2xl text-sm font-bold text-white/70 hover:bg-white/5">Cancel</button>
+                    className="gl-btn gl-btn-secondary flex-1">Cancel</button>
                   <button type="submit" disabled={submitting}
-                    className="flex-1 py-3 bg-primary hover:bg-primary-hover text-white rounded-2xl text-sm font-black uppercase flex items-center justify-center gap-2 disabled:opacity-60">
+                    className="gl-btn gl-btn-primary flex-1">
                     {submitting ? <Loader size={14} className="animate-spin" /> : <Save size={14} />} Update
                   </button>
                 </div>
@@ -5974,20 +6938,6 @@ const IngredientManager = ({ ingredients, updateIngredientStock }) => {
           </motion.div>
         )}
       </AnimatePresence>
-
-      {/* Group filter pills */}
-      {/* <div className="flex flex-wrap gap-2 mb-4">
-        {ING_GROUPS.map(g => {
-          const cnt = g.key==='all' ? localIngredients.length : localIngredients.filter(i=>(i.category||'other')===g.key).length;
-          if(g.key!=='all'&&cnt===0) return null;
-          return (
-            <button key={g.key} onClick={()=>setIngGroup(g.key)}
-              className={`flex items-center gap-1 px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-widest border transition-all ${ingGroup===g.key?'bg-primary border-primary text-white':'bg-white/5 border-white/10 text-text-muted hover:text-white'}`}>
-              {g.emoji} {g.label} <span className="opacity-60">({cnt})</span>
-            </button>
-          );
-        })}
-      </div> */}
 
       {/* Ingredient Cards */}
       <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -5999,55 +6949,56 @@ const IngredientManager = ({ ingredients, updateIngredientStock }) => {
           const pct = Math.min(100, (stock / Math.max(min * 2, 1)) * 100);
           const isLow = stock < min;
           return (
-            <div key={id} className="p-5 bg-bg-main/70 border border-white/10 rounded-2xl hover:border-primary/30 transition-all group">
-              <div className="flex justify-between items-start mb-2">
-                <div>
-                  <h4 className="font-bold text-white">{ing.name}</h4>
-                  <p className="text-[10px] text-text-muted mt-0.5 uppercase tracking-widest">{ing.unit}</p>
+            <div key={id} className="gl-card gl-card--interactive flex flex-col">
+              <div className="flex justify-between items-start gap-3">
+                <div className="min-w-0">
+                  <h4 className="truncate" style={{ fontSize: 15, fontWeight: 700, color: 'var(--gl-ink-strong)' }}>{ing.name}</h4>
+                  <p className="gl-muted" style={{ fontSize: 11, marginTop: 2, textTransform: 'uppercase', letterSpacing: '.06em' }}>{ing.unit}</p>
                 </div>
-                <span className={`text-[9px] font-bold px-2 py-1 rounded-full uppercase ${isLow ? 'bg-red-500/20 text-red-300' : 'bg-green-500/20 text-green-300'}`}>
-                  {isLow ? '⚠ Reorder' : '✓ OK'}
+                <span className={`gl-badge shrink-0 ${isLow ? 'gl-badge--error' : 'gl-badge--success'}`}>
+                  {isLow ? 'Reorder' : 'In stock'}
                 </span>
               </div>
 
               {/* Stock bar */}
-              <div className="h-1.5 bg-white/10 rounded-full overflow-hidden mb-3">
-                <div className={`h-full rounded-full transition-all ${isLow ? 'bg-red-500' : 'bg-green-500'}`} style={{ width: `${pct}%` }} />
+              <div style={{ height: 6, borderRadius: 999, overflow: 'hidden', marginTop: 12, background: 'var(--gl-surface-sunken)' }}>
+                <div style={{
+                  height: '100%', width: `${pct}%`, borderRadius: 999,
+                  background: isLow ? 'var(--gl-error)' : 'var(--gl-success)',
+                  transition: 'width .2s ease',
+                }} />
               </div>
 
               {/* Stats row */}
-              <div className="grid grid-cols-3 gap-2 mb-4">
-                <div className="bg-white/5 rounded-xl p-2 text-center">
-                  <p className="text-[9px] text-text-muted uppercase tracking-widest mb-0.5">Stock</p>
-                  <p className="text-sm font-black text-white">{stock}</p>
-                </div>
-                <div className="bg-white/5 rounded-xl p-2 text-center">
-                  <p className="text-[9px] text-text-muted uppercase tracking-widest mb-0.5">Min</p>
-                  <p className="text-sm font-black text-white">{min}</p>
-                </div>
-                <div className="bg-white/5 rounded-xl p-2 text-center">
-                  <p className="text-[9px] text-text-muted uppercase tracking-widest mb-0.5">Cost</p>
-                  <p className="text-sm font-black text-primary">${cost}</p>
-                </div>
+              <div className="grid grid-cols-3 gap-2" style={{ marginTop: 12 }}>
+                {[
+                  { label: 'Stock', value: stock, color: 'var(--gl-ink-strong)' },
+                  { label: 'Min', value: min, color: isLow ? 'var(--gl-error)' : 'var(--gl-ink-strong)' },
+                  { label: 'Cost', value: `₹${cost}`, color: 'var(--gl-accent)' },
+                ].map(s => (
+                  <div key={s.label} style={{ background: 'var(--gl-surface-sunken)', borderRadius: 'var(--gl-r-sm)', padding: '8px 6px', textAlign: 'center' }}>
+                    <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)' }}>{s.label}</p>
+                    <p style={{ fontSize: 14, fontWeight: 800, color: s.color }}>{s.value}</p>
+                  </div>
+                ))}
               </div>
 
               {/* Last Updated */}
               {(ing.updatedAt || ing.updated_at || ing.createdAt || ing.created_at) && (
-                <p className="text-[9px] text-text-muted mb-2 flex items-center gap-1">
-                  <Clock size={9} className="opacity-60" />
+                <p style={{ fontSize: 10, color: 'var(--gl-ink-faint)', marginTop: 10, display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <Clock size={10} />
                   Updated {new Date(ing.updatedAt || ing.updated_at || ing.createdAt || ing.created_at).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' })}
                 </p>
               )}
 
               {/* Actions */}
-              <div className="flex gap-2">
-                <button onClick={() => openEdit(ing)}
-                  className="flex-1 py-2 bg-primary/10 border border-primary/20 text-primary text-[10px] font-black uppercase tracking-widest rounded-lg hover:bg-primary hover:text-white transition-all flex items-center justify-center gap-1">
-                  <Edit2 size={10} /> Update
+              <div className="flex items-center gap-2" style={{ marginTop: 'auto', paddingTop: 14 }}>
+                <button onClick={() => openEdit(ing)} className="gl-btn gl-btn-secondary gl-btn-sm flex-1">
+                  <Edit2 size={12} /> Update
                 </button>
-                <button onClick={() => handleDeleteIngredientClick(id)}
-                  title="Delete ingredient"
-                  className="p-2 bg-red-500/10 text-red-400 rounded-lg hover:bg-red-500 hover:text-white transition-all border border-red-500/20">
+                <button onClick={() => handleDeleteIngredientClick(id)} title="Delete ingredient" aria-label="Delete ingredient"
+                  className="gl-btn gl-btn-sm"
+                  style={{ color: 'var(--gl-error)', border: '1px solid rgba(220,38,38,.24)', background: 'rgba(220,38,38,.06)' }}>
                   <Trash2 size={13} />
                 </button>
               </div>
@@ -6055,9 +7006,10 @@ const IngredientManager = ({ ingredients, updateIngredientStock }) => {
           );
         })}
         {groupedIngs.length === 0 && (
-          <div className="col-span-full py-16 text-center text-text-muted">
-            <Package size={36} className="mx-auto mb-3 opacity-20" />
-            <p className="font-bold text-sm uppercase tracking-widest">{ingGroup==="all"?"No ingredients yet":"No items in this group"}</p>
+          <div className="gl-empty col-span-full">
+            <Package size={30} style={{ opacity: 0.4 }} />
+            <p className="gl-empty__title">{ingGroup==="all"?"No ingredients yet":"No items in this group"}</p>
+            <p className="gl-muted" style={{ fontSize: 12 }}>Use “Add ingredient” to build the inventory list.</p>
           </div>
         )}
       </div>
@@ -6116,18 +7068,24 @@ const OrderBookingPanel = ({ orders, user, updateOrderStatus, confirmOrder, dele
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
-          <h2 className="text-2xl md:text-3xl font-black text-white flex items-center gap-3"><OrderIcon size={28} className="text-primary" />Orders</h2>
-          <p className="text-text-muted text-sm mt-1">{orders.length} orders
-            {pendingConfirmCount > 0 && <span className="ml-2 px-2 py-0.5 bg-yellow-500/20 text-yellow-400 border border-yellow-500/30 rounded-full text-[10px] font-black animate-pulse">⏰ {pendingConfirmCount} awaiting confirmation</span>}
+          <span className="gl-eyebrow">Order booking</span>
+          <h2 className="gl-h2" style={{ marginTop: 2 }}>Orders</h2>
+          <p className="gl-muted">
+            {orders.length} orders
+            {pendingConfirmCount > 0 && (
+              <span className="gl-badge gl-badge--warning" style={{ marginLeft: 8 }}>
+                {pendingConfirmCount} awaiting confirmation
+              </span>
+            )}
           </p>
         </div>
-        <div className="flex flex-wrap gap-1 bg-white/5 p-1.5 rounded-xl border border-white/5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {['all', 'pending_confirmation', 'pending', 'start_cooking', 'completed_cooking', 'served', 'paid'].map(s => (
             <button key={s} onClick={() => setFilterStatus(s)}
-              className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${filterStatus === s ? 'bg-primary text-white' : 'text-text-muted hover:text-white'} ${s === 'pending_confirmation' && pendingConfirmCount > 0 ? 'border border-yellow-500/40' : ''}`}>
-              {s === 'pending_confirmation' ? `⏰ Confirm${pendingConfirmCount > 0 ? ` (${pendingConfirmCount})` : ''}` : (STATUS_LABELS[s] || s)}
+              className={`gl-chip gl-chip--interactive ${filterStatus === s ? 'is-active' : ''}`}>
+              {s === 'pending_confirmation' ? `Confirm${pendingConfirmCount > 0 ? ` (${pendingConfirmCount})` : ''}` : (STATUS_LABELS[s] || s)}
             </button>
           ))}
         </div>
@@ -6135,27 +7093,27 @@ const OrderBookingPanel = ({ orders, user, updateOrderStatus, confirmOrder, dele
 
       {/* Waiter Zone Banner */}
       {user.role === 'waiter' && (
-        <div className={`flex items-center gap-3 px-5 py-3 rounded-2xl border ${isDeliveryWaiter ? 'bg-blue-500/10 border-blue-500/30' : 'bg-green-500/10 border-green-500/30'}`}>
-          <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-lg ${isDeliveryWaiter ? 'bg-blue-500/20' : 'bg-green-500/20'}`}>
+        <div className={`flex items-center gap-3 px-5 py-3 rounded-2xl border ${isDeliveryWaiter ? 'bg-blue-50 border-blue-200' : 'bg-emerald-50 border-emerald-200'}`}>
+          <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-lg ${isDeliveryWaiter ? 'bg-blue-100' : 'bg-emerald-100'}`}>
             {isDeliveryWaiter ? '🚗' : '🪑'}
           </div>
           <div>
-            <p className={`text-xs font-black uppercase tracking-widest ${isDeliveryWaiter ? 'text-blue-400' : 'text-green-400'}`}>
+            <p className={`text-xs font-black uppercase tracking-widest ${isDeliveryWaiter ? 'text-blue-700' : 'text-emerald-700'}`}>
               Your Zone · {isDeliveryWaiter ? 'Delivery & Pickup Waiter' : `Tables ${waiterTableNumbers.map(n => `Table ${n}`).join(', ')}`}
             </p>
-            <p className="text-[10px] text-text-muted mt-0.5">
+            <p className="gl-muted" style={{ fontSize: 10, marginTop: 2 }}>
               {isDeliveryWaiter
                 ? 'Delivery orders: Start → Done → Dispatch → Paid. Pickup/Takeaway orders: Start → Done → Collected.'
                 : `You see and manage orders for your assigned tables only. Buttons on other-zone tables are locked.`}
             </p>
           </div>
-          <div className={`ml-auto px-3 py-1.5 rounded-xl text-[10px] font-black uppercase border ${isDeliveryWaiter ? 'bg-blue-500/20 border-blue-500/30 text-blue-400' : 'bg-green-500/20 border-green-500/30 text-green-400'}`}>
+          <div className={`ml-auto px-3 py-1.5 rounded-xl text-[10px] font-black uppercase border ${isDeliveryWaiter ? 'bg-blue-100 border-blue-200 text-blue-700' : 'bg-emerald-100 border-emerald-200 text-emerald-700'}`}>
             {orders.length} order{orders.length !== 1 ? 's' : ''} in zone
           </div>
         </div>
       )}
 
-      <div className="bg-secondary/40 rounded-3xl border border-white/10 overflow-hidden">
+      <div className="gl-panel" style={{ padding: 0, overflow: 'hidden' }}>
         <OrderTable orders={filtered} user={user} onStatusUpdate={updateOrderStatus} onConfirmOrder={confirmOrder} onDelete={deleteOrder} statusColors={STATUS_COLORS} waiterTableNumbers={waiterTableNumbers} />
       </div>
     </div>
@@ -6224,13 +7182,15 @@ const Overview = ({ orders }) => {
     return `${pt._id.year}/${pt._id.month}`;
   };
 
+  // Stage colors are hex because they fill both a dot (style) and a meter (style) —
+  // Tailwind class names cannot cross that boundary.
   const pipelineStats = d ? [
-    { label: 'Pending',        value: d.pipeline.pending + (d.pipeline.pending_confirmation || 0), color: 'bg-yellow-500',  dot: 'bg-yellow-400' },
-    { label: 'Cooking',        value: d.pipeline.start_cooking,     color: 'bg-orange-500', dot: 'bg-orange-400' },
-    { label: 'Ready to Serve', value: d.pipeline.completed_cooking, color: 'bg-blue-500',   dot: 'bg-blue-400'   },
-    { label: 'Served',         value: d.pipeline.served,            color: 'bg-green-500',  dot: 'bg-green-400'  },
-    { label: 'Paid',           value: d.pipeline.paid,              color: 'bg-primary',    dot: 'bg-primary'    },
-    { label: 'Cancelled',      value: d.pipeline.cancelled,         color: 'bg-red-500',    dot: 'bg-red-400'    },
+    { label: 'Pending',        value: d.pipeline.pending + (d.pipeline.pending_confirmation || 0), hex: '#f59e0b' },
+    { label: 'Cooking',        value: d.pipeline.start_cooking,     hex: '#ea580c' },
+    { label: 'Ready to serve', value: d.pipeline.completed_cooking, hex: '#2563eb' },
+    { label: 'Served',         value: d.pipeline.served,            hex: '#16a34a' },
+    { label: 'Paid',           value: d.pipeline.paid,              hex: '#0d9488' },
+    { label: 'Cancelled',      value: d.pipeline.cancelled,         hex: '#dc2626' },
   ] : [];
 
   const maxPipeline = pipelineStats.reduce((m, s) => Math.max(m, s.value), 1);
@@ -6251,25 +7211,26 @@ const Overview = ({ orders }) => {
     if (pts.length === 0) return { line: '', area: '', xs: [], ys: [] };
     const xs = pts.map((_, i) => i * (W / Math.max(pts.length - 1, 1)));
     const ys = pts.map(p => H - Math.max(2, (p.revenue / maxRev) * (H - 10)) + 5);
-    let line = `M \${xs[0]},\${ys[0]}`;
+    let line = `M ${xs[0]},${ys[0]}`;
     for (let i = 1; i < pts.length; i++) {
       const cp1x = xs[i - 1] + (xs[i] - xs[i - 1]) * 0.4;
       const cp2x = xs[i] - (xs[i] - xs[i - 1]) * 0.4;
-      line += ` C \${cp1x},\${ys[i-1]} \${cp2x},\${ys[i]} \${xs[i]},\${ys[i]}`;
+      line += ` C ${cp1x},${ys[i-1]} ${cp2x},${ys[i]} ${xs[i]},${ys[i]}`;
     }
-    const area = `\${line} L \${xs[pts.length-1]},\${H} L \${xs[0]},\${H} Z`;
+    const area = `${line} L ${xs[pts.length-1]},${H} L ${xs[0]},${H} Z`;
     return { line, area, xs, ys };
   };
 
   return (
-    <div className="space-y-8">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-5">
+      {/* ── Header ── */}
+      <div className="gl-section-head" style={{ marginBottom: 0 }}>
         <div>
-          <h2 className="text-2xl md:text-4xl font-black font-heading text-white mb-1">Command Hub</h2>
-          <p className="text-text-muted text-sm">Live business intelligence — all data from database</p>
+          <span className="gl-eyebrow">Command hub</span>
+          <h2 className="gl-h2" style={{ marginTop: 2 }}>Business intelligence</h2>
+          <p className="gl-muted">Live figures straight from the database — refreshed every 30 seconds.</p>
         </div>
-        <button onClick={() => loadHub(false)} className="flex items-center gap-2 px-4 py-2 bg-white/5 border border-white/10 rounded-xl text-xs font-black text-text-muted hover:text-white hover:bg-white/10 transition-all">
+        <button onClick={() => loadHub(false)} className="gl-btn gl-btn-secondary gl-btn-sm">
           <RefreshCw size={13} /> Refresh
         </button>
       </div>
@@ -6278,64 +7239,65 @@ const Overview = ({ orders }) => {
       <div className="flex flex-wrap items-center gap-2">
         {[
           { key: 'day',   label: 'Today' },
-          { key: 'week',  label: 'This Week' },
-          { key: 'month', label: 'This Month' },
-          { key: 'year',  label: 'This Year' },
+          { key: 'week',  label: 'This week' },
+          { key: 'month', label: 'This month' },
+          { key: 'year',  label: 'This year' },
           { key: 'custom',label: 'Custom' },
         ].map(p => (
           <button key={p.key} onClick={() => setPeriod(p.key)}
-            className={`px-5 py-2 rounded-full text-[10px] font-black uppercase tracking-widest border transition-all ${period === p.key ? 'bg-primary border-primary text-white' : 'bg-white/5 border-white/10 text-white/50 hover:text-white hover:border-white/30'}`}>
+            className={`gl-chip gl-chip--interactive ${period === p.key ? 'is-active' : ''}`}>
             {p.label}
           </button>
         ))}
         {period === 'custom' && (
-          <div className="flex items-center gap-2 ml-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <input type="date" value={customFrom} onChange={e => setCustomFrom(e.target.value)}
-              className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-primary" />
-            <span className="text-text-muted text-xs">to</span>
+              aria-label="From date" className="gl-input" style={{ flex: '1 1 130px', maxWidth: 160 }} />
+            <span className="gl-muted">to</span>
             <input type="date" value={customTo} onChange={e => setCustomTo(e.target.value)}
-              className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-primary" />
+              aria-label="To date" className="gl-input" style={{ flex: '1 1 130px', maxWidth: 160 }} />
           </div>
         )}
       </div>
 
       {/* ── KPI Cards ── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-5">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-5">
         {[
-          { label: 'Revenue',         value: d ? `$${d.revenue.toFixed(0)}` : '…', icon: DollarSign,  color: 'text-green-400',  bg: 'bg-green-500/10'  },
-          { label: 'Total Orders',    value: d ? d.total_all_orders : '…',         icon: OrderIcon,   color: 'text-primary',    bg: 'bg-primary/10'    },
-          { label: 'Avg Order Value', value: d ? `$${d.avg_order_value.toFixed(0)}` : '…', icon: TrendingUp, color: 'text-blue-400', bg: 'bg-blue-500/10' },
-          { label: 'Paid Orders',     value: d ? d.paid_count : '…',               icon: CheckCircle2,color: 'text-yellow-400', bg: 'bg-yellow-500/10' },
+          { label: 'Revenue',         value: d ? `₹${d.revenue.toFixed(0)}` : '…',              icon: DollarSign,   ink: '#15803d',                soft: 'var(--gl-success-soft)' },
+          { label: 'Total orders',    value: d ? d.total_all_orders : '…',                       icon: OrderIcon,    ink: 'var(--gl-accent-hover)', soft: 'var(--gl-accent-soft)'  },
+          { label: 'Avg order value', value: d ? `₹${d.avg_order_value.toFixed(0)}` : '…',        icon: TrendingUp,   ink: 'var(--gl-info)',         soft: 'var(--gl-info-soft)'    },
+          { label: 'Paid orders',     value: d ? d.paid_count : '…',                             icon: CheckCircle2, ink: '#b45309',                soft: 'var(--gl-warning-soft)' },
         ].map((stat, idx) => (
-          <MotionDiv key={idx} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: idx * 0.07 }}
-            className="bg-secondary/40 p-6 rounded-3xl border border-white/10 relative overflow-hidden">
-            <div className={`absolute top-0 right-0 w-24 h-24 ${stat.bg} blur-3xl opacity-20`} />
-            <div className={`w-10 h-10 rounded-xl ${stat.bg} ${stat.color} flex items-center justify-center mb-4`}>
-              <stat.icon size={20} />
+          <MotionDiv key={idx} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: idx * 0.06 }}
+            className="gl-kpi" style={{ minWidth: 0 }}>
+            <div className="gl-row" style={{ justifyContent: 'space-between', gap: 8, flexWrap: 'nowrap' }}>
+              <span className="gl-kpi__label" style={{ minWidth: 0 }}>{stat.label}</span>
+              {/* Icon chips eat the label's width in a 2-up grid on phones */}
+              <span className="hidden sm:flex" style={{ width: 28, height: 28, borderRadius: 'var(--gl-r-xs)', background: stat.soft, color: stat.ink, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <stat.icon size={14} />
+              </span>
             </div>
-            <p className="text-text-muted text-[10px] font-bold uppercase tracking-widest mb-1">{stat.label}</p>
             {hubLoading ? (
-              <div className="h-8 w-24 bg-white/10 rounded-lg animate-pulse" />
+              <div className="gl-skeleton" style={{ height: 30, width: 96 }} />
             ) : (
-              <h3 className="text-3xl font-black text-white">{stat.value}</h3>
+              <span className="gl-kpi__value" style={{ color: stat.ink }}>{stat.value}</span>
             )}
           </MotionDiv>
         ))}
       </div>
 
       {/* ── Revenue Trend Chart — paid orders only ── */}
-      <div className="bg-secondary/40 rounded-3xl border border-white/10 p-4 md:p-6 relative overflow-hidden">
-        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-64 h-32 bg-primary/10 blur-[60px] rounded-full pointer-events-none" />
-        <div className="flex items-start justify-between mb-6 relative z-10">
+      <div className="gl-panel">
+        <div className="flex items-start justify-between gap-4 flex-wrap mb-6">
           <div>
-            <p className="text-[10px] font-black uppercase tracking-widest text-text-muted mb-1">💰 Daily Sales Chart</p>
-            <div className="flex items-baseline gap-2">
-              <h3 className="text-3xl font-black text-white">
-                {d ? `$${d.revenue.toLocaleString('en-US', { maximumFractionDigits: 0 })}` : '—'}
-              </h3>
-              <span className="text-[10px] font-black text-primary uppercase tracking-widest">total earned</span>
+            <p className="gl-eyebrow">Sales chart</p>
+            <div className="flex items-baseline gap-2" style={{ marginTop: 4 }}>
+              <span className="gl-kpi__value" style={{ fontSize: 30 }}>
+                {d ? `₹${d.revenue.toLocaleString('en-US', { maximumFractionDigits: 0 })}` : '—'}
+              </span>
+              <span className="gl-muted" style={{ fontWeight: 700 }}>total earned</span>
             </div>
-            <p className="text-xs text-text-muted mt-1">
+            <p className="gl-muted" style={{ marginTop: 2 }}>
               {period === 'day' ? 'Hour-by-hour breakdown for today' : period === 'week' ? 'Each dot = one day of sales (last 7 days)' : period === 'month' ? 'Each dot = one day this month' : period === 'year' ? 'Each dot = one month this year' : 'Sales for selected date range'}
             </p>
           </div>
@@ -6346,19 +7308,21 @@ const Overview = ({ orders }) => {
               ? ((chartPoints[chartPoints.length - 1].revenue - chartPoints[0].revenue) / (chartPoints[0].revenue || 1) * 100).toFixed(0)
               : null;
             return (
-              <div className="flex gap-4 text-right">
+              <div className="flex gap-5 text-right">
                 <div>
-                  <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Best Day</p>
-                  <p className="text-base font-black text-primary">${peak.revenue.toLocaleString('en-US', { maximumFractionDigits: 0 })}</p>
-                  <p className="text-[10px] text-text-muted">{chartLabel(peak)}</p>
+                  <p className="gl-eyebrow" style={{ color: 'var(--gl-ink-faint)' }}>Best day</p>
+                  <p style={{ fontSize: 15, fontWeight: 800, marginTop: 3, color: 'var(--gl-accent-hover)', fontVariantNumeric: 'tabular-nums' }}>
+                    ₹{peak.revenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                  </p>
+                  <p className="gl-muted" style={{ fontSize: 10 }}>{chartLabel(peak)}</p>
                 </div>
                 {trend !== null && (
                   <div>
-                    <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Trend</p>
-                    <p className={`text-base font-black ${Number(trend) >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                    <p className="gl-eyebrow" style={{ color: 'var(--gl-ink-faint)' }}>Trend</p>
+                    <p style={{ fontSize: 15, fontWeight: 800, marginTop: 3, color: Number(trend) >= 0 ? '#15803d' : '#be123c', fontVariantNumeric: 'tabular-nums' }}>
                       {Number(trend) >= 0 ? '↑' : '↓'} {Math.abs(trend)}%
                     </p>
-                    <p className="text-[10px] text-text-muted">{Number(trend) >= 0 ? 'growing' : 'declining'}</p>
+                    <p className="gl-muted" style={{ fontSize: 10 }}>{Number(trend) >= 0 ? 'growing' : 'declining'}</p>
                   </div>
                 )}
               </div>
@@ -6367,14 +7331,14 @@ const Overview = ({ orders }) => {
         </div>
         {hubLoading ? (
           <div className="space-y-2">
-            <div className="h-32 bg-white/5 rounded-2xl animate-pulse" />
-            <div className="flex justify-between">{[1,2,3,4,5].map(i => <div key={i} className="h-3 w-10 bg-white/5 rounded animate-pulse" />)}</div>
+            <div className="gl-skeleton" style={{ height: 128 }} />
+            <div className="flex justify-between">{[1,2,3,4,5].map(i => <div key={i} className="gl-skeleton" style={{ height: 12, width: 40 }} />)}</div>
           </div>
         ) : chartPoints.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-12">
-            <BarChart3 size={36} className="text-white/10 mb-3" />
-            <p className="text-text-muted text-sm font-bold">No revenue data for this period</p>
-            <p className="text-text-muted/50 text-xs mt-1">Revenue is recorded when orders are marked as Paid</p>
+          <div className="gl-empty" style={{ padding: '40px 16px' }}>
+            <BarChart3 size={36} style={{ opacity: 0.25 }} />
+            <p className="gl-empty__title">No revenue data for this period</p>
+            <p className="gl-muted" style={{ fontSize: 12 }}>Revenue is recorded when orders are marked as paid.</p>
           </div>
         ) : (() => {
           const W = 560, H = 130;
@@ -6382,22 +7346,28 @@ const Overview = ({ orders }) => {
           const yTicks = [0, 0.25, 0.5, 0.75, 1];
           const step = Math.ceil(chartPoints.length / 7);
           const xLabels = chartPoints.filter((_, i) => i === 0 || i === chartPoints.length - 1 || i % step === 0);
+          // Axis labels are HTML positioned as a percentage of the plot box. SVG <text> would
+          // scale with the viewBox and become unreadable on a phone.
+          const GUTTER = 44;
+          const gridY = (frac) => H - frac * (H - 10) + 5;
+          const pctY = (frac) => `${(gridY(frac) / (H + 32)) * 100}%`;
+          const pctX = (x) => `${((GUTTER + x) / (W + GUTTER)) * 100}%`;
           return (
-            <div className="relative">
-              <div className="absolute left-0 top-0 bottom-8 flex flex-col justify-between pointer-events-none" style={{ width: 44 }}>
-                {[...yTicks].reverse().map((frac, i) => (
-                  <span key={i} className="text-[9px] text-text-muted font-bold text-right pr-2 leading-none">
-                    ${frac === 0 ? '0' : (maxRev * frac).toLocaleString('en-US', { maximumFractionDigits: 0 })}
-                  </span>
-                ))}
-              </div>
-              <div className="pl-11 overflow-x-auto">
-                <svg width="100%" viewBox={`0 0 ${W} ${H + 32}`} className="min-w-[280px]" style={{ height: 170 }}>
+            <div>
+              <div style={{ position: 'relative' }}>
+                <div aria-hidden="true" style={{ position: 'absolute', left: 0, top: 0, height: '100%', width: `${(GUTTER / (W + GUTTER)) * 100}%` }}>
+                  {yTicks.map((frac, i) => (
+                    <span key={i} style={{ position: 'absolute', right: 6, top: pctY(frac), transform: 'translateY(-50%)', fontSize: 9, fontWeight: 700, lineHeight: 1, color: 'var(--gl-ink-faint)', fontVariantNumeric: 'tabular-nums' }}>
+                      ₹{frac === 0 ? '0' : (maxRev * frac).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                    </span>
+                  ))}
+                </div>
+                <svg width="100%" viewBox={`-${GUTTER} 0 ${W + GUTTER} ${H + 32}`} style={{ display: 'block', height: 'auto' }} role="img" aria-label="Revenue over the selected period">
                   <defs>
                     <linearGradient id="revGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%"   stopColor="#f97316" stopOpacity="0.35" />
-                      <stop offset="70%"  stopColor="#f97316" stopOpacity="0.08" />
-                      <stop offset="100%" stopColor="#f97316" stopOpacity="0"    />
+                      <stop offset="0%"   stopColor="#EA580C" stopOpacity="0.28" />
+                      <stop offset="70%"  stopColor="#EA580C" stopOpacity="0.07" />
+                      <stop offset="100%" stopColor="#EA580C" stopOpacity="0"    />
                     </linearGradient>
                     <filter id="lineGlow">
                       <feGaussianBlur stdDeviation="2" result="blur" />
@@ -6405,46 +7375,54 @@ const Overview = ({ orders }) => {
                     </filter>
                   </defs>
                   {yTicks.map((frac, i) => (
-                    <line key={i} x1="0" y1={H - frac * (H - 10) + 5} x2={W} y2={H - frac * (H - 10) + 5}
-                      stroke={frac === 0 ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.04)'}
-                      strokeWidth={frac === 0 ? 1.5 : 1} strokeDasharray={frac === 0 ? 'none' : '4,6'} />
+                    <line key={i} x1="0" y1={gridY(frac)} x2={W} y2={gridY(frac)}
+                      stroke={frac === 0 ? 'rgba(15,23,42,0.16)' : 'rgba(15,23,42,0.06)'}
+                      strokeWidth={frac === 0 ? 1.5 : 1} strokeDasharray={frac === 0 ? 'none' : '4,6'}
+                      vectorEffect="non-scaling-stroke" />
                   ))}
                   <path d={area} fill="url(#revGrad)" />
-                  <path d={line} fill="none" stroke="#f97316" strokeWidth="2.5"
-                    strokeLinecap="round" strokeLinejoin="round" filter="url(#lineGlow)" />
+                  <path d={line} fill="none" stroke="#EA580C" strokeWidth="2.5"
+                    strokeLinecap="round" strokeLinejoin="round" filter="url(#lineGlow)" vectorEffect="non-scaling-stroke" />
                   {xs && xs.map((x, i) => (
                     <g key={i}>
-                      <circle cx={x} cy={ys[i]} r="3.5" fill="#111" stroke="#f97316" strokeWidth="2">
-                        <title>{chartLabel(chartPoints[i])}: ${chartPoints[i].revenue.toFixed(0)} ({chartPoints[i].orders} order{chartPoints[i].orders !== 1 ? 's' : ''})</title>
+                      <circle cx={x} cy={ys[i]} r="3" fill="#FFFFFF" stroke="#EA580C" strokeWidth="2" vectorEffect="non-scaling-stroke">
+                        <title>{chartLabel(chartPoints[i])}: ₹{chartPoints[i].revenue.toFixed(0)} ({chartPoints[i].orders} order{chartPoints[i].orders !== 1 ? 's' : ''})</title>
                       </circle>
-                      <line x1={x} y1={ys[i]} x2={x} y2={H + 5} stroke="rgba(249,115,22,0.10)" strokeWidth="1" strokeDasharray="2,3" />
+                      <line x1={x} y1={ys[i]} x2={x} y2={H + 5} stroke="rgba(234,88,12,0.14)" strokeWidth="1" strokeDasharray="2,3" vectorEffect="non-scaling-stroke" />
                     </g>
                   ))}
-                  {xs && xLabels.map((pt) => {
-                    const idx = chartPoints.indexOf(pt);
-                    return (
-                      <text key={idx} x={xs[idx]} y={H + 22} textAnchor="middle" fill="#555" fontSize="9" fontWeight="700">
-                        {chartLabel(pt)}
-                      </text>
-                    );
-                  })}
                 </svg>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 md:gap-3 mt-4 pt-4 border-t border-white/5">
+              {/* Percentage tops inside the label overlay are relative to the plot box only,
+                  so the x-axis row must live outside that box. */}
+              {xs && (
+                <div style={{ position: 'relative', height: 14 }} aria-hidden="true">
+                  {xLabels.map((pt) => {
+                    const idx = chartPoints.indexOf(pt);
+                    const isLast = idx === chartPoints.length - 1;
+                    return (
+                      <span key={idx} style={{ position: 'absolute', left: pctX(xs[idx]), transform: isLast ? 'translateX(-100%)' : 'translateX(-50%)', fontSize: 9, fontWeight: 700, color: 'var(--gl-ink-faint)', whiteSpace: 'nowrap' }}>
+                        {chartLabel(pt)}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+              <div className="grid grid-cols-3 gap-2 md:gap-3" style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--gl-line)' }}>
                 <div className="text-center">
-                  <p className="text-[9px] text-text-muted font-black uppercase tracking-widest">Orders Paid</p>
-                  <p className="text-lg font-black text-white">{chartPoints.reduce((s, p) => s + p.orders, 0)}</p>
-                  <p className="text-[9px] text-text-muted">completed sales</p>
+                  <p className="gl-eyebrow" style={{ color: 'var(--gl-ink-faint)' }}>Orders paid</p>
+                  <p style={{ fontSize: 18, fontWeight: 800, marginTop: 3, color: 'var(--gl-ink-strong)', fontVariantNumeric: 'tabular-nums' }}>{chartPoints.reduce((s, p) => s + p.orders, 0)}</p>
+                  <p className="gl-muted" style={{ fontSize: 10 }}>completed sales</p>
                 </div>
                 <div className="text-center">
-                  <p className="text-[9px] text-text-muted font-black uppercase tracking-widest">Avg per Day</p>
-                  <p className="text-lg font-black text-white">${chartPoints.length > 0 ? (d.revenue / chartPoints.length).toFixed(0) : '0'}</p>
-                  <p className="text-[9px] text-text-muted">daily average</p>
+                  <p className="gl-eyebrow" style={{ color: 'var(--gl-ink-faint)' }}>Avg per day</p>
+                  <p style={{ fontSize: 18, fontWeight: 800, marginTop: 3, color: 'var(--gl-ink-strong)', fontVariantNumeric: 'tabular-nums' }}>₹{chartPoints.length > 0 ? (d.revenue / chartPoints.length).toFixed(0) : '0'}</p>
+                  <p className="gl-muted" style={{ fontSize: 10 }}>daily average</p>
                 </div>
                 <div className="text-center">
-                  <p className="text-[9px] text-text-muted font-black uppercase tracking-widest">Best Single Day</p>
-                  <p className="text-lg font-black text-primary">${maxRev.toLocaleString('en-US', { maximumFractionDigits: 0 })}</p>
-                  <p className="text-[9px] text-text-muted">{chartLabel(chartPoints.reduce((m, p) => p.revenue > m.revenue ? p : m, chartPoints[0]))}</p>
+                  <p className="gl-eyebrow" style={{ color: 'var(--gl-ink-faint)' }}>Best single day</p>
+                  <p style={{ fontSize: 18, fontWeight: 800, marginTop: 3, color: 'var(--gl-accent-hover)', fontVariantNumeric: 'tabular-nums' }}>₹{maxRev.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</p>
+                  <p className="gl-muted" style={{ fontSize: 10 }}>{chartLabel(chartPoints.reduce((m, p) => p.revenue > m.revenue ? p : m, chartPoints[0]))}</p>
                 </div>
               </div>
             </div>
@@ -6455,40 +7433,45 @@ const Overview = ({ orders }) => {
       {/* ── Order Pipeline + Calendar ── */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6">
         {/* Order Pipeline */}
-        <div className="bg-secondary/40 rounded-3xl border border-white/10 p-4 md:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-4 md:mb-5">
-            <h4 className="text-base md:text-lg font-bold text-white flex items-center gap-2"><span className="w-7 h-7 rounded-lg bg-yellow-500/20 border border-yellow-500/30 inline-flex items-center justify-center mr-1"><Zap size={14} className="text-yellow-400" /></span>Order Pipeline</h4>
-            <div className="flex gap-1">
+        <div className="gl-panel">
+          <div className="gl-panel-head">
+            <h3 className="gl-h3" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span style={{ width: 28, height: 28, borderRadius: 'var(--gl-r-xs)', background: 'var(--gl-warning-soft)', color: '#b45309', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Zap size={14} />
+              </span>
+              Order pipeline
+            </h3>
+            <div className="flex gap-1.5">
               <button onClick={() => setActiveSection('pipeline')}
-                className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all ${activeSection === 'pipeline' ? 'bg-primary text-white' : 'bg-white/5 text-text-muted hover:text-white'}`}>
+                className={`gl-chip gl-chip--interactive ${activeSection === 'pipeline' ? 'is-active' : ''}`}>
                 Pipeline
               </button>
               <button onClick={() => setActiveSection('cancelled')}
-                className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all flex items-center gap-1 ${activeSection === 'cancelled' ? 'bg-red-500/20 text-red-400 border border-red-500/30' : 'bg-white/5 text-text-muted hover:text-white'}`}>
-                Cancelled {d && d.cancelled_count > 0 && <span className="bg-red-500 text-white rounded-full w-4 h-4 flex items-center justify-center text-[9px]">{d.cancelled_count}</span>}
+                className={`gl-chip gl-chip--interactive ${activeSection === 'cancelled' ? 'is-active' : ''} flex items-center gap-1.5`}>
+                Cancelled {d && d.cancelled_count > 0 && <span className="gl-badge gl-badge--error" style={{ padding: '1px 6px' }}>{d.cancelled_count}</span>}
               </button>
             </div>
           </div>
 
           {activeSection === 'pipeline' ? (
-            <div className="space-y-4">
+            <div className="space-y-3.5">
               {hubLoading ? (
-                [1,2,3,4,5,6].map(i => <div key={i} className="h-10 bg-white/5 rounded-xl animate-pulse" />)
+                [1,2,3,4,5,6].map(i => <div key={i} className="gl-skeleton" style={{ height: 40 }} />)
               ) : (
                 pipelineStats.map(s => (
                   <div key={s.label}>
-                    <div className="flex justify-between items-center mb-1.5">
-                      <div className="flex items-center gap-2">
-                        <span className={`w-2 h-2 rounded-full ${s.dot}`} />
-                        <span className="text-xs font-bold text-text-muted uppercase tracking-widest">{s.label}</span>
+                    <div className="flex justify-between items-center" style={{ marginBottom: 6, gap: 12 }}>
+                      <div className="flex items-center" style={{ gap: 8, minWidth: 0 }}>
+                        <span style={{ width: 7, height: 7, borderRadius: 'var(--gl-r-pill)', background: s.hex, flexShrink: 0 }} />
+                        <span className="gl-eyebrow" style={{ color: 'var(--gl-ink-muted)' }}>{s.label}</span>
                       </div>
-                      <span className="text-base font-black text-white">{s.value}</span>
+                      <span style={{ fontSize: 15, fontWeight: 800, color: 'var(--gl-ink-strong)', fontVariantNumeric: 'tabular-nums' }}>{s.value}</span>
                     </div>
-                    <div className="h-2 bg-white/5 rounded-full overflow-hidden">
+                    <div style={{ height: 7, background: 'var(--gl-surface-sunken)', borderRadius: 'var(--gl-r-pill)', overflow: 'hidden' }}>
                       <MotionDiv initial={{ width: 0 }}
                         animate={{ width: `${(s.value / maxPipeline) * 100}%` }}
                         transition={{ duration: 0.8 }}
-                        className={`h-full ${s.color} rounded-full`} />
+                        style={{ height: '100%', background: s.hex, borderRadius: 'var(--gl-r-pill)' }} />
                     </div>
                   </div>
                 ))
@@ -6498,30 +7481,31 @@ const Overview = ({ orders }) => {
             /* Cancelled orders list */
             <div>
               {hubLoading ? (
-                <div className="h-40 bg-white/5 rounded-xl animate-pulse" />
+                <div className="gl-skeleton" style={{ height: 160 }} />
               ) : !d || d.cancelled_count === 0 ? (
-                <div className="text-center py-10">
-                  <CheckCircle2 size={32} className="mx-auto mb-3 text-green-400/40" />
-                  <p className="text-text-muted text-sm">No cancelled orders in this period</p>
+                <div className="gl-empty" style={{ padding: '32px 16px' }}>
+                  <CheckCircle2 size={32} style={{ opacity: 0.25 }} />
+                  <p className="gl-empty__title">No cancelled orders</p>
+                  <p className="gl-muted" style={{ fontSize: 12 }}>Nothing was cancelled in this period.</p>
                 </div>
               ) : (
                 <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-                  <p className="text-[10px] font-black text-red-400 uppercase tracking-widest mb-3">
+                  <p className="gl-eyebrow" style={{ color: '#be123c', marginBottom: 12 }}>
                     {d.cancelled_count} cancelled order{d.cancelled_count !== 1 ? 's' : ''}
                   </p>
                   {d.cancelled_orders.map(o => (
-                    <div key={o._id} className="flex items-center justify-between bg-red-500/5 border border-red-500/10 rounded-xl px-4 py-3">
-                      <div>
-                        <p className="text-xs font-black text-white">#{o.order_number}</p>
-                        <p className="text-[10px] text-text-muted">
+                    <div key={o._id} className="flex items-center justify-between" style={{ background: 'var(--gl-error-soft)', border: '1px solid #fecdd3', borderRadius: 'var(--gl-r-md)', padding: '10px 14px', gap: 12 }}>
+                      <div style={{ minWidth: 0 }}>
+                        <p style={{ fontSize: 13, fontWeight: 800, color: 'var(--gl-ink-strong)' }}>#{o.order_number}</p>
+                        <p className="gl-muted" style={{ fontSize: 10 }}>
                           {o.customer?.name || 'Walk-in'} · {o.order_type}
                           {o.table_number ? ` · Table ${o.table_number}` : ''}
                         </p>
-                        <p className="text-[10px] text-text-muted/60">
-                          {new Date(o.created_at).toLocaleDateString('en-US', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                        <p className="gl-muted" style={{ fontSize: 10, opacity: 0.75 }}>
+                          {new Date(o.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
                         </p>
                       </div>
-                      <span className="text-sm font-black text-red-400">${(o.total || 0).toFixed(0)}</span>
+                      <span style={{ fontSize: 14, fontWeight: 800, color: '#be123c', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>₹{(o.total || 0).toFixed(0)}</span>
                     </div>
                   ))}
                 </div>
@@ -6531,60 +7515,60 @@ const Overview = ({ orders }) => {
         </div>
 
         {/* Calendar — Sales by date */}
-        <div className="bg-secondary/40 rounded-3xl border border-white/10 p-4 md:p-6">
-          <h4 className="text-lg font-bold text-white mb-4 flex items-center gap-2">
-            <span className="w-8 h-8 rounded-xl bg-primary/20 border border-primary/30 flex items-center justify-center shrink-0">
-              <Calendar size={16} className="text-primary" />
-            </span>
-            Sales Calendar
-          </h4>
+        <div className="gl-panel">
+          <div className="gl-panel-head">
+            <h3 className="gl-h3" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span style={{ width: 28, height: 28, borderRadius: 'var(--gl-r-xs)', background: 'var(--gl-accent-soft)', color: 'var(--gl-accent)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Calendar size={14} />
+              </span>
+              Sales calendar
+            </h3>
+          </div>
           <div className="flex items-center gap-3 mb-4">
             <input type="date" value={calDate} onChange={e => setCalDate(e.target.value)}
-              style={{ colorScheme: "dark" }}
-              className="flex-1 bg-bg-main border-2 border-white/20 hover:border-primary/40 focus:border-primary rounded-xl px-4 py-3 text-sm text-white focus:outline-none transition-all cursor-pointer font-medium" />
+              aria-label="Sales calendar date" className="gl-input flex-1" />
             {calDate && (
-              <button onClick={() => setCalDate('')} className="w-10 h-10 bg-red-500/10 border border-red-500/30 rounded-xl flex items-center justify-center text-red-400 hover:bg-red-500 hover:text-white transition-all shrink-0">
-                <X size={14} />
+              <button onClick={() => setCalDate('')} aria-label="Clear date"
+                className="gl-btn gl-btn-ghost" style={{ width: 42, height: 42, padding: 0, justifyContent: 'center', color: '#be123c', flexShrink: 0 }}>
+                <X size={15} />
               </button>
             )}
           </div>
           {!calDate ? (
-            <div className="text-center py-10 text-text-muted text-sm">
-              <Calendar size={32} className="mx-auto mb-3 opacity-30" />
-              Pick a date to see all orders placed on that day
+            <div className="gl-empty" style={{ padding: '32px 16px' }}>
+              <Calendar size={32} style={{ opacity: 0.25 }} />
+              <p className="gl-muted" style={{ fontSize: 12 }}>Pick a date to see every order placed that day</p>
             </div>
           ) : hubLoading ? (
-            <div className="h-40 bg-white/5 rounded-xl animate-pulse" />
+            <div className="gl-skeleton" style={{ height: 160 }} />
           ) : !d?.calendar_orders?.length ? (
-            <div className="text-center py-8 text-text-muted text-sm">
-              <p className="font-bold">No orders on {new Date(calDate + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
+            <div className="gl-empty" style={{ padding: '28px 16px' }}>
+              <p className="gl-empty__title">No orders on {new Date(calDate + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
             </div>
           ) : (
             <div>
-              <div className="flex items-center justify-between mb-3">
-                <p className="text-[10px] font-black text-primary uppercase tracking-widest">
-                  {d.calendar_orders.length} orders · <span className="text-primary font-black">${(d.calendar_paid_total || 0).toFixed(0)}</span> paid revenue
+              <div className="flex items-center justify-between" style={{ marginBottom: 12, gap: 12, flexWrap: 'wrap' }}>
+                <p className="gl-eyebrow" style={{ color: 'var(--gl-accent)' }}>
+                  {d.calendar_orders.length} orders · ₹{(d.calendar_paid_total || 0).toFixed(0)} paid
                 </p>
-                <p className="text-[10px] text-text-muted font-bold">
-                  {new Date(calDate + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' })}
+                <p className="gl-muted" style={{ fontSize: 10, fontWeight: 700 }}>
+                  {new Date(calDate + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}
                 </p>
               </div>
               <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
                 {d.calendar_orders.map(o => (
-                  <div key={o._id} className="flex items-center justify-between bg-white/5 rounded-xl px-4 py-3 border border-white/5">
-                    <div>
-                      <p className="text-xs font-black text-white">#{o.order_number}</p>
-                      <p className="text-[10px] text-text-muted capitalize">
+                  <div key={o._id} className="flex items-center justify-between" style={{ background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-md)', padding: '10px 14px', gap: 12 }}>
+                    <div style={{ minWidth: 0 }}>
+                      <p style={{ fontSize: 13, fontWeight: 800, color: 'var(--gl-ink-strong)' }}>#{o.order_number}</p>
+                      <p className="gl-muted capitalize" style={{ fontSize: 10 }}>
                         {o.customer?.name || 'Walk-in'} · {o.order_type}
                       </p>
                     </div>
-                    <div className="text-right">
-                      <p className="text-sm font-black text-primary">${(o.total || 0).toFixed(0)}</p>
-                      <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full ${
-                        o.status === 'paid' ? 'bg-green-500/20 text-green-400' :
-                        o.status === 'cancelled' ? 'bg-red-500/20 text-red-400' :
-                        'bg-yellow-500/20 text-yellow-400'
-                      }`}>{o.status}</span>
+                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <p style={{ fontSize: 14, fontWeight: 800, color: 'var(--gl-accent-hover)', fontVariantNumeric: 'tabular-nums' }}>₹{(o.total || 0).toFixed(0)}</p>
+                      <span className={`gl-badge border ${STATUS_COLORS[o.status] || 'gl-badge--neutral'}`} style={{ marginTop: 3 }}>
+                        {STATUS_LABELS[o.status] || o.status}
+                      </span>
                     </div>
                   </div>
                 ))}
@@ -6597,22 +7581,24 @@ const Overview = ({ orders }) => {
       {/* ── Top Dishes ── */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6">
         {/* Bar list + Show More */}
-        <div className="bg-secondary/40 rounded-3xl border border-white/10 p-4 md:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-4 md:mb-5">
-            <h4 className="text-base md:text-lg font-bold text-white flex items-center gap-2">
-              <span className="w-7 h-7 rounded-lg bg-primary/20 border border-primary/30 inline-flex items-center justify-center mr-1"><BarChart3 size={14} className="text-primary" /></span>Top Dishes
-            </h4>
+        <div className="gl-panel">
+          <div className="gl-panel-head">
+            <h3 className="gl-h3" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span style={{ width: 28, height: 28, borderRadius: 'var(--gl-r-xs)', background: 'var(--gl-accent-soft)', color: 'var(--gl-accent)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <BarChart3 size={14} />
+              </span>
+              Top dishes
+            </h3>
             {d && d.top_dishes_all && d.top_dishes_all.length > 5 && (
-              <button onClick={() => setShowAllDishes(s => !s)}
-                className="text-[10px] font-black text-primary hover:underline uppercase tracking-widest flex items-center gap-1">
-                <Eye size={12} /> {showAllDishes ? 'Show Less' : `See All (${d.top_dishes_all.length})`}
+              <button onClick={() => setShowAllDishes(s => !s)} className="gl-btn gl-btn-ghost gl-btn-sm">
+                <Eye size={12} /> {showAllDishes ? 'Show less' : `See all (${d.top_dishes_all.length})`}
               </button>
             )}
           </div>
           {hubLoading ? (
-            [1,2,3,4,5].map(i => <div key={i} className="h-10 bg-white/5 rounded-xl animate-pulse mb-2" />)
+            [1,2,3,4,5].map(i => <div key={i} className="gl-skeleton" style={{ height: 40, marginBottom: 8 }} />)
           ) : displayedDishes.length === 0 ? (
-            <p className="text-text-muted text-sm py-6 text-center">No dish data for this period</p>
+            <p className="gl-muted" style={{ fontSize: 13, padding: '24px 0', textAlign: 'center' }}>No dish data for this period</p>
           ) : (
             <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
               {displayedDishes.map((dish, i) => {
@@ -6620,22 +7606,22 @@ const Overview = ({ orders }) => {
                 const col = DISH_COLORS[i % DISH_COLORS.length];
                 return (
                   <div key={dish.name || i}>
-                    <div className="flex items-center justify-between mb-1">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="w-3 h-3 rounded-full shrink-0" style={{ background: col }} />
-                        <span className="text-sm font-bold text-white truncate">{dish.name}</span>
+                    <div className="flex items-center justify-between" style={{ marginBottom: 5, gap: 12 }}>
+                      <div className="flex items-center min-w-0" style={{ gap: 8 }}>
+                        <span style={{ width: 8, height: 8, borderRadius: 'var(--gl-r-pill)', background: col, flexShrink: 0 }} />
+                        <span className="truncate" style={{ fontSize: 13, fontWeight: 700, color: 'var(--gl-ink-strong)' }}>{dish.name}</span>
                       </div>
-                      <div className="flex items-center gap-3 shrink-0 ml-3">
-                        <span className="text-[10px] text-text-muted">{dish.total_qty}×</span>
+                      <div className="flex items-center shrink-0" style={{ gap: 10 }}>
+                        <span className="gl-muted" style={{ fontSize: 11, fontVariantNumeric: 'tabular-nums' }}>{dish.total_qty}×</span>
                         {dish.total_revenue > 0 && (
-                          <span className="text-[10px] font-black text-primary">${dish.total_revenue.toFixed(0)}</span>
+                          <span style={{ fontSize: 11, fontWeight: 800, color: 'var(--gl-accent-hover)', fontVariantNumeric: 'tabular-nums' }}>₹{dish.total_revenue.toFixed(0)}</span>
                         )}
                       </div>
                     </div>
-                    <div className="h-1.5 bg-white/5 rounded-full overflow-hidden">
+                    <div style={{ height: 6, background: 'var(--gl-surface-sunken)', borderRadius: 'var(--gl-r-pill)', overflow: 'hidden' }}>
                       <MotionDiv initial={{ width: 0 }} animate={{ width: `${pct}%` }}
                         transition={{ duration: 0.6, delay: i * 0.04 }}
-                        className="h-full rounded-full" style={{ background: col }} />
+                        style={{ height: '100%', background: col, borderRadius: 'var(--gl-r-pill)' }} />
                     </div>
                   </div>
                 );
@@ -6645,14 +7631,19 @@ const Overview = ({ orders }) => {
         </div>
 
         {/* Pie chart — top 10 */}
-        <div className="bg-secondary/40 rounded-3xl border border-white/10 p-4 md:p-6">
-          <h4 className="text-lg font-bold text-white mb-5 flex items-center gap-2">
-            <PieChart size={18} className="text-primary" />Top 10 Dish Distribution
-          </h4>
+        <div className="gl-panel">
+          <div className="gl-panel-head">
+            <h3 className="gl-h3" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span style={{ width: 28, height: 28, borderRadius: 'var(--gl-r-xs)', background: 'var(--gl-accent-soft)', color: 'var(--gl-accent)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <PieChart size={14} />
+              </span>
+              Top 10 distribution
+            </h3>
+          </div>
           {hubLoading ? (
-            <div className="h-48 bg-white/5 rounded-2xl animate-pulse" />
+            <div className="gl-skeleton" style={{ height: 192 }} />
           ) : topDishes10.length === 0 ? (
-            <p className="text-text-muted text-sm py-8 text-center">No orders yet in this period</p>
+            <p className="gl-muted" style={{ fontSize: 13, padding: '32px 0', textAlign: 'center' }}>No orders yet in this period</p>
           ) : (() => {
             const tot  = topDishes10.reduce((s, i) => s + (i.total_qty || 0), 0) || 1;
             let   ang  = 0;
@@ -6669,6 +7660,15 @@ const Overview = ({ orders }) => {
                 <svg width={SZ} height={SZ} className="shrink-0">
                   {segs.map((s, i) => {
                     if (s.span < 0.5) return null;
+                    // One dish owning the whole circle makes the arc degenerate (start === end),
+                    // so draw a plain disc instead of an invisible sector.
+                    if (s.span >= 359.5) {
+                      return (
+                        <circle key={i} cx={cx} cy={cy} r={R} fill={s.color} opacity="0.88">
+                          <title>{s.name}: {s.total_qty}× (100%)</title>
+                        </circle>
+                      );
+                    }
                     const p1 = pt(s.start, R), p2 = pt(s.start + s.span, R);
                     return (
                       <path key={i} d={`M${cx},${cy}L${p1.x},${p1.y}A${R},${R} 0 ${s.span > 180 ? 1 : 0} 1 ${p2.x},${p2.y}Z`}
@@ -6677,18 +7677,18 @@ const Overview = ({ orders }) => {
                       </path>
                     );
                   })}
-                  <circle cx={cx} cy={cy} r={R * 0.42} fill="#111" />
-                  <text x={cx} y={cy - 4} textAnchor="middle" fill="white" fontSize="14" fontWeight="900">{tot}</text>
-                  <text x={cx} y={cy + 11} textAnchor="middle" fill="#666" fontSize="8" fontWeight="700">ORDERS</text>
+                  <circle cx={cx} cy={cy} r={R * 0.42} fill="#FFFFFF" stroke="var(--gl-line)" strokeWidth="1" />
+                  <text x={cx} y={cy - 2} textAnchor="middle" fill="#0F172A" fontSize="15" fontWeight="800">{tot}</text>
+                  <text x={cx} y={cy + 12} textAnchor="middle" fill="#94A3B8" fontSize="8" fontWeight="700" letterSpacing=".08em">ORDERS</text>
                 </svg>
                 <div className="flex-1 space-y-1.5 min-w-0 max-h-48 overflow-y-auto pr-1">
                   {segs.map((s, i) => (
                     <div key={i} className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: s.color }} />
-                        <span className="text-xs text-white/80 truncate">{s.name}</span>
+                        <span style={{ width: 8, height: 8, borderRadius: 'var(--gl-r-pill)', background: s.color, flexShrink: 0 }} />
+                        <span className="truncate" style={{ fontSize: 12, color: 'var(--gl-ink)' }}>{s.name}</span>
                       </div>
-                      <span className="text-xs font-black text-white shrink-0">
+                      <span className="shrink-0" style={{ fontSize: 12, fontWeight: 800, color: 'var(--gl-ink-strong)', fontVariantNumeric: 'tabular-nums' }}>
                         {s.total_qty}× ({((s.total_qty / tot) * 100).toFixed(0)}%)
                       </span>
                     </div>
@@ -6751,10 +7751,23 @@ const FinanceCenter = ({ orders }) => {
   const revenue = paidOrders.reduce((s, o) => s + (o.total || 0), 0);
   const avgOrderValue = paidOrders.length > 0 ? revenue / paidOrders.length : 0;
 
+  // Budget rows expose `entry_type` from the API; older/imported rows used `type`.
+  const entryType = (e) => e.entry_type || e.type;
+
+  // `table_number` already reads "Table 2" on some rows and bare "2" on others.
+  const tableLabel = (o) => {
+    const t = o.table_number;
+    if (!t) return 'Takeaway';
+    return /^table\b/i.test(String(t)) ? String(t) : `Table ${t}`;
+  };
+
   // Budget entries
   const filteredBudget = budgetEntries.filter(e => filterByPeriod(e.date || e.created_at));
-  const totalExpenses = filteredBudget.filter(e => (e.entry_type || e.type) === 'expense').reduce((s, e) => s + (e.amount || 0), 0);
-  const otherIncome   = filteredBudget.filter(e => (e.entry_type || e.type) === 'income').reduce((s, e) => s + (e.amount || 0), 0);
+  const totalExpenses = filteredBudget.filter(e => entryType(e) === 'expense').reduce((s, e) => s + (e.amount || 0), 0);
+  const otherIncome   = filteredBudget.filter(e => entryType(e) === 'income').reduce((s, e) => s + (e.amount || 0), 0);
+  // The old tile counts read `e.type` directly, so they always showed 0 for API rows.
+  const expenseCount  = filteredBudget.filter(e => entryType(e) === 'expense').length;
+  const incomeCount   = filteredBudget.filter(e => entryType(e) === 'income').length;
 
   // Wastage losses — from DB (total_loss field)
   const filteredWaste = wasteEntries.filter(e => filterByPeriod(e.created_at || e.date));
@@ -6779,7 +7792,7 @@ const FinanceCenter = ({ orders }) => {
       });
       setBudgetForm({ label: '', amount: '', type: 'expense', category: 'other', date: new Date().toISOString().slice(0, 10), notes: '' });
       setShowBudgetForm(false);
-      flash(`${budgetForm.type === 'expense' ? 'Expense' : 'Income'} of $${budgetForm.amount} added!`);
+      flash(`${budgetForm.type === 'expense' ? 'Expense' : 'Income'} of ₹${budgetForm.amount} added!`);
       loadFinance();
     } catch (err) { flash(err.message || 'Failed to add entry', 'error'); }
   };
@@ -6802,28 +7815,29 @@ const FinanceCenter = ({ orders }) => {
   });
   const maxRev = Math.max(...last7.map(d => d.rev), 1);
 
+  const periodLabels = { all: 'All time', today: 'Today', week: 'This week', month: 'This month', quarter: 'This quarter', year: 'This year' };
+
   return (
     <div className="space-y-6">
 
-      {/* Header — matches screenshot */}
-      <div className="flex items-start justify-between flex-wrap gap-4">
+      {/* Header */}
+      <div className="gl-section-head" style={{ marginBottom: 0 }}>
         <div>
-          <h2 className="text-2xl md:text-4xl font-black text-white flex items-center gap-3">
-            <DollarSign size={32} className="text-primary" />Finance Center
-          </h2>
-          <p className="text-text-muted mt-1 text-sm">Revenue auto-tracked from paid orders · Add budget manually or import from bills</p>
+          <span className="gl-eyebrow">Money</span>
+          <h2 className="gl-h2" style={{ marginTop: 2 }}>Finance Center</h2>
+          <p className="gl-muted">
+            {orders.filter(o => o.status === 'paid').length} paid orders · revenue tracked automatically, expenses added by hand or imported from bills
+          </p>
         </div>
         <div className="flex gap-2 flex-wrap">
-          <button onClick={() => setImportBills(s => !s)}
-            className="flex items-center gap-2 px-5 py-3 bg-white/10 border border-white/20 text-white rounded-xl text-xs font-black uppercase tracking-widest hover:bg-white/20 transition-all">
-            <FileText size={14} /> Import Bills
+          <button onClick={() => setImportBills(s => !s)} className="gl-btn gl-btn-secondary">
+            <FileText size={14} /> {importBills ? 'Close import' : 'Import bills'}
           </button>
-          <button onClick={loadFinance} className="flex items-center gap-2 px-4 py-2 bg-white/5 border border-white/10 rounded-xl text-xs font-bold text-text-muted hover:text-white hover:bg-white/10 transition-all">
-            <RefreshCw size={13} /> Refresh
+          <button onClick={loadFinance} className="gl-btn gl-btn-secondary">
+            <RefreshCw size={14} /> Refresh
           </button>
-          <button onClick={() => setShowBudgetForm(s => !s)}
-            className="flex items-center gap-2 px-5 py-3 bg-primary text-white rounded-xl text-xs font-black uppercase tracking-widest hover:bg-primary-hover transition-all">
-            <Plus size={14} /> Add Budget Entry
+          <button onClick={() => setShowBudgetForm(s => !s)} className="gl-btn gl-btn-primary">
+            <Plus size={14} /> {showBudgetForm ? 'Close form' : 'Add entry'}
           </button>
         </div>
       </div>
@@ -6832,19 +7846,19 @@ const FinanceCenter = ({ orders }) => {
       <AnimatePresence>
         {importBills && (
           <motion.div initial={{ opacity: 0, y: -12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }}
-            className="bg-secondary/40 border border-primary/30 rounded-2xl p-6 space-y-5">
-            <div className="flex items-center justify-between">
-              <h4 className="text-base font-bold text-white flex items-center gap-2">
-                <FileText size={16} className="text-primary" /> Import Budget Entries via Excel
+            className="gl-panel space-y-5">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="gl-h3" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <FileText size={17} style={{ color: 'var(--gl-accent)' }} />Import budget entries
               </h4>
               <button onClick={() => { setImportBills(false); setXlsxRows([]); setXlsxErrors([]); setXlsxResult(null); }}
-                className="text-text-muted hover:text-white"><X size={16} /></button>
+                className="gl-btn gl-btn-sm gl-btn-ghost" aria-label="Close import"><X size={16} /></button>
             </div>
 
             {/* Step 1 — Download Template */}
-            <div className="bg-blue-500/5 border border-blue-500/20 rounded-xl p-4">
-              <p className="text-[10px] font-black uppercase tracking-widest text-blue-400 mb-2">Step 1 — Download Template</p>
-              <p className="text-xs text-text-muted mb-3">Download the Excel template, fill it in, then upload it back.</p>
+            <div style={{ background: 'var(--gl-info-soft)', border: '1px solid rgba(37,99,235,.2)', borderRadius: 'var(--gl-r-md)', padding: 16 }}>
+              <p className="gl-eyebrow" style={{ color: '#1d4ed8', marginBottom: 4 }}>Step 1 — Download template</p>
+              <p className="gl-muted" style={{ fontSize: 12, marginBottom: 12 }}>Download the CSV template, fill it in, then upload it back.</p>
               <button
                 onClick={() => {
                   // Generate CSV template
@@ -6863,11 +7877,11 @@ const FinanceCenter = ({ orders }) => {
                   document.body.appendChild(a); a.click();
                   document.body.removeChild(a); URL.revokeObjectURL(url);
                 }}
-                className="flex items-center gap-2 px-5 py-2.5 bg-blue-500/20 border border-blue-500/30 text-blue-400 rounded-xl text-xs font-black uppercase tracking-widest hover:bg-blue-500 hover:text-white transition-all">
-                ⬇ Download CSV Template
+                className="gl-btn gl-btn-secondary gl-btn-sm">
+                ⬇ Download CSV template
               </button>
               {/* Column guide */}
-              <div className="mt-3 grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-2" style={{ marginTop: 12 }}>
                 {[
                   ['title', 'Entry name (required)'],
                   ['amount', 'Numeric amount (required)'],
@@ -6877,21 +7891,24 @@ const FinanceCenter = ({ orders }) => {
                   ['period', 'daily / weekly / monthly / yearly / one-time'],
                   ['notes', 'Optional notes'],
                 ].map(([col, desc]) => (
-                  <div key={col} className="bg-white/5 rounded-lg px-3 py-2">
-                    <p className="text-[10px] font-black text-primary uppercase">{col}</p>
-                    <p className="text-[10px] text-text-muted">{desc}</p>
+                  <div key={col} style={{ background: 'var(--gl-surface)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-sm)', padding: '6px 10px' }}>
+                    <p style={{ fontSize: 10, fontWeight: 800, color: 'var(--gl-accent-hover)' }}>{col}</p>
+                    <p className="gl-muted" style={{ fontSize: 10 }}>{desc}</p>
                   </div>
                 ))}
               </div>
             </div>
 
             {/* Step 2 — Upload File */}
-            <div className="bg-white/3 border border-white/10 rounded-xl p-4">
-              <p className="text-[10px] font-black uppercase tracking-widest text-white/60 mb-3">Step 2 — Upload Your File</p>
-              <label className="border-2 border-dashed border-white/20 hover:border-primary/50 rounded-xl p-8 text-center cursor-pointer block transition-all group">
-                <FileText size={28} className="mx-auto mb-2 text-text-muted group-hover:text-primary transition-colors" />
-                <p className="text-sm font-bold text-white group-hover:text-primary transition-colors">Click to browse or drag & drop</p>
-                <p className="text-[10px] text-text-muted mt-1">.csv or .xlsx files supported</p>
+            <div style={{ background: 'var(--gl-surface-subtle)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-md)', padding: 16 }}>
+              <p className="gl-eyebrow" style={{ marginBottom: 10 }}>Step 2 — Upload your file</p>
+              <label style={{
+                display: 'block', textAlign: 'center', cursor: 'pointer', padding: 28,
+                border: '2px dashed var(--gl-line-strong)', borderRadius: 'var(--gl-r-md)', background: 'var(--gl-surface)',
+              }}>
+                <FileText size={26} style={{ margin: '0 auto 6px', color: 'var(--gl-ink-faint)' }} />
+                <p style={{ fontSize: 13, fontWeight: 700, color: 'var(--gl-ink)' }}>Click to browse or drop a file</p>
+                <p className="gl-muted" style={{ fontSize: 10, marginTop: 2 }}>.csv or .xlsx supported</p>
                 <input type="file" accept=".csv,.xlsx,.xls" className="hidden"
                   onChange={async (e) => {
                     const file = e.target.files?.[0];
@@ -6936,8 +7953,8 @@ const FinanceCenter = ({ orders }) => {
             {/* Preview parsed rows */}
             {xlsxRows.length > 0 && !xlsxResult && (
               <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <p className="text-sm font-bold text-white">{xlsxRows.length} rows parsed — preview:</p>
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <p style={{ fontSize: 13, fontWeight: 700, color: 'var(--gl-ink-strong)' }}>{xlsxRows.length} rows parsed — preview</p>
                   <button
                     disabled={xlsxUploading}
                     onClick={async () => {
@@ -6952,36 +7969,36 @@ const FinanceCenter = ({ orders }) => {
                         setXlsxErrors([err.message || 'Import failed']);
                       } finally { setXlsxUploading(false); }
                     }}
-                    className={`flex items-center gap-2 px-6 py-2.5 rounded-xl text-xs font-black uppercase tracking-widest transition-all ${xlsxUploading ? 'bg-white/5 text-text-muted cursor-not-allowed' : 'bg-primary text-white hover:bg-primary-hover'}`}>
-                    {xlsxUploading ? <><Loader size={13} className="animate-spin" /> Importing…</> : <>⬆ Import {xlsxRows.length} Entries</>}
+                    className="gl-btn gl-btn-primary gl-btn-sm">
+                    {xlsxUploading ? <><Loader size={13} className="animate-spin" /> Importing…</> : <>⬆ Import {xlsxRows.length} entries</>}
                   </button>
                 </div>
-                <div className="bg-black/20 rounded-xl overflow-hidden max-h-48 overflow-y-auto">
-                  <table className="w-full text-xs min-w-[640px]">
-                    <thead className="bg-white/5 sticky top-0">
+                <div className="gl-table-wrap" style={{ maxHeight: 220, overflowY: 'auto' }}>
+                  <table className="gl-table" style={{ minWidth: 640 }}>
+                    <thead>
                       <tr>
                         {['#','Title','Amount','Type','Category','Date'].map(h => (
-                          <th key={h} className="px-3 py-2 text-left text-[10px] font-black uppercase text-text-muted">{h}</th>
+                          <th key={h}>{h}</th>
                         ))}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-white/5">
+                    <tbody>
                       {xlsxRows.slice(0, 20).map((row, i) => (
-                        <tr key={i} className="hover:bg-white/5">
-                          <td className="px-3 py-2 text-text-muted">{i + 1}</td>
-                          <td className="px-3 py-2 text-white font-bold truncate max-w-[120px]">{row.title || row.Title || '—'}</td>
-                          <td className="px-3 py-2 text-primary font-black">${row.amount || row.Amount || 0}</td>
-                          <td className="px-3 py-2">
-                            <span className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${(row.entry_type || row['Entry Type'] || 'expense').toLowerCase() === 'income' ? 'bg-green-500/20 text-green-400' : 'bg-red-500/20 text-red-400'}`}>
+                        <tr key={i}>
+                          <td style={{ color: 'var(--gl-ink-faint)' }}>{i + 1}</td>
+                          <td style={{ fontWeight: 600 }} className="truncate">{row.title || row.Title || '—'}</td>
+                          <td style={{ fontWeight: 800, color: 'var(--gl-accent)' }}>₹{row.amount || row.Amount || 0}</td>
+                          <td>
+                            <span className={`gl-badge capitalize ${(row.entry_type || row['Entry Type'] || 'expense').toLowerCase() === 'income' ? 'gl-badge--success' : 'gl-badge--error'}`}>
                               {row.entry_type || row['Entry Type'] || 'expense'}
                             </span>
                           </td>
-                          <td className="px-3 py-2 text-text-muted">{row.category || row.Category || 'other'}</td>
-                          <td className="px-3 py-2 text-text-muted">{row.date || row.Date || 'today'}</td>
+                          <td style={{ color: 'var(--gl-ink-muted)' }}>{row.category || row.Category || 'other'}</td>
+                          <td style={{ color: 'var(--gl-ink-muted)' }}>{row.date || row.Date || 'today'}</td>
                         </tr>
                       ))}
                       {xlsxRows.length > 20 && (
-                        <tr><td colSpan={6} className="px-3 py-2 text-center text-text-muted">…and {xlsxRows.length - 20} more rows</td></tr>
+                        <tr><td colSpan={6} style={{ textAlign: 'center', color: 'var(--gl-ink-muted)' }}>…and {xlsxRows.length - 20} more rows</td></tr>
                       )}
                     </tbody>
                   </table>
@@ -6991,19 +8008,26 @@ const FinanceCenter = ({ orders }) => {
 
             {/* Success result */}
             {xlsxResult && (
-              <div className="bg-green-500/10 border border-green-500/30 rounded-xl p-5">
-                <p className="text-green-400 font-black text-base mb-2">✅ Import Complete!</p>
-                <div className="flex gap-6 text-sm">
-                  <div><p className="text-text-muted text-xs uppercase font-bold">Imported</p><p className="text-green-400 font-black text-xl">{xlsxResult.imported}</p></div>
-                  {xlsxResult.skipped > 0 && <div><p className="text-text-muted text-xs uppercase font-bold">Skipped</p><p className="text-yellow-400 font-black text-xl">{xlsxResult.skipped}</p></div>}
+              <div style={{ background: 'var(--gl-success-soft)', border: '1px solid rgba(22,163,74,.26)', borderRadius: 'var(--gl-r-md)', padding: 20 }}>
+                <p style={{ fontSize: 14, fontWeight: 800, color: '#15803d', marginBottom: 8 }}>✓ Import complete</p>
+                <div className="flex gap-6">
+                  {[
+                    { label: 'Imported', val: xlsxResult.imported, color: '#15803d' },
+                    ...(xlsxResult.skipped > 0 ? [{ label: 'Skipped', val: xlsxResult.skipped, color: '#b45309' }] : []),
+                  ].map(s => (
+                    <div key={s.label}>
+                      <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)' }}>{s.label}</p>
+                      <p style={{ fontSize: 20, fontWeight: 800, color: s.color }}>{s.val}</p>
+                    </div>
+                  ))}
                 </div>
                 {xlsxResult.errors?.length > 0 && (
-                  <div className="mt-3 space-y-1">
-                    {xlsxResult.errors.map((e, i) => <p key={i} className="text-[10px] text-red-400">⚠ {e}</p>)}
+                  <div style={{ marginTop: 10 }}>
+                    {xlsxResult.errors.map((e, i) => <p key={i} style={{ fontSize: 10, color: 'var(--gl-error)' }}>⚠ {e}</p>)}
                   </div>
                 )}
                 <button onClick={() => { setXlsxResult(null); setImportBills(false); }}
-                  className="mt-3 px-4 py-2 bg-green-500/20 border border-green-500/30 text-green-400 rounded-xl text-xs font-black uppercase hover:bg-green-500 hover:text-white transition-all">
+                  className="gl-btn gl-btn-secondary gl-btn-sm" style={{ marginTop: 12 }}>
                   Close
                 </button>
               </div>
@@ -7011,52 +8035,53 @@ const FinanceCenter = ({ orders }) => {
 
             {/* Errors */}
             {xlsxErrors.length > 0 && (
-              <div className="bg-red-500/10 border border-red-500/20 rounded-xl p-4">
-                <p className="text-red-400 font-bold text-sm mb-2">Import Errors:</p>
-                {xlsxErrors.map((e, i) => <p key={i} className="text-[10px] text-red-400">• {e}</p>)}
+              <div style={{ background: 'var(--gl-error-soft)', border: '1px solid rgba(220,38,38,.22)', borderRadius: 'var(--gl-r-md)', padding: 16 }}>
+                <p style={{ fontSize: 12, fontWeight: 800, color: '#b91c1c', marginBottom: 4 }}>Import errors</p>
+                {xlsxErrors.map((e, i) => <p key={i} style={{ fontSize: 10, color: '#b91c1c' }}>• {e}</p>)}
               </div>
             )}
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Add Budget Entry Form — slides in under header */}
+      {/* Add budget entry form */}
       <AnimatePresence>
         {showBudgetForm && (
           <motion.div initial={{ opacity: 0, y: -12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }}
-            className="bg-secondary/40 border border-primary/30 rounded-2xl p-6">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-3 md:mb-4">
-              <h4 className="text-base font-bold text-white">New Budget Entry</h4>
-              <button type="button" onClick={() => setShowBudgetForm(false)} className="text-text-muted hover:text-white"><X size={16} /></button>
+            className="gl-panel">
+            <div className="flex flex-wrap items-center justify-between gap-2" style={{ marginBottom: 16 }}>
+              <h4 className="gl-h3">New budget entry</h4>
+              <button type="button" onClick={() => setShowBudgetForm(false)} className="gl-btn gl-btn-sm gl-btn-ghost" aria-label="Close form"><X size={16} /></button>
             </div>
             <form onSubmit={handleAddBudget} className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
               <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1 block">Label *</label>
-                <input required value={budgetForm.label} onChange={e => setBudgetForm(p => ({ ...p, label: e.target.value }))} placeholder="e.g. Gas bill, Salary..."
-                  className="w-full bg-bg-main border border-white/10 p-2.5 rounded-xl text-white text-sm outline-none focus:border-primary" />
+                <label className="gl-label" htmlFor="fin-entry-label">Label *</label>
+                <input id="fin-entry-label" required value={budgetForm.label} onChange={e => setBudgetForm(p => ({ ...p, label: e.target.value }))} placeholder="e.g. Gas bill, Salary…"
+                  className="gl-input w-full" />
               </div>
               <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1 block">Amount ($) *</label>
-                <input required type="number" min="0.01" step="0.01" value={budgetForm.amount} onChange={e => setBudgetForm(p => ({ ...p, amount: e.target.value }))}
-                  className="w-full bg-bg-main border border-white/10 p-2.5 rounded-xl text-white text-sm outline-none focus:border-primary" />
+                <label className="gl-label" htmlFor="fin-entry-amount">Amount (₹) *</label>
+                <input id="fin-entry-amount" required type="number" min="0.01" step="0.01" value={budgetForm.amount} onChange={e => setBudgetForm(p => ({ ...p, amount: e.target.value }))}
+                  className="gl-input w-full" />
               </div>
               <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1 block">Type</label>
+                {/* A button group is not a form control, so this is a plain label. */}
+                <p className="gl-label">Type</p>
                 <div className="flex gap-2">
                   {[['expense', '📤 Expense'], ['income', '📥 Income']].map(([val, label]) => (
                     <button key={val} type="button" onClick={() => setBudgetForm(p => ({ ...p, type: val }))}
-                      className={`flex-1 py-2 rounded-xl text-xs font-black uppercase border transition-all ${budgetForm.type === val ? 'bg-primary border-primary text-white' : 'bg-white/5 border-white/10 text-text-muted hover:text-white'}`}>{label}</button>
+                      className={`gl-chip gl-chip--interactive flex-1 justify-center ${budgetForm.type === val ? 'is-active' : ''}`}>{label}</button>
                   ))}
                 </div>
               </div>
               <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1 block">Date</label>
-                <input type="date" value={budgetForm.date} onChange={e => setBudgetForm(p => ({ ...p, date: e.target.value }))}
-                  className="w-full bg-bg-main border border-white/10 p-2.5 rounded-xl text-white text-sm outline-none focus:border-primary" />
+                <label className="gl-label" htmlFor="fin-entry-date">Date</label>
+                <input id="fin-entry-date" type="date" value={budgetForm.date} onChange={e => setBudgetForm(p => ({ ...p, date: e.target.value }))}
+                  className="gl-input w-full" />
               </div>
               <div className="md:col-span-2 flex gap-3">
-                <button type="submit" className="px-6 py-2 bg-primary text-white rounded-xl text-xs font-black uppercase flex items-center gap-2"><Plus size={12} />Add Entry</button>
-                <button type="button" onClick={() => setShowBudgetForm(false)} className="px-6 py-2 border border-white/20 rounded-xl text-xs font-black uppercase hover:bg-white/5">Cancel</button>
+                <button type="submit" className="gl-btn gl-btn-primary"><Plus size={13} /> Add entry</button>
+                <button type="button" onClick={() => setShowBudgetForm(false)} className="gl-btn gl-btn-secondary">Cancel</button>
               </div>
             </form>
           </motion.div>
@@ -7064,191 +8089,210 @@ const FinanceCenter = ({ orders }) => {
       </AnimatePresence>
 
       {/* Period filter */}
-      <div className="flex gap-2 bg-white/5 p-1.5 rounded-xl border border-white/5 w-fit">
-        {[['all','All Time'],['today','Today'],['week','This Week'],['month','This Month'],['quarter','This Quarter'],['year','This Year']].map(([val, label]) => (
+      <div className="flex gap-1.5 flex-wrap">
+        {Object.entries(periodLabels).map(([val, label]) => (
           <button key={val} onClick={() => setPeriod(val)}
-            className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${period === val ? 'bg-primary text-white' : 'text-text-muted hover:text-white'}`}>{label}</button>
+            className={`gl-chip gl-chip--interactive ${period === val ? 'is-active' : ''}`}>{label}</button>
         ))}
       </div>
 
-      {msg.text && <p className={`text-xs font-bold px-3 py-2 rounded-xl border ${msg.type === 'error' ? 'text-red-400 bg-red-500/10 border-red-500/20' : 'text-primary bg-primary/10 border-primary/20'}`}>{msg.text}</p>}
+      {msg.text && <p className={`gl-badge ${msg.type === 'error' ? 'gl-badge--error' : 'gl-badge--success'}`} style={{ padding: '8px 12px', fontSize: 12 }}>{msg.text}</p>}
 
-      {/* NET PROFIT / LOSS Banner — styled like screenshot */}
-      <div className={`rounded-3xl border p-8 relative overflow-hidden ${isProfit ? 'bg-green-900/40 border-green-700/40' : 'bg-red-900/40 border-red-700/40'}`}>
-        <div className="absolute inset-0 opacity-10"
-          style={{ background: isProfit ? 'radial-gradient(circle at 80% 50%, #22c55e, transparent 60%)'  : 'radial-gradient(circle at 80% 50%, #ef4444, transparent 60%)' }} />
-        <p className="text-[11px] text-text-muted font-black uppercase tracking-widest mb-3">
-          NET {isProfit ? 'PROFIT' : 'LOSS'} · {period === 'all' ? 'ALL TIME' : period === 'today' ? 'TODAY' : period === 'week' ? 'THIS WEEK' : period === 'month' ? 'THIS MONTH' : period === 'quarter' ? 'THIS QUARTER' : 'THIS YEAR'}
+      {/* Net profit / loss banner */}
+      <div className="gl-card relative overflow-hidden" style={{
+        padding: 28,
+        background: isProfit ? 'var(--gl-success-soft)' : 'var(--gl-error-soft)',
+        borderColor: isProfit ? 'rgba(22,163,74,.28)' : 'rgba(220,38,38,.26)',
+      }}>
+        <p className="gl-eyebrow" style={{ color: isProfit ? '#15803d' : '#b91c1c' }}>
+          Net {isProfit ? 'profit' : 'loss'} · {periodLabels[period]}
         </p>
-        <p className={`text-7xl font-black tracking-tight ${isProfit ? 'text-green-400' : 'text-red-400'}`}>
-          {isProfit ? '+' : ''}${Math.abs(netProfit).toFixed(0)}
+        <p style={{ fontSize: 54, fontWeight: 800, letterSpacing: '-.03em', lineHeight: 1.05, color: isProfit ? '#15803d' : 'var(--gl-error)' }}>
+          {isProfit ? '+' : '−'}₹{Math.abs(netProfit).toFixed(0)}
         </p>
-        <div className="flex items-center gap-3 mt-3">
-          <p className={`text-sm font-bold ${isProfit ? 'text-green-400' : 'text-red-400'}`}>
-            {profitMargin.toFixed(1)}% profit margin
-          </p>
-          <span className={`text-xs font-black px-3 py-1 rounded-full border ${isProfit ? 'bg-green-500/20 border-green-500/40 text-green-400' : 'bg-red-500/20 border-red-500/40 text-red-400'}`}>
-            {isProfit ? '📈 Healthy' : '📉 Loss'}
+        <div className="flex items-center gap-3 flex-wrap" style={{ marginTop: 10 }}>
+          <span className={`gl-badge ${isProfit ? 'gl-badge--success' : 'gl-badge--error'}`}>{profitMargin.toFixed(1)}% margin</span>
+          <span className="gl-muted" style={{ fontSize: 12 }}>
+            {isProfit ? 'Healthy' : 'Below break-even'}
+            {wasteLoss > 0 && ` · ₹${wasteLoss.toFixed(0)} wastage deducted`}
           </span>
         </div>
-        {/* Wastage deducted notice */}
-        {wasteLoss > 0 && (
-          <p className="text-[10px] text-text-muted mt-2 font-bold">
-            Includes ${wasteLoss.toFixed(0)} wastage deducted
-          </p>
-        )}
-        <div className={`absolute right-6 top-1/2 -translate-y-1/2 w-16 h-16 rounded-2xl flex items-center justify-center shadow-lg ${isProfit ? 'bg-green-500' : 'bg-red-500'}`}>
-          {isProfit ? <TrendingUp size={28} className="text-white" /> : <TrendingDown size={28} className="text-white" />}
+        <div style={{
+          position: 'absolute', right: 24, top: '50%', transform: 'translateY(-50%)',
+          width: 56, height: 56, borderRadius: 16, display: 'flex', alignItems: 'center', justifyContent: 'center',
+          background: isProfit ? '#16a34a' : '#dc2626', color: '#ffffff',
+          boxShadow: '0 12px 26px -14px rgba(15,23,42,.5)',
+        }}>
+          {isProfit ? <TrendingUp size={26} /> : <TrendingDown size={26} />}
         </div>
       </div>
 
-      {/* KPI Cards — 4 cards matching screenshot colors */}
+      {/* KPI cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Revenue (Orders) — green */}
-        <div className="bg-green-900/30 border border-green-700/30 rounded-2xl p-5">
-          <div className="flex items-center gap-2 mb-3">
-            <TrendingUp size={13} className="text-green-400" />
-            <p className="text-[10px] text-text-muted font-black uppercase tracking-widest">Revenue (Orders)</p>
+        {[
+          { label: 'Revenue (orders)', value: `₹${revenue.toFixed(0)}`, sub: `${paidOrders.length} paid orders`, color: '#15803d', icon: TrendingUp },
+          { label: 'Total expenses', value: `₹${totalExpenses.toFixed(0)}`, sub: `${expenseCount} entries`, color: 'var(--gl-error)', icon: TrendingDown },
+          { label: 'Other income', value: `₹${otherIncome.toFixed(0)}`, sub: `${incomeCount} entries`, color: '#1d4ed8', icon: DollarSign },
+          { label: 'Avg order value', value: `₹${avgOrderValue.toFixed(0)}`, sub: 'per paid order', color: '#b45309', icon: BarChart3 },
+        ].map(({ label, value, sub, color, icon: Icon }) => (
+          <div key={label} className="gl-card">
+            <div className="flex items-center gap-2">
+              <Icon size={13} style={{ color }} />
+              <p className="gl-eyebrow" style={{ marginBottom: 0, fontSize: 9 }}>{label}</p>
+            </div>
+            <p style={{ marginTop: 8, fontSize: 26, fontWeight: 800, letterSpacing: '-.02em', color }}>{value}</p>
+            <p className="gl-muted" style={{ fontSize: 11, marginTop: 2 }}>{sub}</p>
           </div>
-          <p className="text-3xl font-black text-green-400">${revenue.toFixed(0)}</p>
-          <p className="text-[10px] text-text-muted mt-1">{paidOrders.length} paid orders</p>
-        </div>
-        {/* Total Expenses — red */}
-        <div className="bg-red-900/30 border border-red-700/30 rounded-2xl p-5">
-          <div className="flex items-center gap-2 mb-3">
-            <TrendingDown size={13} className="text-red-400" />
-            <p className="text-[10px] text-text-muted font-black uppercase tracking-widest">Total Expenses</p>
-          </div>
-          <p className="text-3xl font-black text-red-400">${totalExpenses.toFixed(0)}</p>
-          <p className="text-[10px] text-text-muted mt-1">{filteredBudget.filter(e => e.type === 'expense').length} entries</p>
-        </div>
-        {/* Other Income — blue */}
-        <div className="bg-blue-900/30 border border-blue-700/30 rounded-2xl p-5">
-          <div className="flex items-center gap-2 mb-3">
-            <DollarSign size={13} className="text-blue-400" />
-            <p className="text-[10px] text-text-muted font-black uppercase tracking-widest">Other Income</p>
-          </div>
-          <p className="text-3xl font-black text-blue-400">${otherIncome.toFixed(0)}</p>
-          <p className="text-[10px] text-text-muted mt-1">{filteredBudget.filter(e => e.type === 'income').length} entries</p>
-        </div>
-        {/* Avg Order Value — amber */}
-        <div className="bg-amber-900/30 border border-amber-700/30 rounded-2xl p-5">
-          <div className="flex items-center gap-2 mb-3">
-            <BarChart3 size={13} className="text-amber-400" />
-            <p className="text-[10px] text-text-muted font-black uppercase tracking-widest">Avg Order Value</p>
-          </div>
-          <p className="text-3xl font-black text-amber-400">${avgOrderValue.toFixed(0)}</p>
-          <p className="text-[10px] text-text-muted mt-1">per paid order</p>
-        </div>
+        ))}
       </div>
 
-      {/* Wastage Card — always visible, deducted from profit */}
-      <div className={`rounded-2xl border p-5 flex items-center justify-between gap-4 ${wasteLoss > 0 ? 'bg-orange-900/30 border-orange-700/30' : 'bg-white/5 border-white/10'}`}>
+      {/* Wastage — always visible, deducted from profit */}
+      <div className="gl-card flex items-center justify-between gap-4 flex-wrap">
         <div className="flex items-center gap-4">
-          <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${wasteLoss > 0 ? 'bg-orange-500/20' : 'bg-white/10'}`}>
-            <Trash2 size={18} className={wasteLoss > 0 ? 'text-orange-400' : 'text-text-muted'} />
+          <div style={{
+            width: 40, height: 40, borderRadius: 12, flexShrink: 0,
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            background: wasteLoss > 0 ? 'var(--gl-accent-soft)' : 'var(--gl-surface-sunken)',
+            color: wasteLoss > 0 ? 'var(--gl-accent)' : 'var(--gl-ink-faint)',
+          }}>
+            <Trash2 size={18} />
           </div>
           <div>
-            <p className="text-sm font-bold text-white">Wastage Losses</p>
-            <p className="text-xs text-text-muted mt-0.5">
-              {filteredWaste.length} waste entries · Automatically deducted from net profit
+            <p style={{ fontSize: 14, fontWeight: 700, color: 'var(--gl-ink-strong)' }}>Wastage losses</p>
+            <p className="gl-muted" style={{ fontSize: 12 }}>
+              {filteredWaste.length} waste entries · automatically deducted from net profit
             </p>
           </div>
         </div>
         <div className="text-right">
-          <p className={`text-2xl font-black ${wasteLoss > 0 ? 'text-orange-400' : 'text-text-muted'}`}>
-            {wasteLoss > 0 ? '-' : ''}${wasteLoss.toFixed(0)}
+          <p style={{ fontSize: 22, fontWeight: 800, color: wasteLoss > 0 ? 'var(--gl-accent)' : 'var(--gl-ink-faint)' }}>
+            {wasteLoss > 0 ? '−' : ''}₹{wasteLoss.toFixed(0)}
           </p>
-          {wasteLoss === 0 && <p className="text-[10px] text-text-muted">No waste logged</p>}
+          {wasteLoss === 0 && <p className="gl-muted" style={{ fontSize: 10 }}>No waste logged</p>}
         </div>
       </div>
 
-      {/* Revenue Last 7 Days Chart */}
-      <div className="bg-secondary/40 rounded-3xl border border-white/10 p-4 md:p-6">
-        <h4 className="text-lg font-bold text-white mb-5 flex items-center gap-2">
-          <span className="w-7 h-7 rounded-lg bg-primary/20 border border-primary/30 inline-flex items-center justify-center mr-1"><BarChart3 size={14} className="text-primary" /></span>Revenue — Last 7 Days
-        </h4>
-        <div className="flex items-end gap-2" style={{ height: '120px' }}>
+      {/* Revenue last 7 days */}
+      <div className="gl-panel">
+        <div className="gl-panel-head">
+          <div>
+            <h4 className="gl-h3">Revenue — last 7 days</h4>
+            <p className="gl-muted">Paid orders only</p>
+          </div>
+        </div>
+        <div className="flex items-end gap-2" style={{ height: 150, marginTop: 16 }}>
           {last7.map((d, i) => (
-            <div key={i} className="flex-1 flex flex-col items-center gap-1">
-              {d.rev > 0 && <p className="text-[9px] text-text-muted font-bold">${d.rev.toFixed(0)}</p>}
-              <div className="w-full bg-white/5 rounded-t-lg flex-1 relative overflow-hidden">
-                <div className="absolute bottom-0 left-0 right-0 bg-primary rounded-t-lg transition-all duration-700"
-                  style={{ height: `${(d.rev / maxRev) * 100}%` }} />
+            <div key={i} className="flex-1 flex flex-col items-center gap-1.5 h-full" style={{ justifyContent: 'flex-end' }}>
+              <p style={{ fontSize: 9, fontWeight: 800, color: d.rev > 0 ? 'var(--gl-accent-hover)' : 'var(--gl-ink-faint)' }}>
+                {d.rev > 0 ? `₹${d.rev.toFixed(0)}` : '—'}
+              </p>
+              <div style={{
+                width: '100%', flex: 1, display: 'flex', alignItems: 'flex-end',
+                background: 'var(--gl-surface-sunken)', borderRadius: 6, overflow: 'hidden',
+              }}>
+                <div style={{
+                  width: '100%',
+                  height: `${d.rev > 0 ? Math.max((d.rev / maxRev) * 100, 6) : 0}%`,
+                  background: 'var(--gl-accent)', borderRadius: '6px 6px 0 0', transition: 'height .5s ease',
+                }} />
               </div>
-              <p className="text-[9px] text-text-muted font-bold uppercase">{d.day}</p>
+              <p style={{ fontSize: 9, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '.06em', color: 'var(--gl-ink-faint)' }}>{d.day}</p>
             </div>
           ))}
         </div>
       </div>
 
-      {/* Profit Breakdown Table */}
-      <div className="bg-secondary/40 rounded-3xl border border-white/10 overflow-hidden">
-        <div className="p-5 border-b border-white/10">
-          <h4 className="text-base font-bold text-white flex items-center gap-2"><DollarSign size={16} className="text-primary" />Profit & Loss Breakdown</h4>
+      {/* Profit breakdown */}
+      <div className="gl-panel">
+        <div className="gl-panel-head">
+          <div>
+            <h4 className="gl-h3">Profit &amp; loss breakdown</h4>
+            <p className="gl-muted">{periodLabels[period]}</p>
+          </div>
         </div>
-        <div className="p-5 space-y-3">
+        <div style={{ marginTop: 12 }}>
           {[
-            { label: 'Revenue from Orders', value: revenue, positive: true },
-            { label: 'Other Income (Budget)', value: otherIncome, positive: true },
-            { label: 'Total Expenses (Budget)', value: -totalExpenses, positive: totalExpenses === 0 },
-            { label: 'Wastage Losses', value: -wasteLoss, positive: wasteLoss === 0 },
-          ].map(({ label, value, positive }) => (
-            <div key={label} className="flex items-center justify-between py-2 border-b border-white/5 last:border-0">
-              <p className="text-sm text-text-muted font-bold">{label}</p>
-              <p className={`font-black text-base ${positive ? 'text-green-400' : 'text-red-400'}`}>
-                {value >= 0 ? '+' : ''}${Math.abs(value).toFixed(0)}
+            { label: 'Revenue from orders', value: revenue },
+            { label: 'Other income (budget)', value: otherIncome },
+            { label: 'Total expenses (budget)', value: -totalExpenses },
+            { label: 'Wastage losses', value: -wasteLoss },
+          ].map(({ label, value }) => (
+            <div key={label} className="flex items-center justify-between" style={{ padding: '10px 0', borderBottom: '1px solid var(--gl-line)' }}>
+              <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--gl-ink-muted)' }}>{label}</p>
+              {/* Tone follows the sign so a zero row reads neutral rather than "green profit". */}
+              <p style={{ fontSize: 14, fontWeight: 800, color: value === 0 ? 'var(--gl-ink-faint)' : value > 0 ? '#15803d' : 'var(--gl-error)' }}>
+                {value === 0 ? '₹0' : `${value > 0 ? '+' : '−'}₹${Math.abs(value).toFixed(0)}`}
               </p>
             </div>
           ))}
-          <div className="flex items-center justify-between pt-3 border-t-2 border-white/20">
-            <p className="text-base font-black text-white">Net {isProfit ? 'Profit' : 'Loss'}</p>
-            <p className={`font-black text-xl ${isProfit ? 'text-green-400' : 'text-red-400'}`}>
-              {isProfit ? '+' : ''}${Math.abs(netProfit).toFixed(0)}
+          <div className="flex items-center justify-between" style={{ paddingTop: 14, marginTop: 4, borderTop: '2px solid var(--gl-line-strong)' }}>
+            <p style={{ fontSize: 14, fontWeight: 800, color: 'var(--gl-ink-strong)' }}>Net {isProfit ? 'profit' : 'loss'}</p>
+            <p style={{ fontSize: 18, fontWeight: 800, color: isProfit ? '#15803d' : 'var(--gl-error)' }}>
+              {isProfit ? '+' : '−'}₹{Math.abs(netProfit).toFixed(0)}
             </p>
           </div>
         </div>
       </div>
 
-      {/* Budget Entries Table */}
-      <div className="bg-secondary/40 rounded-3xl border border-white/10 overflow-hidden">
-        <div className="p-5 border-b border-white/10 flex items-center justify-between">
-          <h4 className="text-base font-bold text-white flex items-center gap-2"><FileText size={16} className="text-primary" />Budget Entries</h4>
-          <span className="text-xs text-text-muted">{filteredBudget.length} entries</span>
+      {/* Budget entries */}
+      <div className="gl-panel" style={{ padding: 0 }}>
+        <div className="p-5 flex items-center justify-between gap-3 flex-wrap" style={{ borderBottom: '1px solid var(--gl-line)' }}>
+          <div>
+            <h4 className="gl-h3">Budget entries</h4>
+            <p className="gl-muted">{filteredBudget.length} entries · expenses and other income</p>
+          </div>
+          <button onClick={() => setShowBudgetForm(true)} className="gl-btn gl-btn-secondary gl-btn-sm">
+            <Plus size={13} /> Add entry
+          </button>
         </div>
         {filteredBudget.length > 0 ? (
-          <div className="overflow-x-auto rounded-2xl -mx-1 md:mx-0">
-            <table className="w-full text-sm min-w-[560px]">
+          <div className="gl-table-wrap" style={{ border: 0, borderRadius: 0 }}>
+            <table className="gl-table" style={{ minWidth: 560 }}>
               <thead>
-                <tr className="border-b border-white/10 bg-white/5">
-                  {['Date', 'Label', 'Type', 'Amount'].map(h => (
-                    <th key={h} className="text-left p-3 text-[10px] text-text-muted font-black uppercase tracking-widest">{h}</th>
-                  ))}
-                  <th className="p-3" />
+                <tr>
+                  <th>Date</th>
+                  <th>Label</th>
+                  <th>Type</th>
+                  <th className="is-num">Amount</th>
+                  <th aria-label="Actions" />
                 </tr>
               </thead>
               <tbody>
-                {filteredBudget.map(e => (
-                  <tr key={e._id || e.id} className="border-b border-white/5 hover:bg-white/5 transition-all">
-                    <td className="p-3 text-text-muted text-xs">{new Date(e.date || e.created_at).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: '2-digit' })}</td>
-                    <td className="p-3 text-white font-bold">{e.title || e.label}<span className="text-[10px] text-text-muted ml-2">{e.category || ''}</span></td>
-                    <td className="p-3">
-                      <span className={`text-[10px] px-2 py-1 rounded-full font-black uppercase ${(e.entry_type||e.type) === 'expense' ? 'bg-red-500/20 text-red-400' : 'bg-green-500/20 text-green-400'}`}>{e.entry_type || e.type}</span>
-                    </td>
-                    <td className={`p-3 font-black ${(e.entry_type||e.type) === 'expense' ? 'text-red-400' : 'text-green-400'}`}>{(e.entry_type||e.type) === 'expense' ? '-' : '+'}${(e.amount||0).toFixed(0)}</td>
-                    <td className="p-3">
-                      <button onClick={() => deleteBudget(e._id || e.id)} className="text-text-muted hover:text-red-400 transition-colors"><Trash2 size={13} /></button>
-                    </td>
-                  </tr>
-                ))}
+                {filteredBudget.map(e => {
+                  const t = entryType(e);
+                  const isExpense = t === 'expense';
+                  return (
+                    <tr key={e._id || e.id}>
+                      <td style={{ color: 'var(--gl-ink-muted)' }}>
+                        {new Date(e.date || e.created_at).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: '2-digit' })}
+                      </td>
+                      <td style={{ fontWeight: 600 }}>
+                        {e.title || e.label}
+                        {e.category && <span className="gl-muted" style={{ fontSize: 10, marginLeft: 8 }}>{e.category}</span>}
+                      </td>
+                      <td>
+                        <span className={`gl-badge capitalize ${isExpense ? 'gl-badge--error' : 'gl-badge--success'}`}>{t}</span>
+                      </td>
+                      <td className="is-num" style={{ fontWeight: 800, color: isExpense ? 'var(--gl-error)' : '#15803d' }}>
+                        {isExpense ? '−' : '+'}₹{(e.amount || 0).toFixed(0)}
+                      </td>
+                      <td style={{ textAlign: 'right', width: 48 }}>
+                        <button onClick={() => deleteBudget(e._id || e.id)} aria-label="Delete budget entry"
+                          className="gl-btn gl-btn-sm gl-btn-ghost" style={{ color: 'var(--gl-error)', width: 30, padding: 0 }}>
+                          <Trash2 size={13} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         ) : (
-          <div className="py-12 text-center text-text-muted">
-            <DollarSign size={32} className="mx-auto mb-3 opacity-20" />
-            <p className="font-bold text-sm uppercase tracking-widest">No budget entries yet</p>
-            <p className="text-xs mt-1">Add expenses or other income using the button above</p>
+          <div className="gl-empty" style={{ border: 0 }}>
+            <DollarSign size={32} style={{ opacity: 0.25, margin: '0 auto 10px' }} />
+            <p className="gl-empty__title">No budget entries yet</p>
+            <p className="gl-muted" style={{ fontSize: 12, marginTop: 4 }}>Add expenses or other income with the button above.</p>
           </div>
         )}
       </div>
@@ -7278,75 +8322,87 @@ const FinanceCenter = ({ orders }) => {
         const chartW = 100; // percent units for SVG viewBox
 
         return (
-          <div className="bg-secondary/40 rounded-3xl border border-white/10 p-4 md:p-6">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-3 md:mb-4 flex-wrap gap-3">
+          <div className="gl-panel">
+            <div className="gl-panel-head">
               <div>
-                <h4 className="text-base md:text-lg font-bold text-white flex items-center gap-2">
-                  <BarChart2 size={18} className="text-primary" />Break-Even Analysis
+                <h4 className="gl-h3" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <BarChart2 size={17} style={{ color: 'var(--gl-accent)' }} />Break-even analysis
                 </h4>
-                <p className="text-xs text-text-muted mt-0.5">Based on current revenue, expenses &amp; order data</p>
+                <p className="gl-muted">Based on current revenue, expenses &amp; order data</p>
               </div>
-              <span className={`px-4 py-2 rounded-xl text-xs font-black uppercase border ${achieved ? 'bg-green-500/20 border-green-500/40 text-green-400' : 'bg-yellow-500/20 border-yellow-500/40 text-yellow-400'}`}>
-                {achieved ? '✅ Break-Even Achieved' : `⚠ ${breakevenUnits - paidOrders.length} orders to break-even`}
+              <span className={`gl-badge ${achieved ? 'gl-badge--success' : 'gl-badge--warning'}`}>
+                {achieved ? '✓ Break-even achieved' : `⚠ ${breakevenUnits - paidOrders.length} orders to break-even`}
               </span>
             </div>
 
             {/* Progress bar */}
-            <div className="mb-5">
-              <div className="flex justify-between text-[10px] text-text-muted font-bold mb-1">
-                <span>Revenue Progress to Break-Even</span>
-                <span>{progressPct.toFixed(0)}%</span>
+            <div className="mb-5" style={{ marginTop: 16 }}>
+              <div className="flex justify-between" style={{ marginBottom: 6 }}>
+                <span className="gl-muted" style={{ fontSize: 10, fontWeight: 700 }}>Revenue progress to break-even</span>
+                <span className="gl-muted" style={{ fontSize: 10, fontWeight: 800, color: 'var(--gl-ink)' }}>{progressPct.toFixed(0)}%</span>
               </div>
-              <div className="h-3 bg-white/10 rounded-full overflow-hidden">
-                <div className={`h-full rounded-full transition-all duration-700 ${achieved ? 'bg-green-500' : 'bg-primary'}`}
-                  style={{ width: `${progressPct}%` }} />
+              <div style={{ height: 10, borderRadius: 999, overflow: 'hidden', background: 'var(--gl-surface-sunken)' }}>
+                <div style={{
+                  height: '100%', width: `${progressPct}%`, borderRadius: 999,
+                  background: achieved ? '#16a34a' : 'var(--gl-accent)', transition: 'width .5s ease',
+                }} />
               </div>
-              <div className="flex justify-between text-[10px] text-text-muted mt-1">
-                <span>${revenue.toFixed(0)} earned</span>
-                <span>Target: ${breakevenRevenue.toFixed(0)}</span>
+              <div className="flex justify-between" style={{ marginTop: 6 }}>
+                <span className="gl-muted" style={{ fontSize: 10 }}>₹{revenue.toFixed(0)} earned</span>
+                <span className="gl-muted" style={{ fontSize: 10 }}>Target ₹{breakevenRevenue.toFixed(0)}</span>
               </div>
             </div>
 
-            {/* SVG Line Chart */}
+            {/* SVG line chart */}
             <div className="relative" style={{ height: chartH + 30 }}>
               <svg viewBox={`0 0 100 ${chartH}`} preserveAspectRatio="none" className="w-full" style={{ height: chartH }}>
-                {/* Grid lines */}
+                {/* Grid lines — non-scaling-stroke keeps hairlines honest when the
+                    viewBox is stretched horizontally to the panel width. */}
                 {[0.25, 0.5, 0.75, 1].map(f => (
                   <line key={f} x1="0" y1={chartH * (1 - f)} x2="100" y2={chartH * (1 - f)}
-                    stroke="rgba(255,255,255,0.05)" strokeWidth="0.5" />
+                    stroke="rgba(15,23,42,0.08)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
                 ))}
                 {/* Revenue line (green) */}
                 <polyline
                   points={chartPoints.map((p, i) => `${(i / 10) * 100},${chartH - (p.revenueVal / maxVal) * chartH}`).join(' ')}
-                  fill="none" stroke="#22c55e" strokeWidth="1.5" strokeLinejoin="round" />
+                  fill="none" stroke="#16a34a" strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
                 {/* Cost line (red) */}
                 <polyline
                   points={chartPoints.map((p, i) => `${(i / 10) * 100},${chartH - (p.costVal / maxVal) * chartH}`).join(' ')}
-                  fill="none" stroke="#ef4444" strokeWidth="1.5" strokeLinejoin="round" strokeDasharray="3,2" />
+                  fill="none" stroke="#dc2626" strokeWidth="2" strokeLinejoin="round" strokeDasharray="6,4" vectorEffect="non-scaling-stroke" />
                 {/* Break-even vertical line */}
                 {breakevenUnits > 0 && (() => {
                   const beX = Math.min(100, (breakevenUnits / (chartPoints[10]?.units || 1)) * 100);
-                  return <line x1={beX} y1="0" x2={beX} y2={chartH} stroke="#e8890c" strokeWidth="1" strokeDasharray="2,2" />;
+                  return <line x1={beX} y1="0" x2={beX} y2={chartH} stroke="#e8890c" strokeWidth="1.5" strokeDasharray="6,4" vectorEffect="non-scaling-stroke" />;
                 })()}
               </svg>
               {/* Legend */}
-              <div className="flex items-center gap-4 mt-2 text-[10px] font-bold">
-                <div className="flex items-center gap-1.5"><div className="w-4 h-0.5 bg-green-500" />Revenue</div>
-                <div className="flex items-center gap-1.5"><div className="w-4 h-0.5 bg-red-500" style={{ borderTop: '1px dashed' }} />Total Cost</div>
-                <div className="flex items-center gap-1.5"><div className="w-0.5 h-3 bg-primary" />Break-Even</div>
+              <div className="flex items-center gap-4" style={{ marginTop: 8 }}>
+                {[
+                  { label: 'Revenue', color: '#16a34a', dashed: false },
+                  { label: 'Total cost', color: '#dc2626', dashed: true },
+                  { label: 'Break-even', color: 'var(--gl-accent)', dashed: false, vertical: true },
+                ].map(l => (
+                  <div key={l.label} className="flex items-center gap-1.5">
+                    <span style={l.vertical
+                      ? { width: 2, height: 12, background: l.color, display: 'inline-block' }
+                      : { width: 16, height: 2, background: l.color, display: 'inline-block', borderTop: l.dashed ? '2px dashed #dc2626' : undefined }} />
+                    <span className="gl-muted" style={{ fontSize: 10, fontWeight: 600 }}>{l.label}</span>
+                  </div>
+                ))}
               </div>
             </div>
 
             {/* KPI row */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 md:gap-3 mt-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3" style={{ marginTop: 16 }}>
               {[
-                { label: 'Fixed Costs', val: `$${fixedCosts.toFixed(0)}`, color: 'text-red-400' },
-                { label: 'Break-Even Orders', val: breakevenUnits, color: 'text-primary' },
-                { label: 'Break-Even Revenue', val: `$${breakevenRevenue.toFixed(0)}`, color: 'text-yellow-400' },
+                { label: 'Fixed costs', val: `₹${fixedCosts.toFixed(0)}`, color: 'var(--gl-error)' },
+                { label: 'Break-even orders', val: breakevenUnits, color: 'var(--gl-accent)' },
+                { label: 'Break-even revenue', val: `₹${breakevenRevenue.toFixed(0)}`, color: '#b45309' },
               ].map(({ label, val, color }) => (
-                <div key={label} className="bg-white/5 rounded-xl p-3 text-center border border-white/5">
-                  <p className={`text-xl font-black ${color}`}>{val}</p>
-                  <p className="text-[9px] text-text-muted uppercase tracking-widest mt-0.5">{label}</p>
+                <div key={label} style={{ background: 'var(--gl-surface-sunken)', borderRadius: 'var(--gl-r-sm)', padding: '10px 8px', textAlign: 'center' }}>
+                  <p style={{ fontSize: 18, fontWeight: 800, color }}>{val}</p>
+                  <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)', marginTop: 2 }}>{label}</p>
                 </div>
               ))}
             </div>
@@ -7354,37 +8410,41 @@ const FinanceCenter = ({ orders }) => {
         );
       })()}
 
-      {/* Revenue from Paid Orders */}
-      <div className="bg-secondary/40 rounded-3xl border border-white/10 overflow-hidden">
-        <div className="p-5 border-b border-white/10">
-          <h4 className="text-base font-bold text-white flex items-center gap-2"><TrendingUp size={16} className="text-green-400" />Revenue from Orders</h4>
-          <p className="text-xs text-text-muted mt-1">{paidOrders.length} paid orders · ${revenue.toFixed(0)} total</p>
+      {/* Revenue from paid orders */}
+      <div className="gl-panel" style={{ padding: 0 }}>
+        <div className="p-5" style={{ borderBottom: '1px solid var(--gl-line)' }}>
+          <h4 className="gl-h3" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <TrendingUp size={17} style={{ color: '#15803d' }} />Revenue from orders
+          </h4>
+          <p className="gl-muted">{paidOrders.length} paid orders · ₹{revenue.toFixed(0)} total</p>
         </div>
         {paidOrders.length > 0 ? (
-          <div className="overflow-x-auto rounded-2xl -mx-1 md:mx-0">
-            <table className="w-full text-sm min-w-[560px]">
+          <div className="gl-table-wrap" style={{ border: 0, borderRadius: 0 }}>
+            <table className="gl-table" style={{ minWidth: 560 }}>
               <thead>
-                <tr className="border-b border-white/10 bg-white/5">
-                  {['Order', 'Table', 'Items', 'Amount'].map(h => (
-                    <th key={h} className="text-left p-3 text-[10px] text-text-muted font-black uppercase tracking-widest">{h}</th>
-                  ))}
+                <tr>
+                  <th>Order</th>
+                  <th>Table</th>
+                  <th>Items</th>
+                  <th className="is-num">Amount</th>
                 </tr>
               </thead>
               <tbody>
                 {paidOrders.slice(0, 20).map(o => (
-                  <tr key={o._id || o.id} className="border-b border-white/5 hover:bg-white/5 transition-all">
-                    <td className="p-3 text-white font-bold text-xs">{o.order_number || `#${(o._id || o.id)?.slice(-5).toUpperCase()}`}</td>
-                    <td className="p-3 text-text-muted text-xs">Table {o.table_number || 'Takeaway'}</td>
-                    <td className="p-3 text-text-muted text-xs">{(o.items || []).length} items</td>
-                    <td className="p-3 text-green-400 font-black">${(o.total || 0).toFixed(0)}</td>
+                  <tr key={o._id || o.id}>
+                    <td style={{ fontWeight: 600 }}>{o.order_number || `#${(o._id || o.id)?.slice(-5).toUpperCase()}`}</td>
+                    <td style={{ color: 'var(--gl-ink-muted)' }}>{tableLabel(o)}</td>
+                    <td style={{ color: 'var(--gl-ink-muted)' }}>{(o.items || []).length} item{(o.items || []).length === 1 ? '' : 's'}</td>
+                    <td className="is-num" style={{ fontWeight: 800, color: '#15803d' }}>₹{(o.total || 0).toFixed(0)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         ) : (
-          <div className="py-8 text-center text-text-muted">
-            <p className="text-sm">No paid orders in this period</p>
+          <div className="gl-empty" style={{ border: 0 }}>
+            <p className="gl-empty__title">No paid orders in this period</p>
+            <p className="gl-muted" style={{ fontSize: 12, marginTop: 4 }}>Pick a wider period to see earlier revenue.</p>
           </div>
         )}
       </div>
@@ -7397,6 +8457,10 @@ const FinanceCenter = ({ orders }) => {
 //  RIDERS HUB — Owner/Manager manage delivery riders
 // ════════════════════════════════════════════════════════════════════════════
 const RidersPanel = ({ currentUserRole }) => {
+  // loadOrders lives on the orders context, not in this component — calling it
+  // bare threw a ReferenceError *after* a successful dispatch, so the order went
+  // out but the panel flashed an error and never refreshed.
+  const { loadOrders } = useOrders();
   const [riders,       setRiders]      = useState([]);
   const [deliveries,   setDeliveries]  = useState([]);
   const [loading,      setLoading]     = useState(true);
@@ -7570,9 +8634,12 @@ const RidersPanel = ({ currentUserRole }) => {
   const totalForRider = (riderId) =>
     deliveries.filter(d => String(d.driver_id?._id || d.driver_id) === String(riderId) && d.status === 'delivered').length;
 
+  // Presence dot colour per live delivery state
   const statusDot = {
-    assigned: 'bg-blue-400', picked_up: 'bg-orange-400', in_transit: 'bg-green-400',
+    assigned: '#3b82f6', picked_up: '#f97316', in_transit: '#16a34a',
   };
+  // Shared column-header type so the five roster columns stay in step
+  const riderTh = { fontSize: 10, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)' };
 
   const pendingDeliveries = deliveries.filter(d => d.status === 'pending' && d.order_id?.order_type === 'delivery');
   const pendingPickups    = deliveries.filter(d => d.status === 'pending' && ['pickup','takeaway'].includes(d.order_id?.order_type));
@@ -7584,22 +8651,24 @@ const RidersPanel = ({ currentUserRole }) => {
   return (
     <div className="space-y-8">
       {/* Header */}
-      <div className="flex items-center justify-between flex-wrap gap-4">
+      <div className="gl-section-head" style={{ marginBottom: 0 }}>
         <div>
-          <h2 className="text-2xl md:text-3xl font-black text-white flex items-center gap-3"><Truck size={28} className="text-primary" />Riders Hub</h2>
-          <p className="text-text-muted text-sm mt-1">
+          <span className="gl-eyebrow">Dispatch desk</span>
+          <h2 className="gl-h2" style={{ marginTop: 2, display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Truck size={26} style={{ color: 'var(--gl-accent)' }} />Riders Hub
+          </h2>
+          <p className="gl-muted">
             {['owner', 'manager'].includes(currentUserRole)
               ? 'Manage delivery riders, track live deliveries and performance'
               : 'Dispatch delivery orders to riders and track live deliveries'}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <button onClick={load} className="flex items-center gap-2 px-4 py-2 bg-white/5 border border-white/10 rounded-xl text-xs font-bold text-text-muted hover:text-white hover:bg-white/10 transition-all">
-            <RefreshCw size={13} /> Refresh
+        <div className="flex items-center gap-2 shrink-0">
+          <button onClick={load} className="gl-btn gl-btn-secondary">
+            <RefreshCw size={13} /> <span className="hidden sm:inline">Refresh</span>
           </button>
           {['owner', 'manager'].includes(currentUserRole) && (
-            <button onClick={() => setShowForm(s => !s)}
-              className="flex items-center gap-2 px-6 py-3 bg-primary text-white rounded-xl text-xs font-black uppercase tracking-widest hover:bg-primary-hover transition-all">
+            <button onClick={() => setShowForm(s => !s)} className="gl-btn gl-btn-primary">
               <Plus size={14} /> Add Rider
             </button>
           )}
@@ -7609,63 +8678,63 @@ const RidersPanel = ({ currentUserRole }) => {
       <AnimatePresence>{msg.text && <Flash msg={msg} />}</AnimatePresence>
 
       {/* KPI row */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2 md:gap-4">
         {[
-          { label: 'Total Riders',      value: riders.length,            color: 'text-primary',    bg: 'bg-primary/10',    icon: Truck    },
-          { label: 'Active Deliveries', value: activeDeliveries.length,  color: 'text-green-400',  bg: 'bg-green-500/10',  icon: Activity },
-          { label: 'Pending Delivery',  value: pendingDeliveries.length, color: 'text-yellow-400', bg: 'bg-yellow-500/10', icon: Package  },
+          { label: 'Total riders',      value: riders.length,            ink: 'var(--gl-accent-hover)', bg: 'var(--gl-accent-soft)',  icon: Truck    },
+          { label: 'Active deliveries', value: activeDeliveries.length,  ink: '#15803d',               bg: 'var(--gl-success-soft)', icon: Activity },
+          { label: 'Pending delivery',  value: pendingDeliveries.length, ink: '#b45309',               bg: 'var(--gl-warning-soft)', icon: Package  },
           ['owner', 'manager'].includes(currentUserRole)
-            ? { label: 'Total Paid Out',      value: `$${totalEarnings}`,     color: 'text-blue-400', bg: 'bg-blue-500/10',   icon: DollarSign }
-            : { label: 'Ready to Dispatch',   value: awaitingDispatch.length, color: 'text-blue-400', bg: 'bg-blue-500/10',   icon: Truck },
-        ].map(({ label, value, color, bg, icon: Icon }) => (
-          <div key={label} className="bg-secondary/40 rounded-2xl border border-white/5 p-5 flex items-center gap-4">
-            <div className={`w-10 h-10 rounded-xl ${bg} flex items-center justify-center shrink-0`}><Icon size={18} className={color} /></div>
-            <div>
-              <p className="text-[10px] text-text-muted uppercase font-bold tracking-widest">{label}</p>
-              <p className={`text-2xl font-black ${color}`}>{value}</p>
-            </div>
+            ? { label: 'Total paid out',    value: `₹${totalEarnings}`,          ink: '#1d4ed8', bg: 'var(--gl-info-soft)', icon: DollarSign }
+            : { label: 'Ready to dispatch', value: awaitingDispatch.length, ink: '#1d4ed8', bg: 'var(--gl-info-soft)', icon: Truck },
+        ].map(({ label, value, ink, bg, icon: Icon }) => (
+          <div key={label} className="gl-card" style={{ background: bg, textAlign: 'center' }}>
+            <Icon size={14} style={{ color: ink, margin: '0 auto 6px' }} />
+            <p style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-.02em', color: ink }}>{value}</p>
+            <p style={{ fontSize: 10, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-muted)', marginTop: 2 }}>{label}</p>
           </div>
         ))}
       </div>
 
       {/* Delivery orders awaiting dispatch — rider assigned but waiter hasn't dispatched yet */}
       {awaitingDispatch.length > 0 && (
-        <div className="bg-blue-500/5 border border-blue-500/20 rounded-2xl p-5">
-          <h4 className="text-sm font-black text-blue-400 uppercase tracking-widest mb-4 flex items-center gap-2">
-            <Truck size={14} /> {awaitingDispatch.length} Delivery Order{awaitingDispatch.length !== 1 ? 's' : ''} Ready to Dispatch
-          </h4>
+        <div className="gl-panel" style={{ background: 'var(--gl-info-soft)', borderColor: 'rgba(37,99,235,.24)' }}>
+          <div className="gl-panel-head">
+            <h3 className="gl-h3" style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#1e40af' }}>
+              <Truck size={15} />{awaitingDispatch.length} delivery order{awaitingDispatch.length !== 1 ? 's' : ''} ready to dispatch
+            </h3>
+            <span className="gl-badge gl-badge--info">Awaiting dispatch</span>
+          </div>
           <div className="space-y-2">
             {awaitingDispatch.map(d => {
               const pm = d.order_id?.payment_method;
               const isPrepaid = pm && pm !== 'cash';
               return (
-              <div key={d._id} className="flex items-center justify-between bg-white/5 rounded-xl px-4 py-3 gap-4 flex-wrap">
+              <div key={d._id} className="flex items-center justify-between gap-4 flex-wrap" style={{
+                background: 'var(--gl-surface)', border: '1px solid var(--gl-line)',
+                borderRadius: 'var(--gl-r-md)', padding: '12px 16px',
+              }}>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 mb-0.5 flex-wrap">
-                    <p className="text-sm font-bold text-white">Order #{d.order_id?.order_number || '—'}</p>
-                    <span className="text-[8px] px-1.5 py-0.5 bg-blue-500/20 text-blue-400 border border-blue-500/20 rounded-full font-black uppercase">🚗 Delivery</span>
+                    <p style={{ fontSize: 13, fontWeight: 800, color: 'var(--gl-ink-strong)' }}>Order #{d.order_id?.order_number || '—'}</p>
+                    <span className="gl-badge gl-badge--info">🚗 Delivery</span>
                     {/* Payment status badge */}
                     {pm && (
-                      <span className={`text-[9px] px-2 py-0.5 rounded-full font-black uppercase border ${
-                        isPrepaid
-                          ? 'bg-green-500/20 text-green-400 border-green-500/30'
-                          : 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30'
-                      }`}>
-                        {isPrepaid ? '✅ Prepaid' : '💵 Cash on Delivery'}
+                      <span className={`gl-badge ${isPrepaid ? 'gl-badge--success' : 'gl-badge--warning'}`}>
+                        {isPrepaid ? '✅ Prepaid' : '💵 Cash on delivery'}
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-text-muted truncate">{d.delivery_address || d.order_id?.delivery_address}</p>
-                  <p className="text-[10px] text-blue-400">Rider: {d.driver_id?.name || '—'} · Waiting for dispatch</p>
+                  <p className="gl-muted truncate" style={{ fontSize: 11 }}>{d.delivery_address || d.order_id?.delivery_address}</p>
+                  <p style={{ fontSize: 10, fontWeight: 700, color: '#1d4ed8' }}>Rider: {d.driver_id?.name || '—'} · Waiting for dispatch</p>
                   {!isPrepaid && pm === 'cash' && (
-                    <p className="text-[10px] text-yellow-400 font-bold mt-0.5">⚠ Rider must collect ${(d.order_id?.total || 0).toFixed(2)} cash on delivery</p>
+                    <p style={{ fontSize: 10, fontWeight: 800, color: '#b45309', marginTop: 2 }}>⚠ Rider must collect ₹{(d.order_id?.total || 0).toFixed(2)} cash on delivery</p>
                   )}
                 </div>
                 <button onClick={async () => {
                   try { await deliveryAPI.dispatch(d._id); flash('Order dispatched! Rider can now pickup.'); load(); await loadOrders(); }
                   catch (err) { flash(err.message || 'Failed to dispatch', 'error'); }
-                }} className="px-4 py-2 bg-blue-500 text-white text-[10px] font-black rounded-xl hover:bg-blue-600 transition-all flex items-center gap-1.5">
-                  <Truck size={12} /> Dispatch Order
+                }} className="gl-btn gl-btn-sm" style={{ background: '#2563eb', borderColor: '#2563eb', color: '#fff' }}>
+                  <Truck size={12} /> Dispatch order
                 </button>
               </div>
               );
@@ -7676,23 +8745,29 @@ const RidersPanel = ({ currentUserRole }) => {
 
       {/* Pending delivery orders — waiting for a rider to accept */}
       {pendingDeliveries.length > 0 && (
-        <div className="bg-yellow-500/5 border border-yellow-500/20 rounded-2xl p-5">
-          <h4 className="text-sm font-black text-yellow-400 uppercase tracking-widest mb-4 flex items-center gap-2">
-            <AlertTriangle size={14} /> {pendingDeliveries.length} Delivery Order{pendingDeliveries.length !== 1 ? 's' : ''} Waiting for a Rider
-          </h4>
+        <div className="gl-panel" style={{ background: 'var(--gl-warning-soft)', borderColor: 'rgba(217,119,6,.24)' }}>
+          <div className="gl-panel-head">
+            <h3 className="gl-h3" style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#b45309' }}>
+              <AlertTriangle size={15} />{pendingDeliveries.length} delivery order{pendingDeliveries.length !== 1 ? 's' : ''} waiting for a rider
+            </h3>
+            <span className="gl-badge gl-badge--warning">Unassigned</span>
+          </div>
           <div className="space-y-2">
             {pendingDeliveries.slice(0, 5).map(d => (
-              <div key={d._id} className="flex items-center justify-between bg-white/5 rounded-xl px-4 py-3 gap-4 flex-wrap">
+              <div key={d._id} className="flex items-center justify-between gap-4 flex-wrap" style={{
+                background: 'var(--gl-surface)', border: '1px solid var(--gl-line)',
+                borderRadius: 'var(--gl-r-md)', padding: '12px 16px',
+              }}>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 mb-0.5">
-                    <p className="text-sm font-bold text-white">{d.order_id?.order_number || '—'}</p>
-                    <span className="text-[8px] px-1.5 py-0.5 bg-yellow-500/20 text-yellow-400 border border-yellow-500/20 rounded-full font-black uppercase">🚗 Delivery</span>
+                    <p style={{ fontSize: 13, fontWeight: 800, color: 'var(--gl-ink-strong)' }}>{d.order_id?.order_number || '—'}</p>
+                    <span className="gl-badge gl-badge--info">🚗 Delivery</span>
                   </div>
-                  <p className="text-xs text-text-muted truncate">{d.delivery_address || d.order_id?.delivery_address}</p>
+                  <p className="gl-muted truncate" style={{ fontSize: 11 }}>{d.delivery_address || d.order_id?.delivery_address}</p>
                 </div>
                 <div className="flex items-center gap-3 shrink-0">
-                  <span className="text-xs text-text-muted">{d.customer_name}</span>
-                  <span className="text-[10px] font-black px-2 py-1 rounded-full bg-yellow-500/20 text-yellow-400 border border-yellow-500/20 uppercase">Waiting for Rider</span>
+                  <span className="gl-muted" style={{ fontSize: 11 }}>{d.customer_name}</span>
+                  <span className="gl-badge gl-badge--warning">Waiting for rider</span>
                 </div>
               </div>
             ))}
@@ -7702,23 +8777,27 @@ const RidersPanel = ({ currentUserRole }) => {
 
       {/* Pickup orders — no rider needed, customer collects */}
       {pendingPickups.length > 0 && (
-        <div className="bg-emerald-500/5 border border-emerald-500/20 rounded-2xl p-5">
-          <h4 className="text-sm font-black text-emerald-400 uppercase tracking-widest mb-4 flex items-center gap-2">
-            <Package size={14} /> {pendingPickups.length} Pickup Order{pendingPickups.length !== 1 ? 's' : ''} — Customer Collecting
-          </h4>
+        <div className="gl-panel" style={{ background: 'var(--gl-success-soft)', borderColor: 'rgba(22,163,74,.24)' }}>
+          <div className="gl-panel-head">
+            <h3 className="gl-h3" style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#15803d' }}>
+              <Package size={15} />{pendingPickups.length} pickup order{pendingPickups.length !== 1 ? 's' : ''} — customer collecting
+            </h3>
+            <span className="gl-badge gl-badge--success">No rider needed</span>
+          </div>
           <div className="space-y-2">
             {pendingPickups.slice(0, 5).map(d => (
-              <div key={d._id} className="flex items-center justify-between bg-white/5 rounded-xl px-4 py-3 gap-4 flex-wrap">
+              <div key={d._id} className="flex items-center justify-between gap-4 flex-wrap" style={{
+                background: 'var(--gl-surface)', border: '1px solid var(--gl-line)',
+                borderRadius: 'var(--gl-r-md)', padding: '12px 16px',
+              }}>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 mb-0.5">
-                    <p className="text-sm font-bold text-white">{d.order_id?.order_number || '—'}</p>
-                    <span className="text-[8px] px-1.5 py-0.5 bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 rounded-full font-black uppercase">📦 Pickup</span>
+                    <p style={{ fontSize: 13, fontWeight: 800, color: 'var(--gl-ink-strong)' }}>{d.order_id?.order_number || '—'}</p>
+                    <span className="gl-badge gl-badge--success">📦 Pickup</span>
                   </div>
-                  <p className="text-xs text-text-muted">{d.customer_name || 'Walk-in'}</p>
+                  <p className="gl-muted" style={{ fontSize: 11 }}>{d.customer_name || 'Walk-in'}</p>
                 </div>
-                <span className="text-[10px] font-black px-2 py-1 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 uppercase shrink-0">
-                  No Rider Needed
-                </span>
+                <span className="gl-badge gl-badge--neutral shrink-0">Counter collection</span>
               </div>
             ))}
           </div>
@@ -7730,33 +8809,43 @@ const RidersPanel = ({ currentUserRole }) => {
         <AnimatePresence>
           {showForm && (
             <motion.div initial={{ opacity: 0, y: -16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -16 }}
-              className="bg-secondary/40 rounded-3xl border border-primary/30 p-4 md:p-8">
-              <h3 className="text-lg font-bold mb-6 text-white flex items-center gap-2"><Truck size={18} className="text-primary" />Create Rider Account</h3>
+              className="gl-panel" style={{ borderColor: 'var(--gl-accent-line)' }}>
+              <div className="gl-panel-head">
+                <div>
+                  <span className="gl-eyebrow">New rider</span>
+                  <h3 className="gl-h3" style={{ marginTop: 2, display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <Truck size={17} style={{ color: 'var(--gl-accent)' }} />Create rider account
+                  </h3>
+                </div>
+                <button onClick={() => setShowForm(false)} aria-label="Close form" className="shrink-0"
+                  style={{ width: 32, height: 32, display: 'grid', placeItems: 'center', borderRadius: 10, background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)', color: 'var(--gl-ink-muted)' }}>
+                  <X size={16} />
+                </button>
+              </div>
               <form onSubmit={handleCreate} className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
                 {[
-                  { label: 'Full Name',    field: 'name',     type: 'text',     req: true },
-                  { label: 'Email',        field: 'email',    type: 'email',    req: true },
-                  { label: 'Phone',        field: 'phone',    type: 'tel',      req: false },
-                  { label: 'Password',     field: 'password', type: 'password', req: true },
-                ].map(({ label, field, type, req }) => (
+                  { label: 'Full name', field: 'name',     type: 'text',     req: true,  ac: 'name' },
+                  { label: 'Email',     field: 'email',    type: 'email',    req: true,  ac: 'email' },
+                  { label: 'Phone',     field: 'phone',    type: 'tel',      req: false, ac: 'tel' },
+                  { label: 'Password',  field: 'password', type: 'password', req: true,  ac: 'new-password' },
+                ].map(({ label, field, type, req, ac }) => (
                   <div key={field}>
-                    <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">{label}{req && ' *'}</label>
-                    <input type={type} required={req} value={form[field]} onChange={sf(field)}
-                      className="w-full bg-bg-main border border-white/20 p-3 rounded-xl focus:border-primary outline-none text-white text-sm" style={{ colorScheme: "dark" }} />
+                    <label className="gl-label" htmlFor={`rider-${field}`}>{label}{req && ' *'}</label>
+                    <input id={`rider-${field}`} type={type} required={req} value={form[field]} onChange={sf(field)}
+                      autoComplete={ac} className="gl-input" />
                   </div>
                 ))}
                 <div>
-                  <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Vehicle Type</label>
-                  <select value={form.vehicle_type} onChange={sf('vehicle_type')}
-                    className="w-full bg-bg-main border border-white/10 p-3 rounded-xl focus:border-primary outline-none text-white text-sm">
+                  <label className="gl-label" htmlFor="rider-vehicle_type">Vehicle type</label>
+                  <select id="rider-vehicle_type" value={form.vehicle_type} onChange={sf('vehicle_type')} className="gl-select">
                     {['bike','bicycle','scooter','car'].map(v => (
                       <option key={v} value={v}>{v.charAt(0).toUpperCase() + v.slice(1)}</option>
                     ))}
                   </select>
                 </div>
                 <div className="md:col-span-2 flex gap-3">
-                  <button type="submit" className="px-8 py-3 bg-primary text-white rounded-xl text-xs font-black uppercase tracking-widest hover:bg-primary-hover">Create Account</button>
-                  <button type="button" onClick={() => setShowForm(false)} className="px-8 py-3 border border-white/20 rounded-xl text-xs font-black uppercase tracking-widest hover:bg-white/5">Cancel</button>
+                  <button type="submit" className="gl-btn gl-btn-primary">Create account</button>
+                  <button type="button" onClick={() => setShowForm(false)} className="gl-btn gl-btn-secondary">Cancel</button>
                 </div>
               </form>
             </motion.div>
@@ -7765,126 +8854,152 @@ const RidersPanel = ({ currentUserRole }) => {
       )}
 
       {/* Live Tracking Map */}
-      <div className="bg-secondary/40 rounded-3xl border border-white/10 overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-white/10">
+      <div className="gl-panel" style={{ padding: 0, overflow: 'hidden' }}>
+        <div className="flex items-center justify-between px-6 py-4 flex-wrap gap-3" style={{ borderBottom: '1px solid var(--gl-line)' }}>
           <div className="flex items-center gap-3">
-            <MapPin size={18} className="text-primary" />
+            <MapPin size={18} style={{ color: 'var(--gl-accent)' }} />
             <div>
-              <h3 className="text-sm font-black text-white uppercase tracking-widest">Live Rider Tracking</h3>
-              <p className="text-[10px] text-text-muted mt-0.5">{liveDeliveries.length} active delivery{liveDeliveries.length !== 1 ? 'ies' : ''} · refreshes every 10s</p>
+              <h3 className="gl-h3" style={{ fontSize: 13, letterSpacing: '.06em', textTransform: 'uppercase' }}>Live rider tracking</h3>
+              <p className="gl-muted" style={{ fontSize: 10, marginTop: 2 }}>
+                {liveDeliveries.length} active deliver{liveDeliveries.length === 1 ? 'y' : 'ies'} · refreshes every 10s
+              </p>
             </div>
           </div>
           <div className="flex items-center gap-3">
-            {liveDeliveries.length > 0 && <div className="flex items-center gap-1.5"><span className="w-2 h-2 bg-green-400 rounded-full animate-pulse" /><span className="text-[10px] text-green-400 font-bold">LIVE</span></div>}
-            <button onClick={() => setShowMap(m => !m)} className="text-[10px] font-black text-text-muted hover:text-white px-3 py-1.5 bg-white/5 rounded-lg uppercase tracking-widest transition-all">
-              {showMap ? 'Hide' : 'Show'} Map
+            {liveDeliveries.length > 0 && (
+              <span className="gl-badge gl-badge--success" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <span className="w-2 h-2 rounded-full animate-pulse" style={{ background: 'var(--gl-success)' }} />LIVE
+              </span>
+            )}
+            <button onClick={() => setShowMap(m => !m)} className="gl-btn gl-btn-secondary gl-btn-sm" aria-expanded={showMap}>
+              {showMap ? 'Hide' : 'Show'} map
             </button>
           </div>
         </div>
         {showMap && (
           <div className="relative">
-            <div ref={mapRef} style={{ height: 380, width: '100%', background: '#111' }} />
+            <div ref={mapRef} style={{ height: 380, width: '100%', background: 'var(--gl-surface-sunken)' }} />
             {liveDeliveries.length === 0 && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/60 pointer-events-none">
-                <Truck size={36} className="text-white/20 mb-2" />
-                <p className="text-white/30 text-sm font-bold">No active deliveries to track</p>
-                <p className="text-white/20 text-xs mt-1">Map will populate when riders are on the road</p>
+              <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none"
+                style={{ background: 'rgba(248,250,252,.86)', backdropFilter: 'blur(2px)' }}>
+                <Truck size={36} style={{ color: 'var(--gl-ink-faint)', marginBottom: 8 }} />
+                <p style={{ fontSize: 13, fontWeight: 700, color: 'var(--gl-ink-muted)' }}>No active deliveries to track</p>
+                <p className="gl-muted" style={{ fontSize: 11, marginTop: 4 }}>Map will populate when riders are on the road</p>
               </div>
             )}
           </div>
         )}
         {/* Active delivery legend */}
         {liveDeliveries.length > 0 && (
-          <div className="px-6 py-3 border-t border-white/5 flex flex-wrap gap-3">
+          <div className="px-6 py-3 flex flex-wrap gap-2" style={{ borderTop: '1px solid var(--gl-line)' }}>
             {liveDeliveries.map(d => (
-              <div key={d._id} className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-[10px] font-bold ${
-                d.status === 'in_transit' ? 'bg-green-500/10 border-green-500/20 text-green-400' :
-                d.status === 'picked_up'  ? 'bg-orange-500/10 border-orange-500/20 text-orange-400' :
-                'bg-blue-500/10 border-blue-500/20 text-blue-400'
-              }`}>
+              <span key={d._id}
+                className={`gl-badge ${d.status === 'in_transit' ? 'gl-badge--success' : d.status === 'picked_up' ? 'gl-badge--warning' : 'gl-badge--info'}`}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <span>{d.status === 'in_transit' ? '🛵' : d.status === 'picked_up' ? '📦' : '✅'}</span>
                 <span>{d.driver_id?.name || 'Rider'}</span>
-                <span className="text-text-muted">→ #{d.order_id?.order_number || '—'}</span>
-              </div>
+                <span style={{ opacity: .75 }}>→ #{d.order_id?.order_number || '—'}</span>
+              </span>
             ))}
           </div>
         )}
       </div>
 
       {/* Riders table */}
-      {loading ? <div className="flex justify-center py-16"><Loader size={24} className="animate-spin text-primary" /></div> : (
-        <div className="bg-secondary/40 rounded-3xl border border-white/5 overflow-hidden">
+      {loading ? (
+        <div className="flex justify-center py-20">
+          <Loader size={28} className="animate-spin" style={{ color: 'var(--gl-accent)' }} />
+        </div>
+      ) : (
+        <div style={{ background: 'var(--gl-surface)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-lg)', overflow: 'hidden' }}>
+          {/* Column headers — hidden on mobile, shown md+ */}
+          <div className="hidden md:flex items-center px-6 py-3"
+            style={{ background: 'var(--gl-surface-sunken)', borderBottom: '1px solid var(--gl-line)' }}>
+            <div className="flex-1 min-w-0" style={riderTh}>Rider</div>
+            <div className="w-[14%]" style={riderTh}>Vehicle</div>
+            <div className="w-[18%]" style={riderTh}>Status</div>
+            <div className="w-[12%] text-center" style={riderTh}>Deliveries</div>
+            <div className="w-[104px] text-right pr-1" style={riderTh}>Actions</div>
+          </div>
           {riders.length === 0 ? (
-            <div className="py-20 text-center text-text-muted">
-              <Truck size={40} className="mx-auto mb-3 opacity-20" />
-              <p className="font-bold text-sm uppercase tracking-widest">No riders yet</p>
-              <p className="text-xs mt-2">Add a rider account to get started</p>
+            <div className="gl-empty" style={{ border: 'none', borderRadius: 0, background: 'transparent' }}>
+              <Truck size={40} style={{ opacity: 0.25 }} />
+              <p className="gl-empty__title">No riders yet</p>
+              <p className="gl-muted" style={{ fontSize: 12 }}>Add a rider account to get started.</p>
             </div>
           ) : (
-            <div className="divide-y divide-white/5">
+            <div className="divide-y divide-slate-100">
               {riders.map(r => {
                 const live    = activeDelivery(r._id);
                 const count   = totalForRider(r._id);
                 const statusCfg = live ? statusDot[live.status] : null;
+                const liveBadge = live ? (live.status === 'in_transit' ? 'gl-badge--success' : live.status === 'picked_up' ? 'gl-badge--warning' : 'gl-badge--info') : '';
+                const liveLabel = live ? (live.status === 'in_transit' ? 'On route' : live.status === 'picked_up' ? 'Picked up' : 'Assigned') : '';
                 return (
-                  <div key={r._id} className="flex items-center px-4 md:px-6 py-4 md:py-5 hover:bg-white/3 group gap-4">
+                  <div key={r._id} className="flex flex-col md:flex-row md:items-center px-4 md:px-6 py-4 md:py-5 hover:bg-slate-50 group gap-3 md:gap-4 transition-colors">
                     {/* Avatar + name */}
                     <button onClick={() => openRiderDrawer(r)} className="flex items-center gap-4 flex-1 min-w-0 text-left">
                       <div className="relative shrink-0">
-                        <div className="w-11 h-11 rounded-full overflow-hidden border border-primary/30">
+                        <div className="w-11 h-11 rounded-full overflow-hidden"
+                          style={{ border: '1px solid var(--gl-accent-line)', background: 'var(--gl-surface-sunken)' }}>
                           <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${r.name}`} alt="" />
                         </div>
                         {live && (
-                          <div className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-secondary ${statusCfg || 'bg-gray-400'} animate-pulse`} />
+                          <div className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full animate-pulse"
+                            style={{ background: statusCfg || 'var(--gl-line-strong)', border: '2px solid var(--gl-surface)' }} />
                         )}
                       </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-white group-hover:text-primary transition-colors truncate">{r.name}</p>
-                        <p className="text-[10px] text-text-muted truncate">{r.email}</p>
-                        {r.phone && <p className="text-[10px] text-text-muted">{r.phone}</p>}
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-bold text-slate-900 group-hover:text-orange-600 transition-colors truncate">{r.name}</p>
+                        <p className="gl-muted truncate" style={{ fontSize: 10 }}>{r.email}</p>
+                        {r.phone && <p className="gl-muted" style={{ fontSize: 10 }}>📞 {r.phone}</p>}
+                        {/* Mobile-only inline badges */}
+                        <div className="flex items-center gap-2 mt-1.5 md:hidden flex-wrap">
+                          <span className="gl-badge gl-badge--neutral capitalize">{r.vehicle_type || 'bike'}</span>
+                          {live
+                            ? <span className={`gl-badge ${liveBadge}`}>{liveLabel}</span>
+                            : <span className={`gl-badge ${r.is_active ? 'gl-badge--neutral' : 'gl-badge--error'}`}>{r.is_active ? 'Idle' : 'Disabled'}</span>}
+                          <span className="gl-muted" style={{ fontSize: 9, fontWeight: 700 }}>{count} delivered</span>
+                        </div>
                       </div>
                     </button>
 
                     {/* Vehicle */}
                     <div className="hidden md:block w-[14%]">
-                      <span className="text-[10px] font-bold text-text-muted capitalize bg-white/5 px-2 py-1 rounded-lg">
-                        {r.vehicle_type || 'bike'}
-                      </span>
+                      <span className="gl-badge gl-badge--neutral capitalize">{r.vehicle_type || 'bike'}</span>
                     </div>
 
                     {/* Status */}
-                    <div className="w-[18%]">
-                      {live ? (
-                        <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full uppercase border ${live.status === 'in_transit' ? 'bg-green-500/10 text-green-400 border-green-500/20' : live.status === 'picked_up' ? 'bg-orange-500/10 text-orange-400 border-orange-500/20' : 'bg-blue-500/10 text-blue-400 border-blue-500/20'}`}>
-                          {live.status === 'in_transit' ? 'On Route' : live.status === 'picked_up' ? 'Picked Up' : 'Assigned'}
-                        </span>
-                      ) : (
-                        <span className={`text-[9px] font-bold px-2.5 py-1 rounded-full uppercase border ${r.is_active ? 'bg-white/5 text-text-muted border-white/10' : 'bg-red-500/10 text-red-400 border-red-500/20'}`}>
-                          {r.is_active ? 'Idle' : 'Disabled'}
-                        </span>
-                      )}
+                    <div className="hidden md:block w-[18%]">
+                      {live
+                        ? <span className={`gl-badge ${liveBadge}`}>{liveLabel}</span>
+                        : <span className={`gl-badge ${r.is_active ? 'gl-badge--neutral' : 'gl-badge--error'}`}>{r.is_active ? 'Idle' : 'Disabled'}</span>}
                     </div>
 
                     {/* Total deliveries */}
-                    <div className="w-[12%] text-center hidden md:block">
-                      <p className="text-sm font-black text-white">{count}</p>
-                      <p className="text-[9px] text-text-muted">deliveries</p>
+                    <div className="hidden md:block w-[12%] text-center">
+                      <p style={{ fontSize: 14, fontWeight: 800, color: 'var(--gl-ink-strong)' }}>{count}</p>
+                      <p style={{ fontSize: 9, color: 'var(--gl-ink-faint)' }}>deliveries</p>
                     </div>
 
                     {/* Actions — view always visible; edit/delete only for owner & manager */}
                     <div className="flex items-center gap-1 md:gap-2 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-all">
                       <button onClick={() => openRiderDrawer(r)}
-                        className="p-2 bg-primary/10 text-primary rounded-lg hover:bg-primary hover:text-white transition-all" title="View profile">
+                        className="p-2 flex items-center justify-center rounded-lg border bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-600 hover:text-white transition-all"
+                        title="View profile" aria-label={`View ${r.name}'s rider profile`}>
                         <Eye size={13} />
                       </button>
                       {['owner', 'manager'].includes(currentUserRole) && (
                         <button onClick={() => handleToggle(r)}
-                          className={`p-2 rounded-lg transition-all ${r.is_active ? 'bg-yellow-500/10 text-yellow-400 hover:bg-yellow-500 hover:text-white' : 'bg-green-500/10 text-green-400 hover:bg-green-500 hover:text-white'}`}>
+                          className={`p-2 flex items-center justify-center rounded-lg border transition-all ${r.is_active ? 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-500 hover:text-white' : 'bg-green-50 text-green-700 border-green-200 hover:bg-green-600 hover:text-white'}`}
+                          title={r.is_active ? 'Disable' : 'Enable'} aria-label={r.is_active ? `Disable ${r.name}` : `Enable ${r.name}`}>
                           {r.is_active ? <ToggleLeft size={13} /> : <ToggleRight size={13} />}
                         </button>
                       )}
                       {['owner', 'manager'].includes(currentUserRole) && (
-                        <button onClick={() => setDelConfirm(r)} className="p-2 bg-red-500/10 text-red-400 rounded-lg hover:bg-red-500 hover:text-white transition-all">
+                        <button onClick={() => setDelConfirm(r)}
+                          className="p-2 flex items-center justify-center rounded-lg border bg-red-50 text-red-600 border-red-200 hover:bg-red-600 hover:text-white transition-all"
+                          title="Delete" aria-label={`Remove ${r.name}`}>
                           <Trash2 size={13} />
                         </button>
                       )}
@@ -7898,93 +9013,120 @@ const RidersPanel = ({ currentUserRole }) => {
       )}
 
       {/* Delete confirm */}
+      {/* Portalled: the dashboard wrapper animates transform, which would
+          otherwise become the containing block for this fixed overlay. */}
+      {createPortal(
       <AnimatePresence>
         {delConfirm && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-6">
-            <motion.div initial={{ scale: 0.9 }} animate={{ scale: 1 }} exit={{ scale: 0.9 }}
-              className="bg-secondary rounded-3xl border border-white/10 p-6 md:p-10 max-w-md w-full mx-4 sm:mx-auto text-center space-y-6">
-              <Truck size={32} className="text-red-400 mx-auto" />
-              <div>
-                <h3 className="text-2xl font-bold mb-2 text-white">Remove Rider?</h3>
-                <p className="text-text-muted text-sm">This permanently removes <span className="text-white font-bold">{delConfirm.name}</span>.</p>
+            className="gl-modal-backdrop">
+            <motion.div initial={{ scale: 0.92 }} animate={{ scale: 1 }} exit={{ scale: 0.92 }}
+              className="gl-modal" style={{ maxWidth: 400, textAlign: 'center' }}>
+              <div style={{
+                width: 56, height: 56, margin: '0 auto 16px', borderRadius: '50%',
+                background: 'var(--gl-error-soft)', border: '1px solid rgba(220,38,38,.22)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--gl-error)',
+              }}>
+                <Truck size={24} />
               </div>
-              <div className="flex gap-4">
-                <button onClick={() => setDelConfirm(null)} className="flex-1 py-3 border border-white/20 rounded-xl text-xs font-black uppercase tracking-widest hover:bg-white/5">Cancel</button>
-                <button onClick={() => handleDelete(delConfirm._id)} className="flex-1 py-3 bg-red-500 hover:bg-red-600 text-white rounded-xl text-xs font-black uppercase tracking-widest">Remove</button>
+              <h3 className="gl-h3">Remove rider?</h3>
+              <p className="gl-muted" style={{ fontSize: 13, marginTop: 6 }}>
+                This permanently removes <strong style={{ color: 'var(--gl-ink-strong)' }}>{delConfirm.name}</strong>.
+              </p>
+              <div className="flex gap-3" style={{ marginTop: 20 }}>
+                <button onClick={() => setDelConfirm(null)} className="gl-btn gl-btn-secondary gl-btn-block">Cancel</button>
+                <button onClick={() => handleDelete(delConfirm._id)} className="gl-btn gl-btn-danger gl-btn-block">Remove</button>
               </div>
             </motion.div>
           </motion.div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>,
+      document.body)}
 
       {/* Rider detail drawer */}
+      {createPortal(
       <AnimatePresence>
         {activeRider && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-end"
+            className="gl-modal-backdrop"
+            style={{ alignItems: 'stretch', justifyContent: 'flex-end', padding: 0 }}
             onClick={e => { if (e.target === e.currentTarget) setActiveRider(null); }}>
             <motion.div initial={{ x: 420 }} animate={{ x: 0 }} exit={{ x: 420 }} transition={{ type: 'spring', damping: 26 }}
-              className="w-full max-w-md h-full bg-[#141414] border-l border-white/10 flex flex-col overflow-hidden">
+              className="w-full max-w-md h-full flex flex-col overflow-hidden"
+              style={{ background: 'var(--gl-surface)', borderLeft: '1px solid var(--gl-line)', boxShadow: 'var(--gl-shadow-3)' }}>
               {/* Header */}
-              <div className="p-6 border-b border-white/10 flex items-center gap-4">
-                <div className="w-16 h-16 rounded-2xl overflow-hidden border-2 border-primary/30 shrink-0">
+              <div className="flex items-center gap-4 px-6 py-5" style={{ borderBottom: '1px solid var(--gl-line)' }}>
+                <div className="w-16 h-16 rounded-2xl overflow-hidden shrink-0"
+                  style={{ border: '1px solid var(--gl-accent-line)', background: 'var(--gl-surface-sunken)' }}>
                   <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${activeRider.name}`} alt="" className="w-full h-full" />
                 </div>
                 <div className="flex-1 min-w-0">
-                  <h3 className="text-xl font-black text-white">{activeRider.name}</h3>
-                  <p className="text-xs text-text-muted mt-0.5">{activeRider.email}</p>
-                  <div className="flex items-center gap-2 mt-2">
-                    <span className="text-[10px] font-bold px-2 py-1 rounded-full bg-primary/10 text-primary border border-primary/20 uppercase">Rider</span>
-                    <span className="text-[10px] font-bold px-2 py-1 rounded-full bg-white/5 text-text-muted border border-white/10 capitalize">{activeRider.vehicle_type || 'bike'}</span>
-                    <span className={`text-[10px] font-bold px-2 py-1 rounded-full uppercase border ${activeRider.is_active ? 'bg-green-500/10 text-green-400 border-green-500/20' : 'bg-red-500/10 text-red-400 border-red-500/20'}`}>
+                  <h3 className="gl-h3 truncate" style={{ fontSize: 19 }}>{activeRider.name}</h3>
+                  <p className="gl-muted truncate" style={{ fontSize: 11, marginTop: 2 }}>{activeRider.email}</p>
+                  <div className="flex items-center gap-2 mt-2 flex-wrap">
+                    <span className="gl-badge gl-badge--accent">Rider</span>
+                    <span className="gl-badge gl-badge--neutral capitalize">{activeRider.vehicle_type || 'bike'}</span>
+                    <span className={`gl-badge ${activeRider.is_active ? 'gl-badge--success' : 'gl-badge--error'}`}>
                       {activeRider.is_active ? 'Active' : 'Disabled'}
                     </span>
                   </div>
                 </div>
-                <button onClick={() => setActiveRider(null)} className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-white hover:bg-white/20 shrink-0">
-                  <X size={14} />
+                <button onClick={() => setActiveRider(null)} aria-label="Close rider profile" className="shrink-0"
+                  style={{ width: 32, height: 32, display: 'grid', placeItems: 'center', borderRadius: 10, background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)', color: 'var(--gl-ink-muted)' }}>
+                  <X size={16} />
                 </button>
               </div>
               {/* Stats */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 md:gap-3 p-6 border-b border-white/10">
+              <div className="grid grid-cols-3 gap-2 px-6 py-5" style={{ borderBottom: '1px solid var(--gl-line)' }}>
                 {[
-                  { label: 'Total', value: riderDels.filter(d => d.status === 'delivered').length, color: 'text-primary' },
-                  { label: 'Earned', value: `$${riderDels.filter(d => d.status === 'delivered').reduce((s, d) => s + (d.delivery_fee || 40), 0)}`, color: 'text-green-400' },
-                  { label: 'Phone', value: activeRider.phone || '—', color: 'text-text-muted' },
-                ].map(({ label, value, color }) => (
-                  <div key={label} className="bg-white/5 rounded-xl p-3 text-center">
-                    <p className="text-[9px] text-text-muted uppercase font-bold mb-1">{label}</p>
-                    <p className={`text-base font-black ${color} truncate`}>{value}</p>
+                  { label: 'Total', value: riderDels.filter(d => d.status === 'delivered').length, ink: 'var(--gl-accent-hover)' },
+                  { label: 'Earned', value: `₹${riderDels.filter(d => d.status === 'delivered').reduce((s, d) => s + (d.delivery_fee || 40), 0)}`, ink: '#15803d' },
+                  { label: 'Phone', value: activeRider.phone || '—', ink: 'var(--gl-ink-muted)' },
+                ].map(({ label, value, ink }) => (
+                  <div key={label} style={{
+                    background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)',
+                    borderRadius: 'var(--gl-r-sm)', padding: 10, textAlign: 'center',
+                  }}>
+                    <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)', marginBottom: 4 }}>{label}</p>
+                    <p className="truncate" style={{ fontSize: 14, fontWeight: 800, color: ink }}>{value}</p>
                   </div>
                 ))}
               </div>
               {/* Delivery history */}
-              <div className="flex-1 overflow-y-auto p-6">
-                <h4 className="text-xs font-black text-white uppercase tracking-widest mb-4 flex items-center gap-2">
-                  <Truck size={12} className="text-primary" /> Delivery History
+              <div className="flex-1 overflow-y-auto px-6 py-5">
+                <h4 className="gl-eyebrow" style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
+                  <Truck size={12} style={{ color: 'var(--gl-accent)' }} /> Delivery history
                 </h4>
                 {riderDelLoad ? (
-                  <div className="flex justify-center py-10"><Loader size={20} className="animate-spin text-primary" /></div>
+                  <div className="flex justify-center py-10">
+                    <Loader size={22} className="animate-spin" style={{ color: 'var(--gl-accent)' }} />
+                  </div>
                 ) : riderDels.length === 0 ? (
-                  <div className="py-12 text-center text-text-muted">
-                    <Truck size={28} className="mx-auto mb-2 opacity-20" />
-                    <p className="text-xs font-bold uppercase">No deliveries yet</p>
+                  <div className="gl-empty" style={{ padding: '40px 16px' }}>
+                    <Truck size={28} style={{ opacity: 0.25, marginBottom: 6 }} />
+                    <p className="gl-empty__title" style={{ fontSize: 12 }}>No deliveries yet</p>
                   </div>
                 ) : (
                   <div className="space-y-2">
                     {riderDels.slice(0, 30).map(d => (
-                      <div key={d._id} className="flex items-center justify-between bg-white/5 rounded-xl px-4 py-3">
-                        <div className="min-w-0 flex-1 mr-3">
-                          <p className="text-sm font-bold text-white truncate">{d.order_id?.order_number || `BOX-${(d._id || '').slice(-5).toUpperCase()}`}</p>
-                          <p className="text-[10px] text-text-muted truncate">{d.delivery_address}</p>
-                          {d.delivered_at && <p className="text-[10px] text-text-muted">{new Date(d.delivered_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</p>}
-                        </div>
-                        <div className="text-right shrink-0">
-                          <p className={`text-sm font-black ${d.status === 'delivered' ? 'text-green-400' : 'text-text-muted'}`}>
-                            {d.status === 'delivered' ? `+$${d.delivery_fee || 40}` : d.status}
+                      <div key={d._id} className="flex items-center justify-between gap-3" style={{
+                        background: 'var(--gl-surface-subtle)', border: '1px solid var(--gl-line)',
+                        borderRadius: 'var(--gl-r-sm)', padding: '12px 14px',
+                      }}>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate" style={{ fontSize: 13, fontWeight: 700, color: 'var(--gl-ink-strong)' }}>
+                            {d.order_id?.order_number || `BOX-${(d._id || '').slice(-5).toUpperCase()}`}
                           </p>
+                          <p className="gl-muted truncate" style={{ fontSize: 10 }}>{d.delivery_address}</p>
+                          {d.delivered_at && (
+                            <p style={{ fontSize: 10, color: 'var(--gl-ink-faint)' }}>
+                              {new Date(d.delivered_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                            </p>
+                          )}
                         </div>
+                        <p className="shrink-0" style={{ fontSize: 13, fontWeight: 800, color: d.status === 'delivered' ? '#15803d' : 'var(--gl-ink-muted)' }}>
+                          {d.status === 'delivered' ? `+₹${d.delivery_fee || 40}` : d.status}
+                        </p>
                       </div>
                     ))}
                   </div>
@@ -7993,7 +9135,8 @@ const RidersPanel = ({ currentUserRole }) => {
             </motion.div>
           </motion.div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>,
+      document.body)}
     </div>
   );
 };
@@ -8137,16 +9280,17 @@ const StaffProfileView = ({ staffUser, onBack }) => {
 
   const maxBarH = Math.max(...graphBars.map(b => b.hours), 0.1);
 
-  const roleBadge = {
-    waiter: 'bg-green-500/10 text-green-400 border-green-500/20',
-    chef:    'bg-orange-500/10 text-orange-400 border-orange-500/20',
-    manager: 'bg-blue-500/10 text-blue-400 border-blue-500/20',
-    owner:   'bg-purple-500/10 text-purple-400 border-purple-500/20',
+  // One tint per role so the header badge is scannable at a glance
+  const roleChip = {
+    waiter:  'bg-emerald-50 text-emerald-700 border-emerald-200',
+    chef:    'bg-orange-50 text-orange-700 border-orange-200',
+    manager: 'bg-blue-50 text-blue-700 border-blue-200',
+    owner:   'bg-violet-50 text-violet-700 border-violet-200',
   };
-  const leaveStatusColors = {
-    pending:  'bg-yellow-500/10 text-yellow-400 border-yellow-500/20',
-    approved: 'bg-green-500/10 text-green-400 border-green-500/20',
-    rejected: 'bg-red-500/10 text-red-400 border-red-500/20',
+  const leaveChip = {
+    pending:  'gl-badge--warning',
+    approved: 'gl-badge--success',
+    rejected: 'gl-badge--error',
   };
   const periodLabel = { today: 'Today', weekly: 'This Week', monthly: 'This Month', yearly: 'This Year' };
   const graphTitle  = { today: 'Hourly Breakdown — Today', weekly: 'Daily Breakdown — Last 7 Days', monthly: 'Daily Breakdown — This Month', yearly: 'Monthly Breakdown — Last 12 Months' };
@@ -8155,58 +9299,59 @@ const StaffProfileView = ({ staffUser, onBack }) => {
     <div className="space-y-6">
 
       {/* Back */}
-      <button onClick={onBack}
-        className="flex items-center gap-2 text-text-muted hover:text-primary transition-colors text-xs font-black uppercase tracking-widest group">
-        <ChevronRight size={14} className="rotate-180 group-hover:-translate-x-0.5 transition-transform" /> Back to List
+      <button onClick={onBack} className="gl-btn gl-btn-ghost gl-btn-sm" style={{ paddingLeft: 0 }}>
+        <ChevronRight size={14} className="rotate-180" /> Back to list
       </button>
 
       {/* Profile header */}
-      <div className="bg-secondary/40 rounded-3xl border border-white/10 p-4 md:p-8">
-        <div className="flex items-center gap-8 flex-wrap">
-          <div className="w-24 h-24 rounded-2xl overflow-hidden border-2 border-primary/40 shrink-0 shadow-xl shadow-primary/10">
+      <div className="gl-panel">
+        <div className="flex items-center gap-6 md:gap-8 flex-wrap">
+          <div className="w-24 h-24 rounded-2xl overflow-hidden shrink-0"
+            style={{ border: '1px solid var(--gl-accent-line)', background: 'var(--gl-surface-sunken)', boxShadow: 'var(--gl-shadow-2)' }}>
             <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${staffUser.name || staffUser._id}`} alt="" className="w-full h-full" />
           </div>
           <div className="flex-1 min-w-0">
-            <h2 className="text-3xl font-black text-white">{staffUser.name || 'Staff Member'}</h2>
-            <div className="flex items-center gap-3 mt-2 flex-wrap">
-              <span className={`text-xs font-bold px-3 py-1 rounded-full uppercase border ${roleBadge[staffUser.role] || 'text-text-muted bg-white/5 border-white/10'}`}>{staffUser.role}</span>
-              <span className={`text-xs font-bold px-3 py-1 rounded-full uppercase border ${staffUser.is_active !== false ? 'bg-green-500/10 text-green-400 border-green-500/20' : 'bg-red-500/10 text-red-400 border-red-500/20'}`}>
-                {staffUser.is_active !== false ? '\u25cf Active' : '\u25cf Disabled'}
+            <span className="gl-eyebrow">Staff profile</span>
+            <h2 className="gl-h2 truncate" style={{ marginTop: 2 }}>{staffUser.name || 'Staff member'}</h2>
+            <div className="flex items-center gap-2 mt-2 flex-wrap">
+              <span className={`gl-badge capitalize ${roleChip[staffUser.role] ? `border ${roleChip[staffUser.role]}` : 'gl-badge--neutral'}`}>
+                {staffUser.role || 'staff'}
               </span>
+              <span className={`gl-badge ${staffUser.is_active !== false ? 'gl-badge--success' : 'gl-badge--error'}`}>
+                {staffUser.is_active !== false ? 'Active' : 'Disabled'}
+              </span>
+              <span className="gl-badge gl-badge--neutral font-mono">BB-{(staffUser._id || '').slice(-6).toUpperCase()}</span>
             </div>
-            <div className="flex gap-5 mt-3 flex-wrap text-xs text-text-muted">
-              {staffUser.email        && <span className="flex items-center gap-1.5"><Mail size={11} className="text-primary" />{staffUser.email}</span>}
-              {staffUser.phone        && <span className="flex items-center gap-1.5"><Phone size={11} className="text-primary" />{staffUser.phone}</span>}
-              {staffUser.city         && <span className="flex items-center gap-1.5"><MapPin size={11} className="text-primary" />{staffUser.city}</span>}
-              {staffUser.joining_date && <span className="flex items-center gap-1.5"><Calendar size={11} className="text-primary" />Joined {new Date(staffUser.joining_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>}
-              {staffUser.salary       && <span className="flex items-center gap-1.5"><DollarSign size={11} className="text-primary" />\u20b9{Number(staffUser.salary).toLocaleString()}/mo</span>}
+            <div className="flex flex-wrap gap-x-5 gap-y-2 mt-3 gl-muted" style={{ fontSize: 11 }}>
+              {staffUser.email        && <span className="flex items-center gap-1.5"><Mail size={11} style={{ color: 'var(--gl-accent)' }} />{staffUser.email}</span>}
+              {staffUser.phone        && <span className="flex items-center gap-1.5"><Phone size={11} style={{ color: 'var(--gl-accent)' }} />{staffUser.phone}</span>}
+              {staffUser.city         && <span className="flex items-center gap-1.5"><MapPin size={11} style={{ color: 'var(--gl-accent)' }} />{staffUser.city}</span>}
+              {staffUser.joining_date && <span className="flex items-center gap-1.5"><Calendar size={11} style={{ color: 'var(--gl-accent)' }} />Joined {new Date(staffUser.joining_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>}
+              {/* `salary && …` printed a bare 0 for numeric-zero salaries — compare instead */}
+              {Number(staffUser.salary) > 0 && <span className="flex items-center gap-1.5"><DollarSign size={11} style={{ color: 'var(--gl-accent)' }} />₹{Number(staffUser.salary).toLocaleString()}/mo</span>}
             </div>
-          </div>
-          <div className="text-right shrink-0">
-            <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest">Employee ID</p>
-            <p className="text-lg font-black text-white font-mono">BB-{(staffUser._id || '').slice(-6).toUpperCase()}</p>
           </div>
         </div>
       </div>
 
       {loading ? (
-        <div className="flex justify-center py-20"><Loader size={28} className="animate-spin text-primary" /></div>
+        <div className="flex justify-center py-20"><Loader size={28} className="animate-spin" style={{ color: 'var(--gl-accent)' }} /></div>
       ) : (
         <>
           {/* Period + Tab row */}
           <div className="flex items-center justify-between flex-wrap gap-3">
-            <div className="flex gap-1.5 bg-white/5 p-1.5 rounded-xl border border-white/5">
+            <div className="flex gap-1.5 flex-wrap">
               {['today','weekly','monthly','yearly'].map(p => (
                 <button key={p} onClick={() => setPeriod(p)}
-                  className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${period === p ? 'bg-primary text-white shadow-lg shadow-primary/20' : 'text-text-muted hover:text-white'}`}>
+                  className={`gl-chip gl-chip--interactive ${period === p ? 'is-active' : ''}`}>
                   {p}
                 </button>
               ))}
             </div>
-            <div className="flex gap-1.5 bg-white/5 p-1.5 rounded-xl border border-white/5">
+            <div className="flex gap-1.5 flex-wrap">
               {[{ id:'overview',label:'Overview' },{ id:'shifts',label:'Shifts' },{ id:'leaves',label:'Leaves' },{ id:'orders',label:'Order History' }].map(t => (
                 <button key={t.id} onClick={() => setActiveTab(t.id)}
-                  className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === t.id ? 'bg-white/10 text-white' : 'text-text-muted hover:text-white'}`}>
+                  className={`gl-chip gl-chip--interactive ${activeTab === t.id ? 'is-active' : ''}`}>
                   {t.label}
                 </button>
               ))}
@@ -8214,20 +9359,18 @@ const StaffProfileView = ({ staffUser, onBack }) => {
           </div>
 
           {/* KPI cards */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 md:gap-4">
             {[
-              { label:'Total Shifts',  value:totalSessions,              icon:UserCheck, color:'text-primary',    bg:'bg-primary/10'    },
-              { label:'Days Worked',   value:uniqueDays,                  icon:Calendar,  color:'text-blue-400',   bg:'bg-blue-500/10'   },
-              { label:'Total Hours',   value:totalHours.toFixed(1)+'h',  icon:Clock,     color:'text-green-400',  bg:'bg-green-500/10'  },
-              { label:'Avg Hrs/Day',   value:avgHrsPerDay.toFixed(1)+'h',icon:BarChart2, color:'text-orange-400', bg:'bg-orange-500/10' },
-            ].map(({ label, value, icon:Icon, color, bg }) => (
-              <div key={label} className="bg-secondary/40 rounded-2xl border border-white/5 p-5 flex items-center gap-4">
-                <div className={`w-11 h-11 rounded-xl ${bg} flex items-center justify-center shrink-0`}><Icon size={18} className={color} /></div>
-                <div>
-                  <p className="text-[10px] text-text-muted uppercase font-bold tracking-widest">{label}</p>
-                  <p className={`text-2xl font-black ${color}`}>{value}</p>
-                  <p className="text-[9px] text-text-muted mt-0.5">{periodLabel[period]}</p>
-                </div>
+              { label:'Total shifts', value:totalSessions,               icon:UserCheck, ink:'var(--gl-accent-hover)', bg:'var(--gl-accent-soft)' },
+              { label:'Days worked',  value:uniqueDays,                   icon:Calendar,  ink:'#1d4ed8', bg:'var(--gl-info-soft)' },
+              { label:'Total hours',  value:totalHours.toFixed(1)+'h',   icon:Clock,     ink:'#15803d', bg:'var(--gl-success-soft)' },
+              { label:'Avg hrs/day',  value:avgHrsPerDay.toFixed(1)+'h', icon:BarChart2, ink:'#b45309', bg:'var(--gl-warning-soft)' },
+            ].map(({ label, value, icon:Icon, ink, bg }) => (
+              <div key={label} className="gl-card" style={{ background: bg, textAlign: 'center' }}>
+                <Icon size={14} style={{ color: ink, margin: '0 auto 6px' }} />
+                <p style={{ fontSize: 24, fontWeight: 800, letterSpacing: '-.02em', color: ink }}>{value}</p>
+                <p style={{ fontSize: 10, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-muted)', marginTop: 2 }}>{label}</p>
+                <p style={{ fontSize: 9, color: 'var(--gl-ink-faint)', marginTop: 1 }}>{periodLabel[period]}</p>
               </div>
             ))}
           </div>
@@ -8237,12 +9380,12 @@ const StaffProfileView = ({ staffUser, onBack }) => {
             <div className="space-y-6">
 
               {/* Bar chart */}
-              <div className="bg-secondary/40 rounded-3xl border border-white/5 p-4 md:p-6">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-3 md:mb-4">
-                  <h3 className="text-sm font-black text-white uppercase tracking-widest flex items-center gap-2">
-                    <BarChart2 size={16} className="text-primary" /> {graphTitle[period]}
+              <div className="gl-panel">
+                <div className="gl-panel-head">
+                  <h3 className="gl-h3" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <BarChart2 size={16} style={{ color: 'var(--gl-accent)' }} /> {graphTitle[period]}
                   </h3>
-                  <span className="text-[10px] text-text-muted font-bold">{totalHours.toFixed(1)}h total</span>
+                  <span className="gl-badge gl-badge--accent">{totalHours.toFixed(1)}h total</span>
                 </div>
                 {/* Chart container — fixed height, flex row aligned to bottom */}
                 <div style={{ height: 150, display: 'flex', alignItems: 'flex-end', gap: 2, padding: '0 4px' }}>
@@ -8256,24 +9399,31 @@ const StaffProfileView = ({ staffUser, onBack }) => {
                         {bar.hours > 0 && (
                           <div style={{ position: 'absolute', bottom: '100%', left: '50%', transform: 'translateX(-50%)', marginBottom: 6, zIndex: 20, pointerEvents: 'none' }}
                             className="opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
-                            <div className="bg-[#111] border border-primary/40 rounded-lg px-2 py-1 text-[9px] text-white font-bold whitespace-nowrap shadow-xl">
+                            <div style={{
+                              background: 'var(--gl-surface)', border: '1px solid var(--gl-line-strong)',
+                              color: 'var(--gl-ink-strong)', borderRadius: 8, padding: '4px 8px',
+                              fontSize: 9, fontWeight: 800, whiteSpace: 'nowrap', boxShadow: 'var(--gl-shadow-2)',
+                            }}>
                               {bar.tip}
                             </div>
                           </div>
                         )}
                         {/* Bar */}
-                        <div style={{ width: '100%', height: barH, minHeight: bar.hours > 0 ? 3 : 0, borderRadius: '3px 3px 0 0', transition: 'height 0.5s ease' }}
-                          className={bar.hours > 0 ? 'bg-primary/70 group-hover:bg-primary' : 'bg-white/5'} />
+                        <div style={{
+                          width: '100%', height: barH, minHeight: bar.hours > 0 ? 3 : 0,
+                          borderRadius: '3px 3px 0 0', transition: 'height .5s ease',
+                          background: bar.hours > 0 ? 'var(--gl-accent)' : 'var(--gl-line)',
+                        }}
+                          className={bar.hours > 0 ? 'group-hover:opacity-80' : ''} />
                         {/* Label */}
-                        <span style={{ fontSize: graphBars.length > 20 ? 6 : 8, color: '#666', fontWeight: 700, textAlign: 'center', lineHeight: 1, marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', maxWidth: '100%' }}>
+                        <span style={{ fontSize: graphBars.length > 20 ? 6 : 8, color: 'var(--gl-ink-faint)', fontWeight: 700, textAlign: 'center', lineHeight: 1, marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', maxWidth: '100%' }}>
                           {bar.label}
                         </span>
                       </div>
                     );
                   })}
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4, padding: '0 4px' }}
-                  className="text-[9px] text-text-muted">
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4, padding: '0 4px', fontSize: 9, fontWeight: 700, color: 'var(--gl-ink-faint)' }}>
                   <span>0h</span>
                   <span>{(maxBarH / 2).toFixed(1)}h</span>
                   <span>{maxBarH.toFixed(1)}h</span>
@@ -8282,32 +9432,45 @@ const StaffProfileView = ({ staffUser, onBack }) => {
 
               {/* Leave summary + performance */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
-                <div className="bg-secondary/40 rounded-2xl border border-white/5 p-5">
-                  <h4 className="text-xs font-black text-white uppercase tracking-widest mb-4 flex items-center gap-2"><Briefcase size={13} className="text-primary" />Leave Summary</h4>
+                <div className="gl-panel">
+                  <div className="gl-panel-head">
+                    <h3 className="gl-h3" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <Briefcase size={15} style={{ color: 'var(--gl-accent)' }} />Leave summary
+                    </h3>
+                    <span className="gl-badge gl-badge--neutral">{leaves.length} records</span>
+                  </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 md:gap-3">
                     {[
-                      { label:'Total',    value:leaves.length,                                  color:'text-white'      },
-                      { label:'Approved', value:leaves.filter(l => l.status === 'approved').length, color:'text-green-400'  },
-                      { label:'Pending',  value:leaves.filter(l => l.status === 'pending').length,  color:'text-yellow-400' },
-                    ].map(({ label, value, color }) => (
-                      <div key={label} className="bg-white/5 rounded-xl p-3 text-center">
-                        <p className={`text-xl font-black ${color}`}>{value}</p>
-                        <p className="text-[9px] text-text-muted uppercase font-bold mt-1">{label}</p>
+                      { label:'Total',    value:leaves.length,                                      ink:'var(--gl-ink-strong)' },
+                      { label:'Approved', value:leaves.filter(l => l.status === 'approved').length,  ink:'#15803d' },
+                      { label:'Pending',  value:leaves.filter(l => l.status === 'pending').length,   ink:'#b45309' },
+                    ].map(({ label, value, ink }) => (
+                      <div key={label} style={{ background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-md)', padding: 12, textAlign: 'center' }}>
+                        <p style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-.02em', color: ink }}>{value}</p>
+                        <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--gl-ink-muted)', marginTop: 3 }}>{label}</p>
                       </div>
                     ))}
                   </div>
                 </div>
-                <div className="bg-secondary/40 rounded-2xl border border-white/5 p-5">
-                  <h4 className="text-xs font-black text-white uppercase tracking-widest mb-4 flex items-center gap-2"><Activity size={13} className="text-primary" />Performance — {periodLabel[period]}</h4>
+                <div className="gl-panel">
+                  <div className="gl-panel-head">
+                    <h3 className="gl-h3" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <Activity size={15} style={{ color: 'var(--gl-accent)' }} />Performance
+                    </h3>
+                    <span className="gl-badge gl-badge--accent">{periodLabel[period]}</span>
+                  </div>
                   <div className="space-y-4">
                     {[
                       { label:'Days Worked', value:`${uniqueDays}d`, bar: period==='today'?Math.min(1,uniqueDays):period==='weekly'?Math.min(1,uniqueDays/7):period==='monthly'?Math.min(1,uniqueDays/26):Math.min(1,uniqueDays/312) },
                       { label:'Avg Hrs/Shift', value:totalSessions?`${(totalHours/totalSessions).toFixed(1)}h`:'—', bar:Math.min(1,(totalHours/Math.max(totalSessions,1))/10) },
                     ].map(({ label, bar, value }) => (
                       <div key={label}>
-                        <div className="flex justify-between text-xs font-bold text-text-muted mb-1.5"><span>{label}</span><span className="text-white">{value}</span></div>
-                        <div className="h-2 bg-white/10 rounded-full overflow-hidden">
-                          <div className="h-full bg-primary rounded-full transition-all duration-700" style={{ width:`${Math.max(bar*100,0)}%` }} />
+                        <div className="flex justify-between" style={{ fontSize: 11, fontWeight: 700, color: 'var(--gl-ink-muted)', marginBottom: 6 }}>
+                          <span>{label}</span>
+                          <span style={{ color: 'var(--gl-ink-strong)', fontWeight: 800 }}>{value}</span>
+                        </div>
+                        <div style={{ height: 8, background: 'var(--gl-line)', borderRadius: 999, overflow: 'hidden' }}>
+                          <div className="transition-all duration-700" style={{ height: '100%', width: `${Math.max(bar*100,0)}%`, background: 'var(--gl-accent)', borderRadius: 999 }} />
                         </div>
                       </div>
                     ))}
@@ -8320,47 +9483,57 @@ const StaffProfileView = ({ staffUser, onBack }) => {
           {/* SHIFTS TAB */}
           {activeTab === 'shifts' && (
             <div className="space-y-4">
-              <div className="bg-secondary/40 rounded-2xl border border-white/5 px-6 py-4 flex items-center justify-between flex-wrap gap-4">
+              <div className="gl-card flex items-center justify-between flex-wrap gap-4">
                 <div className="flex items-center gap-6">
-                  {[{label:'Shifts',value:totalSessions,color:'text-primary'},{label:'Days',value:uniqueDays,color:'text-blue-400'},{label:'Hours',value:totalHours.toFixed(1)+'h',color:'text-green-400'},{label:'Avg/Day',value:avgHrsPerDay.toFixed(1)+'h',color:'text-orange-400'}].map(({label,value,color})=>(
+                  {[
+                    { label:'Shifts',  value:totalSessions,               ink:'var(--gl-accent-hover)' },
+                    { label:'Days',    value:uniqueDays,                  ink:'#1d4ed8' },
+                    { label:'Hours',   value:totalHours.toFixed(1)+'h',   ink:'#15803d' },
+                    { label:'Avg/Day', value:avgHrsPerDay.toFixed(1)+'h', ink:'#b45309' },
+                  ].map(({ label, value, ink }) => (
                     <div key={label} className="text-center">
-                      <p className={`text-lg font-black ${color}`}>{value}</p>
-                      <p className="text-[9px] text-text-muted font-bold uppercase">{label}</p>
+                      <p style={{ fontSize: 18, fontWeight: 800, letterSpacing: '-.02em', color: ink }}>{value}</p>
+                      <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)' }}>{label}</p>
                     </div>
                   ))}
                 </div>
-                <span className="text-[10px] text-text-muted font-bold uppercase tracking-widest bg-white/5 px-3 py-1.5 rounded-lg">{periodLabel[period]}</span>
+                <span className="gl-badge gl-badge--accent">{periodLabel[period]}</span>
               </div>
-              <div className="bg-secondary/40 rounded-3xl border border-white/5 overflow-hidden">
-                <div className="flex px-6 py-3 bg-white/5 text-[10px] font-bold text-text-muted uppercase tracking-widest border-b border-white/5">
+              <div className="gl-panel" style={{ padding: 0, overflow: 'hidden' }}>
+                {/* Percentage columns can't survive a ~500px content well — scroll instead of crushing */}
+                <div style={{ overflowX: 'auto' }}>
+                <div style={{ minWidth: 640 }}>
+                <div className="flex px-6 py-3" style={{ background: 'var(--gl-surface-sunken)', borderBottom: '1px solid var(--gl-line)', fontSize: 10, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)' }}>
                   <div className="w-[20%]">Date</div><div className="w-[10%]">Day</div><div className="w-[22%]">Check In</div><div className="w-[22%]">Check Out</div><div className="w-[16%]">Duration</div><div className="w-[10%]">Status</div>
                 </div>
-                <div className="divide-y divide-white/5 max-h-[520px] overflow-y-auto">
+                <div className="divide-y divide-slate-100 max-h-[520px] overflow-y-auto">
                   {filteredShifts.length === 0 ? (
-                    <div className="py-16 text-center text-text-muted">
-                      <Clock size={32} className="mx-auto mb-2 opacity-20" />
-                      <p className="font-bold text-sm uppercase">No shifts for {periodLabel[period].toLowerCase()}</p>
+                    <div style={{ padding: '48px 24px', textAlign: 'center' }}>
+                      <Clock size={32} className="mx-auto mb-2" style={{ color: 'var(--gl-ink-faint)' }} />
+                      <p style={{ fontSize: 12, fontWeight: 800, color: 'var(--gl-ink-muted)' }}>No shifts for {periodLabel[period].toLowerCase()}</p>
                     </div>
                   ) : filteredShifts.map(s => {
                     const ci = s.check_in  ? new Date(s.check_in)  : null;
                     const co = s.check_out ? new Date(s.check_out) : null;
                     const realMins = shiftMinutes(s);
                     return (
-                      <div key={s._id} className="flex items-center px-6 py-3.5 hover:bg-white/3 transition-all">
-                        <div className="w-[20%] text-sm text-white font-bold">{s.date}</div>
-                        <div className="w-[10%] text-[10px] text-text-muted font-bold">{ci?ci.toLocaleDateString('en-IN',{weekday:'short'}):'—'}</div>
-                        <div className="w-[22%] text-sm text-white/80 font-mono">{ci?ci.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'—'}</div>
-                        <div className="w-[22%] text-sm text-white/80 font-mono">{co?co.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):<span className="text-green-400 animate-pulse text-xs font-bold">Active</span>}</div>
-                        <div className="w-[16%] text-sm font-black text-primary">{formatDuration(realMins)}</div>
-                        <div className="w-[10%]"><span className={`text-[9px] font-bold px-2 py-1 rounded-full uppercase ${s.status==='active'?'bg-green-500/20 text-green-400':'bg-white/5 text-text-muted'}`}>{s.status}</span></div>
+                      <div key={s._id} className="flex items-center px-6 py-3.5 transition-colors hover:bg-slate-50">
+                        <div className="w-[20%]" style={{ fontSize: 13, fontWeight: 800, color: 'var(--gl-ink-strong)' }}>{s.date}</div>
+                        <div className="w-[10%]" style={{ fontSize: 10, fontWeight: 800, color: 'var(--gl-ink-faint)' }}>{ci?ci.toLocaleDateString('en-IN',{weekday:'short'}):'—'}</div>
+                        <div className="w-[22%] font-mono" style={{ fontSize: 12, color: 'var(--gl-ink-muted)' }}>{ci?ci.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'—'}</div>
+                        <div className="w-[22%] font-mono" style={{ fontSize: 12, color: 'var(--gl-ink-muted)' }}>{co?co.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):<span className="animate-pulse" style={{ fontSize: 11, fontWeight: 800, color: '#15803d' }}>Active</span>}</div>
+                        <div className="w-[16%]" style={{ fontSize: 13, fontWeight: 800, color: 'var(--gl-accent-hover)' }}>{formatDuration(realMins)}</div>
+                        <div className="w-[10%]"><span className={`gl-badge ${s.status==='active'?'gl-badge--success':'gl-badge--neutral'}`}>{s.status}</span></div>
                       </div>
                     );
                   })}
                 </div>
+                </div>
+                </div>
                 {filteredShifts.length > 0 && (
-                  <div className="px-6 py-3 bg-white/3 border-t border-white/5 flex justify-between text-xs font-bold text-text-muted">
+                  <div className="flex justify-between px-6 py-3" style={{ background: 'var(--gl-surface-subtle)', borderTop: '1px solid var(--gl-line)', fontSize: 11, fontWeight: 700, color: 'var(--gl-ink-muted)' }}>
                     <span>{filteredShifts.length} records</span>
-                    <span className="text-primary">{totalHours.toFixed(1)}h total, {uniqueDays} days</span>
+                    <span style={{ color: 'var(--gl-accent-hover)', fontWeight: 800 }}>{totalHours.toFixed(1)}h total, {uniqueDays} day{uniqueDays !== 1 ? 's' : ''}</span>
                   </div>
                 )}
               </div>
@@ -8371,34 +9544,39 @@ const StaffProfileView = ({ staffUser, onBack }) => {
           {activeTab === 'leaves' && (
             <div className="space-y-3">
               {leaves.length === 0 ? (
-                <div className="py-20 text-center text-text-muted bg-secondary/40 rounded-3xl border border-white/5">
-                  <Briefcase size={40} className="mx-auto mb-3 opacity-20" />
-                  <p className="font-bold text-sm uppercase tracking-widest">No leave applications</p>
+                <div className="gl-empty">
+                  <Briefcase size={40} className="mx-auto mb-3" style={{ color: 'var(--gl-ink-faint)' }} />
+                  <p className="gl-empty__title">No leave applications</p>
                 </div>
               ) : leaves.map(l => (
-                <div key={l._id} className="bg-secondary/40 rounded-2xl border border-white/5 p-5 hover:border-white/10 transition-all">
+                <div key={l._id} className="gl-panel" style={{ padding: 20 }}>
                   <div className="flex items-start justify-between gap-4 flex-wrap mb-3">
                     <div>
-                      <div className="flex items-center gap-2 mb-1">
-                        <span className="text-sm font-black text-white capitalize">{l.leave_type} Leave</span>
-                        <span className={`text-[10px] font-bold px-3 py-1 rounded-full uppercase border ${leaveStatusColors[l.status]}`}>{l.status}</span>
+                      <div className="flex items-center gap-2 mb-1 flex-wrap">
+                        <span style={{ fontSize: 13, fontWeight: 800, color: 'var(--gl-ink-strong)', textTransform: 'capitalize' }}>{l.leave_type} leave</span>
+                        <span className={`gl-badge ${leaveChip[l.status] || 'gl-badge--neutral'}`}>{l.status}</span>
                       </div>
-                      <p className="text-xs text-text-muted">
+                      <p style={{ fontSize: 11, color: 'var(--gl-ink-muted)' }}>
                         {new Date(l.from_date).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'})} to {new Date(l.to_date).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'})}
-                        <span className="ml-2 text-primary font-bold">({l.days} day{l.days!==1?'s':''})</span>
+                        <span style={{ marginLeft: 8, fontWeight: 800, color: 'var(--gl-accent-hover)' }}>({l.days} day{l.days!==1?'s':''})</span>
                       </p>
                     </div>
-                    <p className="text-[10px] text-text-muted">Applied: {new Date(l.created_at).toLocaleDateString()}</p>
+                    <p style={{ fontSize: 10, color: 'var(--gl-ink-faint)' }}>Applied: {new Date(l.created_at).toLocaleDateString()}</p>
                   </div>
-                  <div className="bg-white/5 rounded-xl p-3 mb-3">
-                    <p className="text-[9px] text-text-muted uppercase font-bold mb-1">Reason</p>
-                    <p className="text-xs text-white/80">{l.reason}</p>
+                  <div style={{ background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-md)', padding: 12, marginBottom: 12 }}>
+                    <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)', marginBottom: 4 }}>Reason</p>
+                    <p style={{ fontSize: 12, color: 'var(--gl-ink)' }}>{l.reason}</p>
                   </div>
                   {l.approved_by && (
-                    <div className={`flex items-center gap-2 text-xs px-3 py-2 rounded-xl border ${l.status==='approved'?'bg-green-500/5 border-green-500/20 text-green-400':'bg-red-500/5 border-red-500/20 text-red-400'}`}>
+                    <div className="flex items-center gap-2 flex-wrap" style={{
+                      fontSize: 11, fontWeight: 700, padding: '8px 12px', borderRadius: 'var(--gl-r-md)',
+                      background: l.status==='approved' ? 'var(--gl-success-soft)' : 'var(--gl-error-soft)',
+                      border: `1px solid ${l.status==='approved' ? 'rgba(22,163,74,.22)' : 'rgba(220,38,38,.22)'}`,
+                      color: l.status==='approved' ? '#15803d' : '#b91c1c',
+                    }}>
                       {l.status==='approved'?<CheckCircle size={12}/>:<XCircle size={12}/>}
-                      <span className="font-bold">{l.status==='approved'?'Approved':'Rejected'} by {l.approved_by?.name}</span>
-                      {l.approved_at && <span className="text-text-muted ml-1">· {new Date(l.approved_at).toLocaleDateString()}</span>}
+                      <span>{l.status==='approved'?'Approved':'Rejected'} by {l.approved_by?.name}</span>
+                      {l.approved_at && <span style={{ color: 'var(--gl-ink-faint)', marginLeft: 4 }}>· {new Date(l.approved_at).toLocaleDateString()}</span>}
                     </div>
                   )}
                 </div>
@@ -8409,55 +9587,59 @@ const StaffProfileView = ({ staffUser, onBack }) => {
           {/* ORDERS TAB */}
           {activeTab === 'orders' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between mb-2">
-                <h3 className="text-sm font-black text-white uppercase tracking-widest flex items-center gap-2">
-                  <ClipboardList size={16} className="text-primary" /> Order History
+              <div className="gl-section-head" style={{ marginBottom: 0 }}>
+                <h3 className="gl-h3" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <ClipboardList size={16} style={{ color: 'var(--gl-accent)' }} /> Order history
                 </h3>
-                <span className="text-[10px] text-text-muted font-bold bg-white/5 px-3 py-1.5 rounded-lg">{staffOrders.length} total orders</span>
+                <span className="gl-badge gl-badge--neutral">{staffOrders.length} total order{staffOrders.length === 1 ? '' : 's'}</span>
               </div>
               {staffOrders.length === 0 ? (
-                <div className="py-20 text-center text-text-muted bg-secondary/40 rounded-3xl border border-white/5">
-                  <ClipboardList size={40} className="mx-auto mb-3 opacity-20" />
-                  <p className="font-bold text-sm uppercase tracking-widest">No orders found for this staff</p>
+                <div className="gl-empty">
+                  <ClipboardList size={40} className="mx-auto mb-3" style={{ color: 'var(--gl-ink-faint)' }} />
+                  <p className="gl-empty__title">No orders found for this staff</p>
                 </div>
               ) : (
-                <div className="bg-secondary/40 rounded-3xl border border-white/5 overflow-hidden">
-                  <div className="flex px-6 py-3 bg-white/5 text-[10px] font-bold text-text-muted uppercase tracking-widest border-b border-white/5">
-                    <div className="w-[14%]">Order #</div>
-                    <div className="w-[18%]">Date</div>
-                    <div className="w-[13%]">Type</div>
-                    <div className="w-[12%]">Table</div>
-                    <div className="w-[13%]">Total</div>
-                    <div className="w-[15%]">Role</div>
-                    <div className="w-[15%]">Status</div>
+                <div className="gl-panel" style={{ padding: 0, overflow: 'hidden' }}>
+                  <div style={{ overflowX: 'auto' }}>
+                  <div style={{ minWidth: 760 }}>
+                  <div className="flex px-6 py-3" style={{ background: 'var(--gl-surface-sunken)', borderBottom: '1px solid var(--gl-line)', fontSize: 10, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)' }}>
+                    <div className="w-[18%]">Order #</div>
+                    <div className="w-[16%]">Date</div>
+                    <div className="w-[12%]">Type</div>
+                    <div className="w-[10%]">Table</div>
+                    <div className="w-[12%]">Total</div>
+                    <div className="w-[14%]">Role</div>
+                    <div className="w-[18%]">Status</div>
                   </div>
-                  <div className="divide-y divide-white/5 max-h-[520px] overflow-y-auto">
+                  <div className="divide-y divide-slate-100 max-h-[520px] overflow-y-auto">
                     {staffOrders.map(o => {
                       const isChef    = String(o.chef_id?._id    || o.chef_id)    === String(staffUser._id);
                       const isWaiter = String(o.waiter_id?._id || o.waiter_id) === String(staffUser._id);
                       const roleLabel = isChef && isWaiter ? 'Chef+Cap' : isChef ? 'Chef' : 'Waiter';
                       return (
-                        <div key={o._id} className="flex items-center px-6 py-3.5 hover:bg-white/3 transition-all">
-                          <div className="w-[14%] text-sm font-black text-primary">#{o.order_number}</div>
-                          <div className="w-[18%] text-xs text-white/60">{new Date(o.created_at).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'2-digit'})}</div>
-                          <div className="w-[13%]">
-                            <span className="text-[9px] font-bold px-2 py-1 rounded-lg bg-white/5 text-white/50 uppercase">{(o.order_type||'dine-in').replace('_','-')}</span>
+                        <div key={o._id} className="flex items-center px-6 py-3.5 transition-colors hover:bg-slate-50">
+                          <div className="w-[18%] truncate" style={{ fontSize: 12, fontWeight: 800, color: 'var(--gl-accent-hover)', whiteSpace: 'nowrap', paddingRight: 10 }}>#{o.order_number}</div>
+                          <div className="w-[16%]" style={{ fontSize: 11, color: 'var(--gl-ink-muted)', whiteSpace: 'nowrap' }}>{new Date(o.created_at).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'2-digit'})}</div>
+                          <div className="w-[12%]">
+                            <span className="gl-badge gl-badge--neutral" style={{ textTransform: 'uppercase', whiteSpace: 'nowrap' }}>{(o.order_type||'dine-in').replace('_','-')}</span>
                           </div>
-                          <div className="w-[12%] text-sm text-white/60">{o.table_number || '—'}</div>
-                          <div className="w-[13%] text-sm font-black text-white">${o.total}</div>
-                          <div className="w-[15%]">
-                            <span className="text-[9px] font-bold px-2 py-1 rounded-lg bg-primary/10 text-primary uppercase">{roleLabel}</span>
+                          <div className="w-[10%]" style={{ fontSize: 12, color: 'var(--gl-ink-muted)' }}>{o.table_number || '—'}</div>
+                          <div className="w-[12%]" style={{ fontSize: 13, fontWeight: 800, color: 'var(--gl-ink-strong)' }}>₹{o.total}</div>
+                          <div className="w-[14%]">
+                            <span className="gl-badge gl-badge--accent" style={{ textTransform: 'uppercase', whiteSpace: 'nowrap' }}>{roleLabel}</span>
                           </div>
-                          <div className="w-[15%]">
-                            <span className={`text-[9px] font-bold px-2 py-1 rounded-lg uppercase border ${STATUS_COLORS[o.status] || 'bg-white/5 text-white/40 border-white/10'}`}>{STATUS_LABELS[o.status] || o.status}</span>
+                          <div className="w-[18%]">
+                            <span className={`gl-badge border ${STATUS_COLORS[o.status] || 'gl-badge--neutral'}`} style={{ whiteSpace: 'nowrap' }}>{STATUS_LABELS[o.status] || o.status}</span>
                           </div>
                         </div>
                       );
                     })}
                   </div>
-                  <div className="px-6 py-3 bg-white/3 border-t border-white/5 flex justify-between text-xs font-bold text-text-muted">
-                    <span>{staffOrders.length} orders total</span>
-                    <span className="text-primary">${staffOrders.reduce((s,o) => s+(o.total||0),0).toFixed(2)} handled</span>
+                  </div>
+                  </div>
+                  <div className="flex justify-between px-6 py-3" style={{ background: 'var(--gl-surface-subtle)', borderTop: '1px solid var(--gl-line)', fontSize: 11, fontWeight: 700, color: 'var(--gl-ink-muted)' }}>
+                    <span>{staffOrders.length} order{staffOrders.length === 1 ? '' : 's'} total</span>
+                    <span style={{ color: 'var(--gl-accent-hover)', fontWeight: 800 }}>₹{staffOrders.reduce((s,o) => s+(o.total||0),0).toFixed(2)} handled</span>
                   </div>
                 </div>
               )}
@@ -8490,6 +9672,17 @@ const CustomersPanel = () => {
   useEffect(() => { loadCustomers(false); }, []);
   useAutoRefresh(loadCustomers, 30000);
 
+  // Badge modifier per order status — one place to keep the colour in sync.
+  const CUST_ORDER_BADGE = {
+    pending_confirmation: 'gl-badge--warning',
+    pending:              'gl-badge--warning',
+    start_cooking:        'gl-badge--info',
+    completed_cooking:    'gl-badge--info',
+    served:               'gl-badge--success',
+    paid:                 'gl-badge--success',
+    cancelled:            'gl-badge--error',
+  };
+
   const openCustomer = async (c) => {
     setSelected(c);
     setOrdLoading(true);
@@ -8506,79 +9699,144 @@ const CustomersPanel = () => {
     c.phone?.includes(search)
   );
 
-  if (selected) {
-    const totalSpent = custOrders.filter(o => o.status === 'paid').reduce((s,o) => s+(o.total||0), 0);
-    return (
-      <div className="space-y-6">
-        <button onClick={() => setSelected(null)}
-          className="flex items-center gap-2 text-text-muted hover:text-primary transition-colors text-xs font-black uppercase tracking-widest group">
-          <ChevronRight size={14} className="rotate-180 group-hover:-translate-x-0.5 transition-transform" /> Back to Customers
-        </button>
+  // CSV export is a client-side blob download — no server round-trip needed.
+  const downloadCsv = () => {
+    const headers = ['Name', 'Email', 'Phone', 'Orders', 'Loyalty Points', 'Status', 'Joined'];
+    const rows = customers.map(u => [
+      u.name || '',
+      u.email || '',
+      u.phone || '',
+      u.order_count || 0,
+      u.loyalty_points || 0,
+      u.is_active ? 'Active' : 'Inactive',
+      u.created_at ? new Date(u.created_at).toLocaleDateString('en-IN') : '',
+    ]);
+    const csv = [headers, ...rows].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'biryanibox_customers.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
 
-        {/* Customer header */}
-        <div className="bg-secondary/40 rounded-3xl border border-white/10 p-4 md:p-8 flex items-center gap-8 flex-wrap">
-          <div className="w-20 h-20 rounded-2xl overflow-hidden border-2 border-primary/40 shrink-0">
-            <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${selected.name || selected._id}`} alt="" className="w-full h-full" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <h2 className="text-3xl font-black text-white">{selected.name || 'Unknown'}</h2>
-            <div className="flex gap-4 mt-2 flex-wrap text-xs text-text-muted">
-              {selected.email && <span className="flex items-center gap-1.5"><Mail size={11} className="text-primary" />{selected.email}</span>}
-              {selected.phone && <span className="flex items-center gap-1.5"><Phone size={11} className="text-primary" />{selected.phone}</span>}
-              <span className="flex items-center gap-1.5"><Calendar size={11} className="text-primary" />Joined {new Date(selected.created_at || Date.now()).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'})}</span>
+  if (selected) {
+    const totalSpent = custOrders.filter(o => o.status === 'paid').reduce((s, o) => s + (o.total || 0), 0);
+    const statTiles = [
+      { label: 'Total orders',   value: custOrders.length,                                  ink: 'var(--gl-accent-hover)' },
+      { label: 'Paid orders',    value: custOrders.filter(o => o.status === 'paid').length,  ink: '#15803d' },
+      { label: 'Total spent',    value: `₹${totalSpent.toFixed(0)}`,                         ink: '#b45309' },
+      { label: 'Loyalty points', value: selected.loyalty_points || 0,                        ink: '#1d4ed8' },
+    ];
+    const meta = { fontSize: 12, color: 'var(--gl-ink-muted)', display: 'inline-flex', alignItems: 'center', gap: 6 };
+    return (
+      <div className="space-y-5">
+        <div>
+          <button onClick={() => setSelected(null)} className="gl-btn gl-btn-sm gl-btn-ghost">
+            <ChevronRight size={14} style={{ transform: 'rotate(180deg)' }} /> Back to customers
+          </button>
+        </div>
+
+        {/* Customer header + lifetime numbers */}
+        <div className="gl-panel">
+          <div className="gl-row" style={{ gap: 14, flexWrap: 'nowrap', alignItems: 'flex-start' }}>
+            <span style={{ width: 64, height: 64, borderRadius: 'var(--gl-r-md)', overflow: 'hidden', border: '1px solid var(--gl-line)', flexShrink: 0 }}>
+              <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${selected.name || selected._id}`} alt="" style={{ width: '100%', height: '100%' }} />
+            </span>
+            <div style={{ minWidth: 0 }}>
+              <span className="gl-eyebrow">Customer</span>
+              <h2 className="gl-h2" style={{ marginTop: 2 }}>{selected.name || 'Unknown'}</h2>
+              <div className="gl-row" style={{ gap: 14, marginTop: 6 }}>
+                {selected.email && <span style={meta}><Mail size={12} /> {selected.email}</span>}
+                {selected.phone && <span style={meta}><Phone size={12} /> {selected.phone}</span>}
+                <span style={meta}>
+                  <Calendar size={12} />
+                  Joined {new Date(selected.created_at || Date.now()).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
+                </span>
+              </div>
             </div>
           </div>
-          <div className="flex gap-4 flex-wrap">
-            {[
-              { label: 'Total Orders', value: custOrders.length, color: 'text-primary' },
-              { label: 'Paid Orders', value: custOrders.filter(o=>o.status==='paid').length, color: 'text-green-400' },
-              { label: 'Total Spent', value: `$${totalSpent.toFixed(0)}`, color: 'text-yellow-400' },
-              { label: 'Loyalty Pts', value: selected.loyalty_points || 0, color: 'text-blue-400' },
-            ].map(({ label, value, color }) => (
-              <div key={label} className="bg-white/5 rounded-2xl px-5 py-3 text-center border border-white/5">
-                <p className={`text-xl font-black ${color}`}>{value}</p>
-                <p className="text-[9px] text-text-muted uppercase font-bold mt-1">{label}</p>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" style={{ marginTop: 16 }}>
+            {statTiles.map(({ label, value, ink }) => (
+              <div key={label} className="gl-kpi">
+                <span className="gl-kpi__label" style={{ minWidth: 0 }}>{label}</span>
+                <span className="gl-kpi__value" style={{ color: ink, fontSize: 22 }}>{value}</span>
               </div>
             ))}
           </div>
         </div>
 
-        {/* Orders */}
+        {/* Order history */}
         <div>
-          <h3 className="text-sm font-black text-white uppercase tracking-widest mb-3 flex items-center gap-2">
-            <ClipboardList size={15} className="text-primary" /> Order History
-          </h3>
+          <div className="gl-section-head">
+            <div>
+              <span className="gl-eyebrow">Purchase history</span>
+              <h3 className="gl-h3">Order history</h3>
+            </div>
+            <span className="gl-muted" style={{ fontSize: 12 }}>
+              {custOrders.length} {custOrders.length === 1 ? 'order' : 'orders'}
+            </span>
+          </div>
           {ordLoading ? (
-            <div className="flex justify-center py-10"><Loader size={24} className="animate-spin text-primary" /></div>
+            <div className="space-y-2">
+              {[0, 1, 2, 3].map(i => <div key={i} className="gl-skeleton" style={{ height: 46, borderRadius: 'var(--gl-r-sm)' }} />)}
+            </div>
           ) : custOrders.length === 0 ? (
-            <div className="py-14 text-center bg-secondary/40 rounded-3xl border border-white/5 text-text-muted">
-              <ClipboardList size={36} className="mx-auto mb-3 opacity-20" />
-              <p className="font-bold text-sm uppercase">No orders yet</p>
+            <div className="gl-empty">
+              <ClipboardList size={30} style={{ color: 'var(--gl-ink-faint)' }} />
+              <p className="gl-empty__title">No orders yet</p>
+              <p className="gl-muted">Once this guest orders, the history shows up here.</p>
             </div>
           ) : (
-            <div className="bg-secondary/40 rounded-3xl border border-white/5 overflow-hidden">
-              <div className="flex px-6 py-3 bg-white/5 text-[10px] font-bold text-text-muted uppercase tracking-widest border-b border-white/5">
-                <div className="w-[14%]">Order #</div><div className="w-[20%]">Date</div><div className="w-[15%]">Type</div>
-                <div className="w-[12%]">Table</div><div className="w-[14%]">Total</div><div className="w-[15%]">Status</div><div className="w-[10%]">Rating</div>
+            <>
+              <div className="gl-table-wrap">
+                <table className="gl-table" style={{ minWidth: 720 }}>
+                  <thead>
+                    <tr>
+                      <th scope="col">Order</th>
+                      <th scope="col">Date</th>
+                      <th scope="col">Type</th>
+                      <th scope="col">Table</th>
+                      <th scope="col" className="is-num">Total</th>
+                      <th scope="col">Status</th>
+                      <th scope="col" className="is-num">Rating</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {custOrders.map(o => (
+                      <tr key={o._id}>
+                        <td style={{ fontWeight: 700, color: 'var(--gl-accent-hover)' }}>#{o.order_number}</td>
+                        <td style={{ color: 'var(--gl-ink-muted)' }}>
+                          {new Date(o.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}
+                        </td>
+                        <td>
+                          <span className="gl-badge gl-badge--neutral" style={{ textTransform: 'capitalize' }}>
+                            {(o.order_type || 'dine-in').replace('_', '-')}
+                          </span>
+                        </td>
+                        <td style={{ color: 'var(--gl-ink-muted)' }}>{o.table_number || '—'}</td>
+                        <td className="is-num" style={{ fontWeight: 700, color: 'var(--gl-ink-strong)' }}>₹{o.total}</td>
+                        <td>
+                          <span className={`gl-badge ${CUST_ORDER_BADGE[o.status] || 'gl-badge--neutral'}`} style={{ textTransform: 'capitalize' }}>
+                            {(o.status || '—').replace(/_/g, ' ')}
+                          </span>
+                        </td>
+                        <td className="is-num" style={{ fontWeight: 700, color: o.rating ? '#b45309' : 'var(--gl-ink-faint)' }}>
+                          {o.rating ? `★ ${o.rating}` : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-              <div className="divide-y divide-white/5 max-h-[480px] overflow-y-auto">
-                {custOrders.map(o => (
-                  <div key={o._id} className="flex items-center px-6 py-3.5 hover:bg-white/3 transition-all">
-                    <div className="w-[14%] text-sm font-black text-primary">#{o.order_number}</div>
-                    <div className="w-[20%] text-xs text-white/60">{new Date(o.created_at).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'2-digit'})}</div>
-                    <div className="w-[15%]"><span className="text-[9px] font-bold px-2 py-1 rounded-lg bg-white/5 text-white/50 uppercase">{(o.order_type||'dine-in').replace('_','-')}</span></div>
-                    <div className="w-[12%] text-sm text-white/60">{o.table_number||'—'}</div>
-                    <div className="w-[14%] text-sm font-black text-white">${o.total}</div>
-                    <div className="w-[15%]"><span className={`text-[9px] font-bold px-2 py-1 rounded-lg uppercase border ${STATUS_COLORS[o.status]||'bg-white/5 text-white/40 border-white/10'}`}>{STATUS_LABELS[o.status]||o.status}</span></div>
-                    <div className="w-[10%] text-sm text-yellow-400 font-bold">{o.rating ? `★ ${o.rating}` : '—'}</div>
-                  </div>
-                ))}
-              </div>
-              <div className="px-6 py-3 bg-white/3 border-t border-white/5 flex justify-between text-xs font-bold text-text-muted">
-                <span>{custOrders.length} orders</span>
-                <span className="text-primary">${totalSpent.toFixed(2)} paid</span>
-              </div>
-            </div>
+              <p className="gl-muted" style={{ fontSize: 12, marginTop: 8, textAlign: 'right' }}>
+                ₹{totalSpent.toFixed(2)} paid across {custOrders.filter(o => o.status === 'paid').length}{' '}
+                {custOrders.filter(o => o.status === 'paid').length === 1 ? 'order' : 'orders'}
+              </p>
+            </>
           )}
         </div>
       </div>
@@ -8586,88 +9844,88 @@ const CustomersPanel = () => {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between flex-wrap gap-4">
+    <div className="space-y-5">
+      <div className="gl-section-head" style={{ marginBottom: 0 }}>
         <div>
-          <h2 className="text-2xl font-black text-white">All Customers</h2>
-          <p className="text-xs text-text-muted mt-1">{customers.length} registered customers</p>
+          <span className="gl-eyebrow">Partners · guests</span>
+          <h2 className="gl-h2" style={{ marginTop: 2 }}>Customers</h2>
+          <p className="gl-muted">
+            {customers.length} registered {customers.length === 1 ? 'customer' : 'customers'}
+            {search.trim() ? ` · ${filtered.length} matching` : ''}
+          </p>
         </div>
-        <div className="flex items-center gap-2">
-          <button onClick={loadCustomers} className="flex items-center gap-2 px-4 py-2 bg-white/5 border border-white/10 rounded-xl text-xs font-bold text-text-muted hover:text-white hover:bg-white/10 transition-all">
+        <div className="gl-row" style={{ gap: 8 }}>
+          <button onClick={loadCustomers} className="gl-btn gl-btn-secondary gl-btn-sm">
             <RefreshCw size={13} /> Refresh
           </button>
-          <button
-            onClick={() => {
-              // Download customers as CSV
-              const headers = ['Name','Email','Phone','Orders','Loyalty Points','Status','Joined'];
-              const rows = customers.map(u => [
-                u.name || '',
-                u.email || '',
-                u.phone || '',
-                u.order_count || 0,
-                u.loyalty_points || 0,
-                u.is_active ? 'Active' : 'Inactive',
-                u.created_at ? new Date(u.created_at).toLocaleDateString() : '',
-              ]);
-              const csv = [headers, ...rows].map(r => r.map(v => `"${String(v).replace(/"/g,'""')}"`).join(',')).join('\n');
-              const blob = new Blob([csv], { type: 'text/csv' });
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement('a'); a.href = url; a.download = 'biryanibox_customers.csv';
-              document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
-            }}
-            className="flex items-center gap-2 px-4 py-2 bg-green-500/10 border border-green-500/20 rounded-xl text-xs font-black text-green-400 hover:bg-green-500/20 transition-all uppercase tracking-widest">
-            ⬇ Download CSV
+          <button onClick={downloadCsv}
+            className="gl-btn gl-btn-sm" style={{ background: 'var(--gl-success-soft)', color: '#15803d', borderColor: 'rgba(22, 163, 74, 0.26)' }}>
+            Export CSV
           </button>
-        <div className="relative">
-          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/30" />
-          <input
-            value={search} onChange={e => setSearch(e.target.value)}
-            placeholder="Search by name, email or phone…"
-            className="bg-white/5 border border-white/10 rounded-xl pl-9 pr-4 py-2.5 text-sm text-white placeholder-white/20 focus:outline-none focus:border-primary/40 w-72"
-          />
-        </div>
         </div>
       </div>
 
+      {/* Search sits on its own row so the header never crowds on phones */}
+      <div style={{ position: 'relative', maxWidth: 380 }}>
+        <Search size={14} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--gl-ink-faint)' }} />
+        <input id="customer-search" name="customer-search" value={search} onChange={e => setSearch(e.target.value)}
+          placeholder="Search by name, email or phone…" aria-label="Search customers"
+          className="gl-input" style={{ paddingLeft: 34 }} />
+      </div>
+
       {loading ? (
-        <div className="flex justify-center py-20"><Loader size={28} className="animate-spin text-primary" /></div>
+        <div className="space-y-2">
+          {[0, 1, 2, 3, 4].map(i => <div key={i} className="gl-skeleton" style={{ height: 52, borderRadius: 'var(--gl-r-sm)' }} />)}
+        </div>
       ) : filtered.length === 0 ? (
-        <div className="py-20 text-center bg-secondary/40 rounded-3xl border border-white/5 text-text-muted">
-          <Users size={40} className="mx-auto mb-3 opacity-20" />
-          <p className="font-bold text-sm uppercase tracking-widest">No customers found</p>
+        <div className="gl-empty">
+          <Users size={30} style={{ color: 'var(--gl-ink-faint)' }} />
+          <p className="gl-empty__title">No customers found</p>
+          <p className="gl-muted">
+            {search.trim() ? 'Try a shorter search term.' : 'Customers appear here after their first sign-up.'}
+          </p>
         </div>
       ) : (
-        <div className="bg-secondary/40 rounded-3xl border border-white/5 overflow-hidden">
-          <div className="flex px-6 py-3 bg-white/5 text-[10px] font-bold text-text-muted uppercase tracking-widest border-b border-white/5">
-            <div className="w-[30%]">Customer</div>
-            <div className="w-[25%]">Email</div>
-            <div className="w-[15%]">Phone</div>
-            <div className="w-[12%]">Orders</div>
-            <div className="w-[10%]">Points</div>
-            <div className="w-[8%]">Status</div>
-          </div>
-          <div className="divide-y divide-white/5">
-            {filtered.map(c => (
-              <div key={c._id} onClick={() => openCustomer(c)}
-                className="flex items-center px-6 py-4 hover:bg-white/5 cursor-pointer transition-all group">
-                <div className="w-[30%] flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-full overflow-hidden border border-primary/20 shrink-0">
-                    <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${c.name||c._id}`} alt="" />
-                  </div>
-                  <p className="text-sm font-bold text-white group-hover:text-primary transition-colors">{c.name || '—'}</p>
-                </div>
-                <div className="w-[25%] text-xs text-white/50 truncate">{c.email || '—'}</div>
-                <div className="w-[15%] text-xs text-white/50">{c.phone || '—'}</div>
-                <div className="w-[12%] text-sm font-black text-primary">{c.order_count || 0}</div>
-                <div className="w-[10%] text-sm font-bold text-yellow-400">{c.loyalty_points || 0}</div>
-                <div className="w-[8%]">
-                  <span className={`text-[9px] font-bold px-2 py-1 rounded-full uppercase ${c.is_active !== false ? 'bg-green-500/20 text-green-400' : 'bg-red-500/20 text-red-400'}`}>
-                    {c.is_active !== false ? 'Active' : 'Off'}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
+        <div className="gl-table-wrap">
+          <table className="gl-table" style={{ minWidth: 760 }}>
+            <thead>
+              <tr>
+                <th scope="col">Customer</th>
+                <th scope="col">Email</th>
+                <th scope="col">Phone</th>
+                <th scope="col" className="is-num">Orders</th>
+                <th scope="col" className="is-num">Points</th>
+                <th scope="col">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map(c => (
+                <tr key={c._id} onClick={() => openCustomer(c)}
+                  onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openCustomer(c); } }}
+                  tabIndex={0} style={{ cursor: 'pointer' }}>
+                  <td>
+                    <div className="gl-row" style={{ gap: 10, flexWrap: 'nowrap' }}>
+                      <span style={{ width: 30, height: 30, borderRadius: 'var(--gl-r-pill)', overflow: 'hidden', border: '1px solid var(--gl-line)', flexShrink: 0 }}>
+                        <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${c.name || c._id}`} alt="" style={{ width: '100%', height: '100%' }} />
+                      </span>
+                      <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--gl-ink-strong)' }}>{c.name || '—'}</span>
+                    </div>
+                  </td>
+                  <td style={{ fontSize: 12, color: 'var(--gl-ink-muted)', maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {c.email || '—'}
+                  </td>
+                  <td style={{ fontSize: 12, color: 'var(--gl-ink-muted)' }}>{c.phone || '—'}</td>
+                  <td className="is-num" style={{ fontWeight: 700, color: 'var(--gl-accent-hover)' }}>{c.order_count || 0}</td>
+                  <td className="is-num" style={{ fontWeight: 700, color: '#b45309' }}>{c.loyalty_points || 0}</td>
+                  <td>
+                    {c.is_active !== false
+                      ? <span className="gl-badge gl-badge--success">Active</span>
+                      : <span className="gl-badge gl-badge--error">Inactive</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
     </div>
@@ -8758,12 +10016,13 @@ const MyProfilePanel = ({ user }) => {
     finally { setSaving(false); }
   };
 
-  const roleBadgeColor = {
-    owner:   'bg-purple-500/20 text-purple-400 border-purple-500/30',
-    manager: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
-    waiter: 'bg-green-500/20 text-green-400 border-green-500/30',
-    chef:    'bg-orange-500/20 text-orange-400 border-orange-500/30',
-    delivery:'bg-cyan-500/20 text-cyan-400 border-cyan-500/30',
+  // Light tints so the role reads on a white panel and matches Staff Profile
+  const roleChip = {
+    owner:    'bg-violet-50 text-violet-700 border-violet-200',
+    manager:  'bg-blue-50 text-blue-700 border-blue-200',
+    waiter:   'bg-emerald-50 text-emerald-700 border-emerald-200',
+    chef:     'bg-orange-50 text-orange-700 border-orange-200',
+    delivery: 'bg-cyan-50 text-cyan-700 border-cyan-200',
   };
 
   const TABS = [
@@ -8774,52 +10033,55 @@ const MyProfilePanel = ({ user }) => {
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
-      {/* Profile Hero Card */}
-      <div className="bg-secondary/40 rounded-3xl border border-white/10 p-4 md:p-8">
+      {/* Profile hero */}
+      <div className="gl-panel">
         <div className="flex items-center gap-6 flex-wrap">
           {/* Avatar */}
           <div className="relative shrink-0">
-            <div className="w-24 h-24 rounded-2xl overflow-hidden border-2 border-primary/40 shadow-xl shadow-primary/10">
+            <div className="w-24 h-24 rounded-2xl overflow-hidden"
+              style={{ border: '1px solid var(--gl-accent-line)', background: 'var(--gl-surface-sunken)', boxShadow: 'var(--gl-shadow-2)' }}>
               <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${user.name || user._id}`} alt="" className="w-full h-full" />
             </div>
-            <div className="absolute -bottom-1 -right-1 w-6 h-6 bg-green-500 rounded-full border-2 border-secondary flex items-center justify-center">
-              <span className="text-[7px] font-black text-white">●</span>
-            </div>
+            <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full" aria-hidden="true"
+              style={{ background: '#16a34a', border: '2px solid var(--gl-surface)' }} />
           </div>
 
           {/* Info */}
           <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-3 flex-wrap mb-1">
-              <h2 className="text-3xl font-black text-white">{form.name || user.name}</h2>
-              <span className={`text-xs font-black px-3 py-1 rounded-full border uppercase ${roleBadgeColor[user.role] || 'bg-white/5 text-text-muted border-white/10'}`}>
-                {user.role}
-              </span>
+            <span className="gl-eyebrow">My account</span>
+            <div className="flex items-center gap-2 flex-wrap" style={{ marginTop: 2 }}>
+              <h2 className="gl-h2 truncate">{form.name || user.name}</h2>
+              <span className={`gl-badge capitalize border ${roleChip[user.role] || 'gl-badge--neutral'}`}>{user.role}</span>
+              {user.is_verified && <span className="gl-badge gl-badge--success">Verified</span>}
             </div>
-            <div className="flex flex-wrap gap-4 mt-2 text-xs text-text-muted">
-              <span className="flex items-center gap-1.5"><Mail size={11} className="text-primary" />{user.email}</span>
-              {(form.phone || user.phone) && <span className="flex items-center gap-1.5"><Phone size={11} className="text-primary" />{form.phone || user.phone}</span>}
-              {(form.city || user.city) && <span className="flex items-center gap-1.5"><MapPin size={11} className="text-primary" />{form.city || user.city}</span>}
+            <div className="flex flex-wrap gap-x-5 gap-y-2 mt-3 gl-muted" style={{ fontSize: 11 }}>
+              <span className="flex items-center gap-1.5"><Mail size={11} style={{ color: 'var(--gl-accent)' }} />{user.email}</span>
+              {(form.phone || user.phone) && <span className="flex items-center gap-1.5"><Phone size={11} style={{ color: 'var(--gl-accent)' }} />{form.phone || user.phone}</span>}
+              {(form.city || user.city) && <span className="flex items-center gap-1.5"><MapPin size={11} style={{ color: 'var(--gl-accent)' }} />{form.city || user.city}</span>}
             </div>
           </div>
 
-          {/* Employee ID */}
-          <div className="text-right shrink-0">
-            <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest">Employee ID</p>
-            <p className="text-lg font-black text-white font-mono">BB-{(user._id || '').slice(-6).toUpperCase()}</p>
-            <p className="text-[10px] text-text-muted mt-1">Since {user.joining_date ? new Date(user.joining_date).toLocaleDateString('en-US',{month:'short',year:'numeric'}) : 'N/A'}</p>
+          {/* Employee ID — own row on mobile so the name keeps its width */}
+          <div className="flex flex-col items-start gap-1.5 shrink-0 w-full md:w-auto md:items-end">
+            <span className="gl-badge gl-badge--neutral font-mono">BB-{(user._id || '').slice(-6).toUpperCase()}</span>
+            <span className="gl-muted" style={{ fontSize: 10 }}>
+              {user.joining_date
+                ? `Since ${new Date(user.joining_date).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}`
+                : 'Joining date not set'}
+            </span>
           </div>
         </div>
 
-        {/* Quick stats row */}
-        <div className="grid grid-cols-3 gap-2 md:gap-4 mt-6 pt-6 border-t border-white/5">
+        {/* Quick stats */}
+        <div className="grid grid-cols-3 gap-2 md:gap-4" style={{ marginTop: 20, paddingTop: 18, borderTop: '1px solid var(--gl-line)' }}>
           {[
-            { label: 'Total Shifts',  value: shiftStats.total,          color: 'text-primary'    },
-            { label: 'Hours Worked',  value: shiftStats.hours + 'h',    color: 'text-green-400'  },
-            { label: 'Orders Served', value: orderStats.total,          color: 'text-orange-400' },
-          ].map(({ label, value, color }) => (
-            <div key={label} className="bg-white/5 rounded-2xl p-4 text-center">
-              <p className={`text-2xl font-black ${color}`}>{value}</p>
-              <p className="text-[10px] text-text-muted uppercase font-bold tracking-widest mt-1">{label}</p>
+            { label: 'Total shifts',  value: shiftStats.total,       ink: 'var(--gl-accent-hover)' },
+            { label: 'Hours worked',  value: shiftStats.hours + 'h', ink: '#15803d' },
+            { label: 'Orders served', value: orderStats.total,       ink: '#b45309' },
+          ].map(({ label, value, ink }) => (
+            <div key={label} style={{ background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-md)', padding: '14px 6px', textAlign: 'center' }}>
+              <p style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-.02em', color: ink }}>{value}</p>
+              <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--gl-ink-muted)', marginTop: 3 }}>{label}</p>
             </div>
           ))}
         </div>
@@ -8829,10 +10091,10 @@ const MyProfilePanel = ({ user }) => {
       <AnimatePresence>{msg.text && <Flash msg={msg} />}</AnimatePresence>
 
       {/* Tabs */}
-      <div className="flex gap-1 bg-white/5 p-1.5 rounded-2xl border border-white/8 w-fit">
+      <div className="flex gap-1.5 flex-wrap">
         {TABS.map(t => (
           <button key={t.id} onClick={() => setTab(t.id)}
-            className={`flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all ${tab === t.id ? 'bg-primary text-white shadow-lg shadow-primary/20' : 'text-text-muted hover:text-white'}`}>
+            className={`gl-chip gl-chip--interactive ${tab === t.id ? 'is-active' : ''}`}>
             <t.icon size={13} /> {t.label}
           </button>
         ))}
@@ -8840,12 +10102,15 @@ const MyProfilePanel = ({ user }) => {
 
       {/* ── PROFILE TAB ─────────────────────────────────────────── */}
       {tab === 'profile' && (
-        <div className="bg-secondary/40 rounded-3xl border border-white/10 p-4 md:p-8 space-y-6">
-          <div className="flex items-center justify-between">
-            <h3 className="text-base md:text-lg font-black text-white flex items-center gap-2"><User size={18} className="text-primary" />Personal Information</h3>
+        <div className="gl-panel">
+          <div className="gl-panel-head">
+            <div>
+              <span className="gl-eyebrow">Details</span>
+              <h3 className="gl-h3">Personal information</h3>
+            </div>
             <button onClick={() => setEditing(e => !e)}
-              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest transition-all ${editing ? 'bg-white/10 text-text-muted' : 'bg-primary/10 border border-primary/30 text-primary hover:bg-primary hover:text-white'}`}>
-              {editing ? <><X size={13} /> Cancel</> : <><Edit2 size={13} /> Edit Profile</>}
+              className={`gl-btn gl-btn-sm ${editing ? 'gl-btn-secondary' : 'gl-btn-primary'}`}>
+              {editing ? <><X size={13} /> Cancel</> : <><Edit2 size={13} /> Edit profile</>}
             </button>
           </div>
 
@@ -8854,27 +10119,26 @@ const MyProfilePanel = ({ user }) => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
                 {/* Name */}
                 <div>
-                  <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Full Name *</label>
-                  <input required value={form.name} onChange={sf('name')}
-                    className="w-full bg-bg-main border border-white/20 p-3 rounded-xl focus:border-primary outline-none text-white text-sm" style={{ colorScheme: "dark" }} />
+                  <label htmlFor="profile-name" className="gl-label">Full Name *</label>
+                  <input id="profile-name" required value={form.name} onChange={sf('name')} autoComplete="name"
+                    className="gl-input" />
                 </div>
                 {/* Phone */}
                 <div>
-                  <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Phone</label>
-                  <input value={form.phone} onChange={sf('phone')} placeholder="+1 555 000 0000"
-                    className="w-full bg-bg-main border border-white/20 p-3 rounded-xl focus:border-primary outline-none text-white text-sm" style={{ colorScheme: "dark" }} />
+                  <label htmlFor="profile-phone" className="gl-label">Phone</label>
+                  <input id="profile-phone" value={form.phone} onChange={sf('phone')} placeholder="+1 555 000 0000" autoComplete="tel"
+                    className="gl-input" />
                 </div>
                 {/* DOB */}
                 <div>
-                  <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Date of Birth</label>
-                  <input type="date" value={form.dob} onChange={sf('dob')}
-                    className="w-full bg-bg-main border border-white/20 p-3 rounded-xl focus:border-primary outline-none text-white text-sm" style={{ colorScheme: "dark" }} />
+                  <label htmlFor="profile-dob" className="gl-label">Date of Birth</label>
+                  <input id="profile-dob" type="date" value={form.dob} onChange={sf('dob')}
+                    className="gl-input" />
                 </div>
                 {/* Gender */}
                 <div>
-                  <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Gender</label>
-                  <select value={form.gender} onChange={sf('gender')}
-                    className="w-full bg-bg-main border border-white/10 p-3 rounded-xl focus:border-primary outline-none text-white text-sm">
+                  <label htmlFor="profile-gender" className="gl-label">Gender</label>
+                  <select id="profile-gender" value={form.gender} onChange={sf('gender')} className="gl-select">
                     <option value="">Select</option>
                     <option value="male">Male</option>
                     <option value="female">Female</option>
@@ -8883,45 +10147,41 @@ const MyProfilePanel = ({ user }) => {
                 </div>
                 {/* Address */}
                 <div className="md:col-span-2">
-                  <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Address</label>
-                  <input value={form.address} onChange={sf('address')} placeholder="Street address"
-                    className="w-full bg-bg-main border border-white/20 p-3 rounded-xl focus:border-primary outline-none text-white text-sm" style={{ colorScheme: "dark" }} />
+                  <label htmlFor="profile-address" className="gl-label">Address</label>
+                  <input id="profile-address" value={form.address} onChange={sf('address')} placeholder="Street address" autoComplete="street-address"
+                    className="gl-input" />
                 </div>
                 {/* City */}
                 <div>
-                  <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">City</label>
-                  <input value={form.city} onChange={sf('city')}
-                    className="w-full bg-bg-main border border-white/20 p-3 rounded-xl focus:border-primary outline-none text-white text-sm" style={{ colorScheme: "dark" }} />
+                  <label htmlFor="profile-city" className="gl-label">City</label>
+                  <input id="profile-city" value={form.city} onChange={sf('city')} autoComplete="address-level2"
+                    className="gl-input" />
                 </div>
                 {/* State */}
                 <div>
-                  <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">State</label>
-                  <input value={form.state} onChange={sf('state')}
-                    className="w-full bg-bg-main border border-white/20 p-3 rounded-xl focus:border-primary outline-none text-white text-sm" style={{ colorScheme: "dark" }} />
+                  <label htmlFor="profile-state" className="gl-label">State</label>
+                  <input id="profile-state" value={form.state} onChange={sf('state')} autoComplete="address-level1"
+                    className="gl-input" />
                 </div>
                 {/* Emergency Contact Name */}
                 <div>
-                  <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Emergency Contact Name</label>
-                  <input value={form.emergency_contact_name} onChange={sf('emergency_contact_name')}
-                    className="w-full bg-bg-main border border-white/20 p-3 rounded-xl focus:border-primary outline-none text-white text-sm" style={{ colorScheme: "dark" }} />
+                  <label htmlFor="profile-ec-name" className="gl-label">Emergency Contact Name</label>
+                  <input id="profile-ec-name" value={form.emergency_contact_name} onChange={sf('emergency_contact_name')} autoComplete="off"
+                    className="gl-input" />
                 </div>
                 {/* Emergency Contact Phone */}
                 <div>
-                  <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Emergency Contact Phone</label>
-                  <input value={form.emergency_contact_phone} onChange={sf('emergency_contact_phone')}
-                    className="w-full bg-bg-main border border-white/20 p-3 rounded-xl focus:border-primary outline-none text-white text-sm" style={{ colorScheme: "dark" }} />
+                  <label htmlFor="profile-ec-phone" className="gl-label">Emergency Contact Phone</label>
+                  <input id="profile-ec-phone" value={form.emergency_contact_phone} onChange={sf('emergency_contact_phone')} autoComplete="off"
+                    className="gl-input" />
                 </div>
               </div>
-              <div className="flex gap-3 pt-2">
-                <button type="submit" disabled={saving}
-                  className="flex items-center gap-2 px-8 py-3 bg-primary text-white rounded-xl text-xs font-black uppercase tracking-widest hover:bg-primary-hover disabled:opacity-60 transition-all">
+              <div className="flex gap-3 flex-wrap" style={{ paddingTop: 6 }}>
+                <button type="submit" disabled={saving} className="gl-btn gl-btn-primary">
                   {saving ? <Loader size={13} className="animate-spin" /> : <Save size={13} />}
-                  {saving ? 'Saving…' : 'Save Changes'}
+                  {saving ? 'Saving…' : 'Save changes'}
                 </button>
-                <button type="button" onClick={() => setEditing(false)}
-                  className="px-8 py-3 border border-white/20 rounded-xl text-xs font-black uppercase tracking-widest hover:bg-white/5 transition-all">
-                  Cancel
-                </button>
+                <button type="button" onClick={() => setEditing(false)} className="gl-btn gl-btn-secondary">Cancel</button>
               </div>
             </form>
           ) : (
@@ -8930,7 +10190,7 @@ const MyProfilePanel = ({ user }) => {
                 { label: 'Full Name',        value: user.name },
                 { label: 'Email',            value: user.email },
                 { label: 'Phone',            value: form.phone || user.phone || '—' },
-                { label: 'Role',             value: user.role },
+                { label: 'Role',             value: user.role ? user.role.charAt(0).toUpperCase() + user.role.slice(1) : '—' },
                 { label: 'Employee ID',      value: `BB-${(user._id||'').slice(-6).toUpperCase()}` },
                 { label: 'Date of Birth',    value: (form.dob||user.dob) ? new Date(form.dob||user.dob).toLocaleDateString('en-US',{day:'numeric',month:'long',year:'numeric'}) : '—' },
                 { label: 'Gender',           value: (form.gender||user.gender) ? (form.gender||user.gender).charAt(0).toUpperCase()+(form.gender||user.gender).slice(1) : '—' },
@@ -8940,11 +10200,11 @@ const MyProfilePanel = ({ user }) => {
                 { label: 'Emergency Contact',value: (form.emergency_contact_name||user.emergency_contact_name) || '—' },
                 { label: 'Emergency Phone',  value: (form.emergency_contact_phone||user.emergency_contact_phone) || '—' },
                 { label: 'Joining Date',     value: user.joining_date ? new Date(user.joining_date).toLocaleDateString('en-US',{day:'numeric',month:'long',year:'numeric'}) : '—' },
-                { label: 'Salary',           value: user.salary ? `$${Number(user.salary).toLocaleString()}/mo` : '—' },
+                { label: 'Salary',           value: user.salary ? `₹${Number(user.salary).toLocaleString()}/mo` : '—' },
               ].map(({ label, value }) => (
-                <div key={label} className="bg-white/5 rounded-xl p-4 border border-white/5">
-                  <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1">{label}</p>
-                  <p className="font-bold text-white text-sm truncate">{value}</p>
+                <div key={label} style={{ background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-md)', padding: '11px 14px', minWidth: 0 }}>
+                  <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.07em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)', marginBottom: 3 }}>{label}</p>
+                  <p className="truncate" title={String(value)} style={{ fontSize: 13, fontWeight: 700, color: 'var(--gl-ink-strong)' }}>{value}</p>
                 </div>
               ))}
             </div>
@@ -8954,43 +10214,53 @@ const MyProfilePanel = ({ user }) => {
 
       {/* ── SECURITY TAB ────────────────────────────────────────── */}
       {tab === 'security' && (
-        <div className="bg-secondary/40 rounded-3xl border border-white/10 p-4 md:p-8 space-y-6">
-          <h3 className="text-base md:text-lg font-black text-white flex items-center gap-2"><Shield size={18} className="text-primary" />Change Password</h3>
-          <form onSubmit={handleChangePassword} className="space-y-4 max-w-md">
+        <div className="gl-panel">
+          <div className="gl-panel-head">
             <div>
-              <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Current Password *</label>
-              <input type="password" required value={pwForm.current_password} onChange={spw('current_password')}
-                placeholder="Enter current password"
-                className="w-full bg-bg-main border border-white/20 p-3 rounded-xl focus:border-primary outline-none text-white text-sm" style={{ colorScheme: "dark" }} />
+              <span className="gl-eyebrow">Security</span>
+              <h3 className="gl-h3">Change password</h3>
             </div>
-            <div>
-              <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">New Password *</label>
-              <input type="password" required value={pwForm.new_password} onChange={spw('new_password')}
-                placeholder="At least 6 characters"
-                className="w-full bg-bg-main border border-white/20 p-3 rounded-xl focus:border-primary outline-none text-white text-sm" style={{ colorScheme: "dark" }} />
+          </div>
+          {/* Password form + tips sit side by side so the panel doesn't read half-empty */}
+          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_250px] items-start" style={{ gap: 20 }}>
+            <form onSubmit={handleChangePassword} className="space-y-4">
+              {/* Hidden username so password managers can pair the credential */}
+              <input type="email" name="username" autoComplete="username" value={user.email || ''} readOnly
+                tabIndex={-1} aria-hidden="true" style={{ display: 'none' }} />
+              <div>
+                <label htmlFor="pw-current" className="gl-label">Current password *</label>
+                <PasswordField id="pw-current" value={pwForm.current_password} onChange={spw('current_password')}
+                  placeholder="Enter current password" required autoComplete="current-password" />
+              </div>
+              <div>
+                <label htmlFor="pw-new" className="gl-label">New password *</label>
+                <PasswordField id="pw-new" value={pwForm.new_password} onChange={spw('new_password')}
+                  placeholder="At least 6 characters" required />
+              </div>
+              <div>
+                <label htmlFor="pw-confirm" className="gl-label">Confirm new password *</label>
+                <PasswordField id="pw-confirm" value={pwForm.confirm_password} onChange={spw('confirm_password')}
+                  placeholder="Repeat new password" required
+                  invalid={Boolean(pwForm.confirm_password && pwForm.new_password !== pwForm.confirm_password)} />
+                {pwForm.confirm_password && pwForm.new_password !== pwForm.confirm_password && (
+                  <p className="gl-error-text" style={{ marginTop: 6 }}>Passwords do not match</p>
+                )}
+              </div>
+              <button type="submit" disabled={saving || (pwForm.confirm_password && pwForm.new_password !== pwForm.confirm_password)}
+                className="gl-btn gl-btn-primary">
+                {saving ? <Loader size={13} className="animate-spin" /> : <Shield size={13} />}
+                {saving ? 'Updating…' : 'Update password'}
+              </button>
+            </form>
+
+            <div style={{ background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-md)', padding: '14px 16px' }}>
+              <p style={{ fontSize: 10, fontWeight: 800, letterSpacing: '.07em', textTransform: 'uppercase', color: 'var(--gl-ink-muted)', marginBottom: 8 }}>Security tips</p>
+              <ul className="gl-muted" style={{ fontSize: 12, lineHeight: 1.9 }}>
+                <li>• Use at least 8 characters with a mix of letters and numbers</li>
+                <li>• Never share your password with anyone</li>
+                <li>• Change your password every 90 days</li>
+              </ul>
             </div>
-            <div>
-              <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Confirm New Password *</label>
-              <input type="password" required value={pwForm.confirm_password} onChange={spw('confirm_password')}
-                placeholder="Repeat new password"
-                className={`w-full bg-bg-main border p-3 rounded-xl outline-none text-white text-sm ${pwForm.confirm_password && pwForm.new_password !== pwForm.confirm_password ? 'border-red-500/50 focus:border-red-500' : 'border-white/10 focus:border-primary'}`} />
-              {pwForm.confirm_password && pwForm.new_password !== pwForm.confirm_password && (
-                <p className="text-xs text-red-400 mt-1 font-bold">Passwords do not match</p>
-              )}
-            </div>
-            <button type="submit" disabled={saving || (pwForm.confirm_password && pwForm.new_password !== pwForm.confirm_password)}
-              className="flex items-center gap-2 px-8 py-3 bg-primary text-white rounded-xl text-xs font-black uppercase tracking-widest hover:bg-primary-hover disabled:opacity-60 transition-all">
-              {saving ? <Loader size={13} className="animate-spin" /> : <Shield size={13} />}
-              {saving ? 'Updating…' : 'Update Password'}
-            </button>
-          </form>
-          <div className="bg-white/5 border border-white/10 rounded-2xl p-5 mt-2">
-            <p className="text-xs font-black text-white uppercase tracking-widest mb-2">🔒 Security Tips</p>
-            <ul className="space-y-1 text-xs text-text-muted">
-              <li>• Use at least 8 characters with a mix of letters and numbers</li>
-              <li>• Never share your password with anyone</li>
-              <li>• Change your password every 90 days</li>
-            </ul>
           </div>
         </div>
       )}
@@ -8998,37 +10268,42 @@ const MyProfilePanel = ({ user }) => {
       {/* ── STATS TAB ───────────────────────────────────────────── */}
       {tab === 'stats' && (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
             {[
-              { label: 'Total Shifts',    value: shiftStats.total,       icon: UserCheck,    color: 'text-primary',    bg: 'bg-primary/10'    },
-              { label: 'Hours Logged',    value: shiftStats.hours + 'h', icon: Clock,        color: 'text-green-400',  bg: 'bg-green-500/10'  },
-              { label: 'Today\'s Shifts', value: shiftStats.today,       icon: Activity,     color: 'text-blue-400',   bg: 'bg-blue-500/10'   },
-              { label: 'Orders Handled',  value: orderStats.total,       icon: ClipboardList, color: 'text-orange-400', bg: 'bg-orange-500/10' },
-            ].map(({ label, value, icon: Icon, color, bg }) => (
-              <div key={label} className="bg-secondary/40 rounded-2xl border border-white/5 p-5 flex items-center gap-4">
-                <div className={`w-11 h-11 rounded-xl ${bg} flex items-center justify-center shrink-0`}><Icon size={18} className={color} /></div>
-                <div>
-                  <p className="text-[10px] text-text-muted uppercase font-bold tracking-widest">{label}</p>
-                  <p className={`text-2xl font-black ${color}`}>{value}</p>
+              { label: 'Total shifts',    value: shiftStats.total,       icon: UserCheck,     ink: 'var(--gl-accent-hover)', soft: 'var(--gl-accent-soft)'  },
+              { label: 'Hours logged',    value: shiftStats.hours + 'h', icon: Clock,         ink: '#15803d',                soft: 'var(--gl-success-soft)' },
+              { label: "Today's shifts",  value: shiftStats.today,       icon: Activity,      ink: '#1d4ed8',                soft: 'var(--gl-info-soft)'    },
+              { label: 'Orders handled', value: orderStats.total,        icon: ClipboardList, ink: '#b45309',                soft: 'var(--gl-warning-soft)' },
+            ].map(({ label, value, icon: Icon, ink, soft }) => (
+              <div key={label} className="gl-card" style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 16, minWidth: 0 }}>
+                <div style={{ width: 38, height: 38, borderRadius: 'var(--gl-r-sm)', background: soft, color: ink, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <Icon size={17} />
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</p>
+                  <p style={{ fontSize: 21, fontWeight: 800, letterSpacing: '-.02em', color: ink }}>{value}</p>
                 </div>
               </div>
             ))}
           </div>
 
           {/* Account info summary */}
-          <div className="bg-secondary/40 rounded-3xl border border-white/10 p-4 md:p-6 space-y-4">
-            <h4 className="text-sm font-black text-white uppercase tracking-widest flex items-center gap-2">
-              <User size={15} className="text-primary" /> Account Summary
-            </h4>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+          <div className="gl-panel">
+            <div className="gl-panel-head">
+              <div>
+                <span className="gl-eyebrow">Overview</span>
+                <h3 className="gl-h3">Account summary</h3>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
               {[
-                { label: 'Account Status', value: user.is_active !== false ? '✅ Active' : '❌ Disabled',        color: user.is_active !== false ? 'text-green-400' : 'text-red-400' },
-                { label: 'Verified Email', value: user.is_verified ? '✅ Verified' : '⏳ Pending',              color: user.is_verified ? 'text-green-400' : 'text-yellow-400' },
-                { label: 'Last Check-in',  value: user.last_checkin_at ? new Date(user.last_checkin_at).toLocaleDateString() : '—', color: 'text-white' },
-              ].map(({ label, value, color }) => (
-                <div key={label} className="bg-white/5 rounded-xl p-4 border border-white/5">
-                  <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-1">{label}</p>
-                  <p className={`font-black text-sm ${color}`}>{value}</p>
+                { label: 'Account status', value: user.is_active !== false ? 'Active' : 'Disabled', tone: user.is_active !== false ? 'gl-badge--success' : 'gl-badge--error' },
+                { label: 'Verified email',  value: user.is_verified ? 'Verified' : 'Pending',        tone: user.is_verified ? 'gl-badge--success' : 'gl-badge--warning' },
+                { label: 'Last check-in',   value: user.last_checkin_at ? new Date(user.last_checkin_at).toLocaleDateString() : '—', tone: 'gl-badge--neutral' },
+              ].map(({ label, value, tone }) => (
+                <div key={label} style={{ background: 'var(--gl-surface-sunken)', border: '1px solid var(--gl-line)', borderRadius: 'var(--gl-r-md)', padding: '11px 14px', minWidth: 0 }}>
+                  <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '.07em', textTransform: 'uppercase', color: 'var(--gl-ink-faint)', marginBottom: 6 }}>{label}</p>
+                  <span className={`gl-badge ${tone}`}>{value}</span>
                 </div>
               ))}
             </div>
@@ -9214,33 +10489,43 @@ const navigate = useNavigate();
     }
   }, [_urlTab]);
 
+  // Keep page body in crisp light slate while Admin Panel is open
+  React.useEffect(() => {
+    document.documentElement.classList.add('admin-light-body');
+    document.body.classList.add('admin-light-body');
+    return () => {
+      document.documentElement.classList.remove('admin-light-body');
+      document.body.classList.remove('admin-light-body');
+    };
+  }, []);
+
   return (
-    <div className="min-h-screen bg-bg-main flex">
+    <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex admin-shell">
       <Sidebar activeTab={activeTab} setActiveTab={handleTabChange} user={user} unreadAnnouncements={unreadAnnouncements} onLogout={handleLogout} waiterTableNumbers={waiterTableNumbers} open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-      <div className="flex-1 md:ml-64 flex flex-col min-h-screen overflow-hidden">
+      <div className="flex-1 md:ml-64 flex flex-col min-h-screen min-w-0 bg-[#F8FAFC]">
         <Header title={profileViewUser ? `${profileViewUser.name || 'Staff'} — Profile` : (TITLE_MAP[activeTab] || '')} onRefresh={handleRefresh} loading={refreshing} onMenuToggle={() => setSidebarOpen(o => !o)} />
-        <main className="flex-1 overflow-y-auto px-4 md:px-8 py-3 md:py-4 md:py-6">
+        <main className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6">
           {/* ── Shift Badge — hidden for owner ───────────────────────────── */}
           {user.role !== 'owner' && (
             <div className="flex justify-end mb-4">
-              <ShiftCheckinBadge />
+              <ShiftCheckinBadge onShiftChange={setCheckedIn} />
             </div>
           )}
 
           {/* ── CHECK-IN GATE: staff must check in to access dashboard ──── */}
           {['manager','waiter','chef','delivery'].includes(user.role) && !checkedIn ? (
             <div className="flex flex-col items-center justify-center min-h-[60vh] text-center px-4 md:px-8">
-              <div className="w-20 h-20 bg-primary/10 border border-primary/20 rounded-3xl flex items-center justify-center mb-6">
-                <Shield size={36} className="text-primary" />
+              <div className="w-20 h-20 bg-amber-50 border border-amber-200 rounded-3xl flex items-center justify-center mb-6 shadow-sm">
+                <Shield size={36} className="text-amber-600" />
               </div>
-              <h2 className="text-3xl font-black text-white mb-3">Check In Required</h2>
-              <p className="text-text-muted text-sm max-w-md mb-8">
-                You must check in to access the dashboard. Use the <strong className="text-primary">Check In</strong> button above to start your shift.
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 mb-3">Check In Required</h2>
+              <p className="text-slate-500 text-sm max-w-md mb-8">
+                You must check in to access the dashboard. Use the <strong className="text-amber-600">Check In</strong> button above to start your shift.
               </p>
-              <div className="bg-secondary/40 border border-white/10 rounded-2xl p-6 text-left max-w-sm w-full">
-                <p className="text-[10px] font-black uppercase tracking-widest text-text-muted mb-2">Logged in as</p>
-                <p className="text-white font-black text-lg">{user.name}</p>
-                <p className="text-primary text-xs font-bold uppercase mt-1">{user.role}</p>
+              <div className="bg-white border border-slate-200 rounded-2xl p-6 text-left max-w-sm w-full shadow-sm">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Logged in as</p>
+                <p className="text-slate-900 font-extrabold text-lg">{user.name}</p>
+                <p className="text-amber-700 text-xs font-bold uppercase mt-1">{user.role}</p>
               </div>
             </div>
           ) : (
@@ -9264,7 +10549,7 @@ const navigate = useNavigate();
             {activeTab === 'pos' && (
               <MotionDiv key="pos" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }}>
                 <KitchenFlowBar orders={orders} />
-                <h3 className="text-lg font-black text-white mb-4 flex items-center gap-2"><Plus size={18} className="text-primary" />Place New Order</h3>
+                <h3 className="text-lg font-black text-slate-900 mb-4 flex items-center gap-2"><Plus size={18} className="text-primary" />Place New Order</h3>
                 <POS user={user} />
               </MotionDiv>
             )}

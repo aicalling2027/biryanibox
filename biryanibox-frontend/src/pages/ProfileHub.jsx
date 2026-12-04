@@ -87,7 +87,7 @@ function getStepsForOrder(order) {
 
 const POINTS_RULES = [
   { label: 'Every order placed', pts: '+10 pts', icon: Package },
-  { label: 'Order above $500',   pts: '+25 pts', icon: Zap     },
+  { label: 'Order above ₹500',   pts: '+25 pts', icon: Zap     },
   { label: 'Submit feedback',    pts: '+5 pts',  icon: MessageSquare },
   { label: 'Refer a friend',     pts: '+50 pts', icon: Gift    },
 ];
@@ -160,7 +160,7 @@ const OrderTracker = ({ order }) => {
         </div>
         <div className="text-right">
           <p className="text-[10px] font-black uppercase tracking-widest text-white/30 mb-1">Total</p>
-          <p className="text-2xl font-black text-primary">${(order.total || 0).toFixed(2)}</p>
+          <p className="text-2xl font-black text-primary">₹{(order.total || 0).toFixed(2)}</p>
         </div>
       </div>
 
@@ -743,16 +743,16 @@ const ProfileHub = () => {
                         <p className="text-xs text-white/30 mt-1 capitalize">{o.order_type} · {(o.items || []).length} item{(o.items || []).length !== 1 ? 's' : ''}</p>
                         {(o.coupon_discount > 0 || o.gift_card_discount > 0) && (
                           <p className="text-[10px] text-green-400 mt-1">
-                            {o.coupon_discount > 0 && `🎟 -$${o.coupon_discount.toFixed(2)} coupon `}
-                            {o.gift_card_discount > 0 && `🎁 -$${o.gift_card_discount.toFixed(2)} gift card`}
+                            {o.coupon_discount > 0 && `🎟 -₹${o.coupon_discount.toFixed(2)} coupon `}
+                            {o.gift_card_discount > 0 && `🎁 -₹${o.gift_card_discount.toFixed(2)} gift card`}
                           </p>
                         )}
                       </div>
                       <div className="flex items-center gap-4">
                         <div className="text-right">
-                          <span className="text-xl font-black text-primary">${(o.total || 0).toFixed(2)}</span>
+                          <span className="text-xl font-black text-primary">₹{(o.total || 0).toFixed(2)}</span>
                           {o.subtotal > 0 && o.subtotal !== o.total && (
-                            <p className="text-[10px] text-white/30 line-through">${o.subtotal.toFixed(2)}</p>
+                            <p className="text-[10px] text-white/30 line-through">₹{o.subtotal.toFixed(2)}</p>
                           )}
                         </div>
                         <span className={'text-[10px] font-black uppercase tracking-widest px-3 py-1.5 rounded-full ' + (STATUS_STYLES[o.status] || 'bg-white/10 text-white/40')}>
@@ -771,7 +771,7 @@ const ProfileHub = () => {
             <MotionDiv key="rewards" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
               <h2 className="text-xl font-black mb-5">My Rewards</h2>
 
-              {/* ── $200 Spend Reward Tracker ── */}
+              {/* ── ₹200 Spend Reward Tracker ── */}
               {(() => {
                 const hist = user ? getSpendHistory(user.id || user._id) : { runningTotal: 0, nextMilestone: REWARD_MILESTONE, entries: [], coupons: [] };
                 const spent = hist.runningTotal || 0;
@@ -784,23 +784,23 @@ const ProfileHub = () => {
                   <div className="bg-secondary/40 border border-primary/20 rounded-3xl p-6 mb-6">
                     <div className="flex items-center justify-between mb-4">
                       <p className="text-sm font-black flex items-center gap-2"><TrendingUp size={16} className="text-primary" /> Spend Reward Tracker</p>
-                      <span className="text-[10px] font-black text-primary bg-primary/10 px-3 py-1 rounded-full border border-primary/20">$200 at $1000</span>
+                      <span className="text-[10px] font-black text-primary bg-primary/10 px-3 py-1 rounded-full border border-primary/20">₹200 at ₹1000</span>
                     </div>
                     {/* Progress bar */}
                     <div className="mb-3">
                       <div className="flex justify-between text-xs mb-2">
-                        <span className="text-white/40 font-bold">${spent.toFixed(2)} spent</span>
-                        <span className="text-white/40 font-bold">${remaining.toFixed(2)} to go</span>
+                        <span className="text-white/40 font-bold">₹{spent.toFixed(2)} spent</span>
+                        <span className="text-white/40 font-bold">₹{remaining.toFixed(2)} to go</span>
                       </div>
                       <div className="h-3 bg-white/10 rounded-full overflow-hidden">
                         <div className="h-full bg-primary rounded-full transition-all duration-500" style={{ width: `${pct}%` }} />
                       </div>
-                      <p className="text-[10px] text-white/30 mt-1.5">Next reward at ${nextMs.toLocaleString()}</p>
+                      <p className="text-[10px] text-white/30 mt-1.5">Next reward at ₹{nextMs.toLocaleString()}</p>
                     </div>
                     {/* Unlocked coupons */}
                     {unusedCoupons.length > 0 && (
                       <div className="mt-4 p-4 bg-primary/10 border border-primary/30 rounded-2xl">
-                        <p className="text-xs font-black text-primary mb-2">🎉 $200 Coupon{unusedCoupons.length > 1 ? 's' : ''} Ready!</p>
+                        <p className="text-xs font-black text-primary mb-2">🎉 ₹200 Coupon{unusedCoupons.length > 1 ? 's' : ''} Ready!</p>
                         {unusedCoupons.map(c => (
                           <div key={c.code} className="flex items-center justify-between bg-black/20 rounded-xl px-4 py-2 mb-2">
                             <span className="text-sm font-black text-white tracking-widest">{c.code}</span>
@@ -818,7 +818,7 @@ const ProfileHub = () => {
                           {[...(hist.entries || [])].reverse().slice(0,5).map((e, i) => (
                             <div key={i} className="flex justify-between text-xs">
                               <span className="text-white/40">{e.date}</span>
-                              <span className="text-primary font-bold">+${Number(e.amount).toFixed(2)}</span>
+                              <span className="text-primary font-bold">+₹{Number(e.amount).toFixed(2)}</span>
                             </div>
                           ))}
                         </div>

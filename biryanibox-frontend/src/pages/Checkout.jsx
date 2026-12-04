@@ -7,8 +7,9 @@ import { checkoutAPI, usersAPI, deliveryPricingAPI } from '../services/api';
 import { getOrderType } from '../components/Navbar';
 import {
   CreditCard, MapPin, CheckCircle, ChevronLeft,
-  Home, ShieldCheck, Printer, Truck, Ticket, Tag, X,
+  Home, ShieldCheck, Printer, Truck, Ticket, Tag, X, Flame, MessageSquare,
 } from 'lucide-react';
+import { SPICE_LEVELS, SpiceMeter } from '../components/SpiceMeter';
 
 const Checkout = () => {
   const { cart, total, clearCart } = useCart();
@@ -22,6 +23,10 @@ const Checkout = () => {
   const [deliveryNotes,   setDeliveryNotes]   = useState('');
 
   const [knockBell,       setKnockBell]       = useState(true); // true = ring bell, false = do not disturb
+  // Kitchen preferences travel with the order so the kitchen and the waiter see
+  // exactly what the customer asked for.
+  const [spiceLevel,      setSpiceLevel]      = useState(2);
+  const [instructions,    setInstructions]    = useState('');
   const [loading,         setLoading]         = useState(false);
   const [error,           setError]           = useState('');
   const [orderNumber,     setOrderNumber]     = useState('');
@@ -104,6 +109,8 @@ const Checkout = () => {
         delivery_address: deliveryAddress.trim() || undefined,
         delivery_notes:   deliveryNotes.trim()   || undefined,
         knock_bell:       knockBell,
+        spiceness:        spiceLevel,                              // 0–3 heat preference
+        special_instructions: instructions.trim() || undefined,    // free-text request
         // ── Discount fields ── now properly applied by backend ───────────
         coupon_code:      appliedCoupon?.code      || undefined,
         coupon_discount:  couponDiscount  > 0 ? couponDiscount : undefined,
@@ -208,18 +215,18 @@ const Checkout = () => {
                                 <p className="text-green-400 text-xs font-bold text-center">🎉 Free delivery on this order!</p>
                               ) : (
                                 <div className="space-y-1 text-xs text-text-muted">
-                                  <div className="flex justify-between"><span>Base ({pricingData.breakdown?.base !== undefined ? `first ${3} km` : ''})</span><span className="text-white">${pricingData.breakdown?.base}</span></div>
+                                  <div className="flex justify-between"><span>Base ({pricingData.breakdown?.base !== undefined ? `first ${3} km` : ''})</span><span className="text-white">₹{pricingData.breakdown?.base}</span></div>
                                   {(pricingData.breakdown?.distanceCharge || 0) > 0 && (
-                                    <div className="flex justify-between"><span>Distance charge</span><span className="text-white">${pricingData.breakdown.distanceCharge}</span></div>
+                                    <div className="flex justify-between"><span>Distance charge</span><span className="text-white">₹{pricingData.breakdown.distanceCharge}</span></div>
                                   )}
                                   {(pricingData.breakdown?.timeCharge || 0) > 0 && (
-                                    <div className="flex justify-between"><span>{pricingData.breakdown.timeLabel}</span><span className="text-yellow-400">${pricingData.breakdown.timeCharge}</span></div>
+                                    <div className="flex justify-between"><span>{pricingData.breakdown.timeLabel}</span><span className="text-yellow-400">₹{pricingData.breakdown.timeCharge}</span></div>
                                   )}
                                   {(pricingData.breakdown?.smallOrderFee || 0) > 0 && (
-                                    <div className="flex justify-between"><span>Small order fee</span><span className="text-orange-400">${pricingData.breakdown.smallOrderFee}</span></div>
+                                    <div className="flex justify-between"><span>Small order fee</span><span className="text-orange-400">₹{pricingData.breakdown.smallOrderFee}</span></div>
                                   )}
                                   <div className="flex justify-between border-t border-white/10 pt-1 font-bold text-primary">
-                                    <span>Delivery Fee</span><span>${pricingData.deliveryFee}</span>
+                                    <span>Delivery Fee</span><span>₹{pricingData.deliveryFee}</span>
                                   </div>
                                   {pricingData.source === 'estimated' && (
                                     <p className="text-[10px] text-text-muted italic">* Estimated — add Google Maps API key for exact routing</p>
@@ -255,6 +262,40 @@ const Checkout = () => {
                     </div>
                   )}
 
+                  {/* Spice preference + kitchen instructions — stored on the order */}
+                  <div className="bg-secondary/40 p-8 rounded-3xl border border-white/5 space-y-6">
+                    <div className="flex items-center gap-4 text-primary font-bold uppercase tracking-widest text-xs">
+                      <Flame size={18} /> Spice Level
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3" role="radiogroup" aria-label="Spice level">
+                      {SPICE_LEVELS.map(opt => {
+                        const active = spiceLevel === opt.value;
+                        return (
+                          <button key={opt.value} type="button" role="radio" aria-checked={active}
+                            aria-label={`${opt.label} spice level`}
+                            onClick={() => setSpiceLevel(opt.value)}
+                            className={`flex flex-col items-center gap-2 py-4 rounded-2xl border transition-all ${active ? 'bg-primary/10 border-primary' : 'bg-white/5 border-white/5 hover:border-white/20'}`}>
+                            <SpiceMeter level={opt.value} size={15}
+                              emptyColor={active ? 'rgba(255,255,255,0.38)' : 'rgba(255,255,255,0.18)'} />
+                            <span className={`text-[11px] font-black uppercase tracking-widest ${active ? 'text-primary' : 'text-white/50'}`}>
+                              {opt.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="space-y-2">
+                      <label htmlFor="checkout-instructions" className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-white/40">
+                        <MessageSquare size={12} /> Special instructions
+                      </label>
+                      <textarea id="checkout-instructions" value={instructions} onChange={e => setInstructions(e.target.value)}
+                        maxLength={500} rows={3}
+                        className="w-full bg-bg-main border border-white/10 p-4 rounded-xl text-sm focus:border-primary outline-none transition-colors resize-none"
+                        placeholder="Allergies, no onions, extra raita, cutlery…" />
+                      <p className="text-[10px] text-text-muted text-right">{instructions.length}/500</p>
+                    </div>
+                  </div>
+
                   {/* Reward Coupons */}
                   {availableCoupons.length > 0 && (
                     <div className="bg-secondary/40 p-6 rounded-3xl border border-yellow-500/20 space-y-4">
@@ -264,7 +305,7 @@ const Checkout = () => {
                       {appliedCoupon ? (
                         <div className="flex items-center justify-between p-3 bg-green-500/10 border border-green-500/30 rounded-xl">
                           <div className="flex items-center gap-2 text-green-400 font-black text-sm">
-                            <Tag size={14} /> ${appliedCoupon.amount} coupon applied — {appliedCoupon.code}
+                            <Tag size={14} /> ₹{appliedCoupon.amount} coupon applied — {appliedCoupon.code}
                           </div>
                           <button type="button" onClick={removeCoupon}
                             className="text-text-muted hover:text-red-400 transition-colors p-1">
@@ -280,7 +321,7 @@ const Checkout = () => {
                                 onClick={() => applyCoupon(c)}
                                 disabled={couponLoading}
                                 className="flex items-center gap-2 px-4 py-2.5 bg-yellow-500/10 border border-yellow-500/30 text-yellow-400 rounded-xl text-sm font-black hover:bg-yellow-500/20 transition-all">
-                                <Ticket size={13} /> ${c.amount} off · {c.code}
+                                <Ticket size={13} /> ₹{c.amount} off · {c.code}
                               </button>
                             ))}
                           </div>
@@ -320,28 +361,28 @@ const Checkout = () => {
                     {cart.map((item, i) => (
                       <div key={i} className="flex justify-between text-sm text-text-muted">
                         <span className="truncate mr-2">{item.name} ×{item.quantity}</span>
-                        <span className="shrink-0">${((item.price || item.unit_price || 0) * item.quantity).toFixed(2)}</span>
+                        <span className="shrink-0">₹{((item.price || item.unit_price || 0) * item.quantity).toFixed(2)}</span>
                       </div>
                     ))}
                   </div>
                   <div className="space-y-2 mb-4 text-sm text-text-muted border-t border-white/10 pt-4">
-                    <div className="flex justify-between"><span>Subtotal</span><span>${subtotal.toFixed(2)}</span></div>
+                    <div className="flex justify-between"><span>Subtotal</span><span>₹{subtotal.toFixed(2)}</span></div>
                     {orderType === 'delivery' && (
                       <div className="flex justify-between text-primary">
                         <span className="flex items-center gap-1"><Truck size={12} /> Delivery fee</span>
-                        <span>{pricingLoading ? '…' : pricingData ? `+$${dynamicFee}` : '—'}</span>
+                        <span>{pricingLoading ? '…' : pricingData ? `+₹${dynamicFee}` : '—'}</span>
                       </div>
                     )}
                     {appliedCoupon && (
                       <div className="flex justify-between text-green-400 font-bold">
                         <span className="flex items-center gap-1"><Tag size={12} /> Reward Coupon</span>
-                        <span>-${couponDiscount.toFixed(2)}</span>
+                        <span>-₹{couponDiscount.toFixed(2)}</span>
                       </div>
                     )}
                   </div>
                   <div className="pt-4 border-t border-white/10 flex justify-between items-center text-xl font-bold mb-6">
                     <span>Total</span>
-                    <span className="text-primary">${grandTotal.toFixed(2)}</span>
+                    <span className="text-primary">₹{grandTotal.toFixed(2)}</span>
                   </div>
                   <button
                     onClick={() => document.getElementById('checkoutSubmit').click()}
@@ -379,7 +420,7 @@ const Checkout = () => {
                 )}
                 {appliedCoupon && (
                   <div className="flex items-center gap-2 text-xs text-green-400 font-bold bg-green-500/10 px-4 py-2 rounded-full border border-green-500/20">
-                    <Ticket size={13} /> ${couponDiscount} reward coupon redeemed!
+                    <Ticket size={13} /> ₹{couponDiscount} reward coupon redeemed!
                   </div>
                 )}
                 <div className="flex gap-4 mt-2">

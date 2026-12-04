@@ -351,7 +351,7 @@ router.patch('/:id/status', protect, authorize('delivery', 'manager', 'owner', '
       await notifyRoles(['owner', 'manager', 'waiter'], {
         type: 'delivery',
         title: '🏠 Order Delivered — Collect Payment',
-        message: `${req.user.name} delivered order #${orderNum}. Please collect $${delivery.delivery_fee || 0} payment from the customer.`,
+        message: `${req.user.name} delivered order #${orderNum}. Please collect ₹${delivery.delivery_fee || 0} payment from the customer.`,
       });
     }
     res.json({ success: true, data: shape(updated)[0] });
