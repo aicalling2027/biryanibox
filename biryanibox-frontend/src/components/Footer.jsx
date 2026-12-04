@@ -26,12 +26,12 @@ const Footer = () => {
             <ul className="space-y-4">
               <li className="flex items-start gap-2 text-text-muted text-sm">
                 <MapPin size={14} className="text-primary mt-0.5 flex-shrink-0" />
-                <span>38 Waterford Rd<br />Clarks Summit, PA 18411</span>
+                <span>Trenset Mall, Benz Circle<br />Vijayawada, AP 520010</span>
               </li>
               <li>
-                <a href="tel:+15708401760" className="flex items-center gap-2 text-text-muted text-sm hover:text-primary transition-colors">
+                <a href="tel:+919876543210" className="flex items-center gap-2 text-text-muted text-sm hover:text-primary transition-colors">
                   <Phone size={14} className="text-primary flex-shrink-0" />
-                  (570) 840-1760
+                  +91 98765 43210
                 </a>
               </li>
               <li>
@@ -82,7 +82,7 @@ const Footer = () => {
             © 2026 Biryani Box · A South Indian Authentic Kitchen
           </p>
           <p className="text-xs text-white/20">
-            38 Waterford Rd, Clarks Summit, PA 18411 · (570) 840-1760
+            Trenset Mall, Benz Circle, Vijayawada, AP 520010 · +91 98765 43210
           </p>
           <Navigation size={18} className="text-white/20" />
         </div>

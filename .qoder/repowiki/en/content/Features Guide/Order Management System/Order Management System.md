@@ -10,7 +10,17 @@
 - [dashboardReports.js](file://biryanibox-backend/services/reports/dashboardReports.js)
 - [deliveryPricingService.js](file://biryanibox-backend/services/deliveryPricingService.js)
 - [notify.js](file://biryanibox-backend/utils/notify.js)
+- [spice.js](file://biryanibox-backend/utils/spice.js)
+- [migration.sql](file://biryanibox-backend/prisma/migrations/20261204031223_order_special_instructions/migration.sql)
 </cite>
+
+## Update Summary
+**Changes Made**
+- Enhanced order creation with spice level selection and normalization
+- Added special customer instructions support with sanitization
+- Improved backend processing with instruction cleaning functions
+- Enhanced financial reporting capabilities with cost of goods calculation
+- Updated API schemas to include new fields for spice levels and instructions
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -24,13 +34,13 @@
 9. [Conclusion](#conclusion)
 
 ## Introduction
-This document explains the Order Management System used by Biryani Box. It covers the complete order lifecycle from creation to completion, including status transitions, role-based permissions, multi-role workflows, validation rules, customer contact handling, table assignment, waiter auto-assignment, delivery fee calculation, order types, financial reporting, real-time tracking, notifications, and inventory deduction. It also provides API examples and common use cases for customers, waiters, chefs, managers, and riders.
+This document explains the Order Management System used by Biryani Box. It covers the complete order lifecycle from creation to completion, including status transitions, role-based permissions, multi-role workflows, validation rules, customer contact handling, table assignment, waiter auto-assignment, delivery fee calculation, order types, financial reporting, real-time tracking, notifications, and inventory deduction. The system now includes enhanced spice level selection, special customer instructions support, improved backend processing with instruction sanitization, and comprehensive financial reporting capabilities. It also provides API examples and common use cases for customers, waiters, chefs, managers, and riders.
 
 ## Project Structure
 The backend is organized into Express routes, Prisma data models, services, and utilities:
 - Data model definitions live in the Prisma schema.
 - Business logic is implemented in route handlers under `routes/`.
-- Cross-cutting concerns such as notifications and pricing are isolated in `utils/` and `services/`.
+- Cross-cutting concerns such as notifications, pricing, and spice normalization are isolated in `utils/` and `services/`.
 - Reporting queries are centralized in a dedicated service module.
 
 ```mermaid
@@ -45,12 +55,15 @@ subgraph "Domain Services"
 PRICING["deliveryPricingService.js"]
 REPORTS["dashboardReports.js"]
 NOTIFY["notify.js"]
+SPICE["spice.js"]
 end
 subgraph "Data Layer"
 SCHEMA["schema.prisma"]
+MIGRATION["migration.sql"]
 end
 ORDERS --> PRICING
 ORDERS --> NOTIFY
+ORDERS --> SPICE
 CHECKOUT --> PRICING
 CHECKOUT --> NOTIFY
 DELIVERIES --> NOTIFY
@@ -69,6 +82,7 @@ REPORTS --> SCHEMA
 - [deliveryPricingService.js:1-16](file://biryanibox-backend/services/deliveryPricingService.js#L1-L16)
 - [dashboardReports.js:1-20](file://biryanibox-backend/services/reports/dashboardReports.js#L1-L20)
 - [notify.js:1-11](file://biryanibox-backend/utils/notify.js#L1-L11)
+- [spice.js:1-29](file://biryanibox-backend/utils/spice.js#L1-L29)
 - [schema.prisma:185-270](file://biryanibox-backend/prisma/schema.prisma#L185-L270)
 
 **Section sources**
@@ -79,15 +93,18 @@ REPORTS --> SCHEMA
 - [deliveryPricingService.js:1-16](file://biryanibox-backend/services/deliveryPricingService.js#L1-L16)
 - [dashboardReports.js:1-20](file://biryanibox-backend/services/reports/dashboardReports.js#L1-L20)
 - [notify.js:1-11](file://biryanibox-backend/utils/notify.js#L1-L11)
+- [spice.js:1-29](file://biryanibox-backend/utils/spice.js#L1-L29)
 - [schema.prisma:185-270](file://biryanibox-backend/prisma/schema.prisma#L185-L270)
 
 ## Core Components
-- Orders: creation, listing, tracking, status transitions, confirmations, ratings, and financials.
+- Orders: creation, listing, tracking, status transitions, confirmations, ratings, financials, spice level selection, and special instructions.
 - Kitchen: stations, assignments, shifts, leaderboards, and load metrics.
 - Deliveries: geocoding, availability, acceptance, dispatch gating, location updates, and status sync.
 - Checkout: cart validation, gift cards, coupons, dynamic delivery pricing, transactional order creation, stock deduction, loyalty, and delivery record creation.
-- Reports: revenue, top dishes, staff performance, inventory alerts, and financials.
+- Reports: revenue, top dishes, staff performance, inventory alerts, and comprehensive financial analysis including cost of goods and profit margins.
 - Pricing engine: distance resolution, time surcharges, surge, small-order fees, free-delivery thresholds.
+- Spice normalization: intelligent spice level conversion from various input formats.
+- Instruction sanitization: secure processing of customer special requests.
 - Notifications: fire-and-forget writes with safe error swallowing.
 
 **Section sources**
@@ -99,28 +116,32 @@ REPORTS --> SCHEMA
 - [checkout.js:21-343](file://biryanibox-backend/routes/checkout.js#L21-L343)
 - [dashboardReports.js:27-336](file://biryanibox-backend/services/reports/dashboardReports.js#L27-L336)
 - [deliveryPricingService.js:113-231](file://biryanibox-backend/services/deliveryPricingService.js#L113-L231)
+- [spice.js:1-29](file://biryanibox-backend/utils/spice.js#L1-L29)
 - [notify.js:39-64](file://biryanibox-backend/utils/notify.js#L39-L64)
 
 ## Architecture Overview
 The system follows a layered architecture:
 - API layer (Express routes) handles request validation, authorization, orchestration, and response shaping.
-- Domain services encapsulate business logic such as pricing and reporting.
+- Domain services encapsulate business logic such as pricing, reporting, and spice normalization.
 - Data access uses Prisma against PostgreSQL; legacy Mongoose behavior is preserved via snake_case fields and string enums.
 
 ```mermaid
 sequenceDiagram
 participant Client as "Client"
 participant Orders as "Orders Route"
+participant Spice as "Spice Normalizer"
 participant Pricing as "Delivery Pricing Service"
 participant DB as "PostgreSQL"
 participant Notify as "Notification Utility"
 Client->>Orders : POST /api/orders or /api/checkout
+Orders->>Spice : normalizeSpiceWord(spiceness)
+Spice-->>Orders : normalized spice level
 Orders->>DB : Validate menu items, compute totals
 alt Delivery order
 Orders->>Pricing : calculateDeliveryPrice(address, subtotal)
 Pricing-->>Orders : { deliveryFee, distanceKm }
 end
-Orders->>DB : Create Order + OrderItems
+Orders->>DB : Create Order + OrderItems with spiceness & special_instructions
 Orders->>DB : Deduct ingredients via MenuRecipe
 Orders->>Notify : notify chefs/managers/riders/waiters
 Orders-->>Client : 201 Created with order and items
@@ -130,6 +151,7 @@ Orders-->>Client : 201 Created with order and items
 - [orders.js:503-792](file://biryanibox-backend/routes/orders.js#L503-L792)
 - [checkout.js:82-343](file://biryanibox-backend/routes/checkout.js#L82-L343)
 - [deliveryPricingService.js:113-231](file://biryanibox-backend/services/deliveryPricingService.js#L113-L231)
+- [spice.js:1-29](file://biryanibox-backend/utils/spice.js#L1-L29)
 - [notify.js:39-64](file://biryanibox-backend/utils/notify.js#L39-L64)
 
 ## Detailed Component Analysis
@@ -170,7 +192,9 @@ Key behaviors:
 - [orders.js:83-105](file://biryanibox-backend/routes/orders.js#L83-L105)
 - [orders.js:868-1153](file://biryanibox-backend/routes/orders.js#L868-L1153)
 
-### Order Creation and Validation
+### Enhanced Order Creation with Spice Level Selection and Special Instructions
+**Updated** Enhanced order creation now supports spice level selection and special customer instructions with proper sanitization.
+
 - Accepts signed-in customers, staff POS, and guest QR ordering.
 - Validates required fields:
   - Customer name and phone required for guests and customers.
@@ -178,6 +202,8 @@ Key behaviors:
   - Items must exist and be available.
   - Delivery address required for delivery orders.
   - Guests may only place dine-in orders via table QR.
+- **New**: Spice level selection with intelligent normalization supporting multiple input formats (numeric 0-3, text "mild"/"medium"/"hot", and various synonyms).
+- **New**: Special customer instructions support with sanitization to prevent XSS and ensure readability.
 - Computes subtotal, applies gift card and coupon discounts, calculates delivery fee using the pricing engine, and determines final total.
 - Resolves table number and auto-assigns waiter based on table mapping or delivery waiter selection.
 - Creates order and order items, deducts ingredient stock through menu recipes, updates customer order count, and sends notifications.
@@ -186,14 +212,16 @@ Key behaviors:
 flowchart TD
 Start([Create Order]) --> ValidateContact["Validate contact fields"]
 ValidateContact --> ValidateItems["Validate menu items and availability"]
-ValidateItems --> ComputeSubtotal["Compute subtotal"]
+ValidateItems --> NormalizeSpice["Normalize spice level"]
+NormalizeSpice --> CleanInstructions["Clean special instructions"]
+CleanInstructions --> ComputeSubtotal["Compute subtotal"]
 ComputeSubtotal --> DeliveryCheck{"Is delivery?"}
 DeliveryCheck --> |Yes| PriceEngine["Call pricing engine"]
 DeliveryCheck --> |No| Discounts["Apply gift card and coupon"]
 PriceEngine --> Discounts
 Discounts --> ResolveTable["Resolve table number"]
 ResolveTable --> AssignWaiter["Auto-assign waiter"]
-AssignWaiter --> PersistOrder["Persist order and items"]
+AssignWaiter --> PersistOrder["Persist order with spiceness & instructions"]
 PersistOrder --> DeductStock["Deduct ingredient stock"]
 DeductStock --> NotifyAll["Notify chefs, managers, riders, waiters"]
 NotifyAll --> End([Return created order])
@@ -203,6 +231,7 @@ NotifyAll --> End([Return created order])
 - [orders.js:503-792](file://biryanibox-backend/routes/orders.js#L503-L792)
 - [checkout.js:82-343](file://biryanibox-backend/routes/checkout.js#L82-L343)
 - [deliveryPricingService.js:113-231](file://biryanibox-backend/services/deliveryPricingService.js#L113-L231)
+- [spice.js:1-29](file://biryanibox-backend/utils/spice.js#L1-L29)
 
 Common validations and responses:
 - Missing items or unavailable items return 400/404 with clear messages.
@@ -214,6 +243,52 @@ Common validations and responses:
 **Section sources**
 - [orders.js:503-792](file://biryanibox-backend/routes/orders.js#L503-L792)
 - [checkout.js:21-343](file://biryanibox-backend/routes/checkout.js#L21-L343)
+- [spice.js:1-29](file://biryanibox-backend/utils/spice.js#L1-L29)
+
+### Spice Level Selection and Normalization
+**New** The system now supports flexible spice level selection with intelligent normalization.
+
+- Supports numeric input (0-3) mapped to standard spice levels.
+- Accepts text input ("mild", "medium", "hot") with synonym recognition.
+- Handles edge cases like "no heat", "american", "plain" for zero spice.
+- Defaults to "medium" for invalid or empty inputs.
+- Maintains backward compatibility with existing numeric and text formats.
+
+Supported spice levels:
+- `none`: No spice (supports "no heat", "no", "zero", "american", "plain", "0")
+- `mild`: Low spice (supports "low", "1")
+- `medium`: Medium spice (default, supports "med", "2")
+- `hot`: High spice (supports "high", "spicy", "extra hot", "3")
+
+**Section sources**
+- [spice.js:1-29](file://biryanibox-backend/utils/spice.js#L1-L29)
+- [orders.js:714-715](file://biryanibox-backend/routes/orders.js#L714-L715)
+
+### Special Customer Instructions Support
+**New** Customers can now provide special instructions that are sanitized and stored securely.
+
+- Free-text field for customer requests ("no onions", "pack separately", etc.)
+- Input sanitization removes excessive whitespace and limits length to 500 characters
+- Prevents potential XSS attacks while preserving legitimate customer requests
+- Instructions are shown verbatim to kitchen staff and waiters
+- Stored in database as optional field with TEXT type
+
+```mermaid
+flowchart TD
+Input(["Customer Instructions"]) --> Sanitize["Remove extra whitespace"]
+Sanitize --> Trim["Trim to 500 chars"]
+Trim --> Store["Store in database"]
+Store --> Display["Display to kitchen/staff"]
+```
+
+**Diagram sources**
+- [spice.js:23-26](file://biryanibox-backend/utils/spice.js#L23-L26)
+- [orders.js:715](file://biryanibox-backend/routes/orders.js#L715)
+
+**Section sources**
+- [spice.js:23-26](file://biryanibox-backend/utils/spice.js#L23-L26)
+- [orders.js:715](file://biryanibox-backend/routes/orders.js#L715)
+- [schema.prisma:218-221](file://biryanibox-backend/prisma/schema.prisma#L218-L221)
 
 ### Order Types and Workflows
 - Dine-in: immediate kitchen notification; table marked occupied on creation; served then paid; table released after payment when no active orders remain.
@@ -327,12 +402,16 @@ Commit --> End([Success])
 - [checkout.js:159-170](file://biryanibox-backend/routes/checkout.js#L159-L170)
 - [checkout.js:233-244](file://biryanibox-backend/routes/checkout.js#L233-L244)
 
-### Financial Reporting Features
+### Enhanced Financial Reporting Features
+**Updated** Enhanced financial reporting now includes comprehensive cost of goods calculation and profit analysis.
+
 - Revenue totals and charts grouped by hour/day/month.
 - Top dishes and items by quantity and revenue.
 - Staff performance for waiters and drivers.
 - Inventory alerts for low stock menu items and ingredients.
-- Financials: revenue, cost of goods, profit, profit margin, breakeven analysis.
+- **Enhanced Financials**: revenue, cost of goods calculation, profit margin analysis, and breakeven insights.
+- Cost of goods calculated by joining order items with menu recipes and ingredient costs.
+- Profit margin computed as percentage of revenue minus cost of goods.
 
 ```mermaid
 graph TB
@@ -340,7 +419,10 @@ A["Revenue Totals"] --> B["Revenue Chart"]
 B --> C["Top Dishes"]
 C --> D["Staff Performance"]
 D --> E["Inventory Alerts"]
-E --> F["Financials"]
+E --> F["Enhanced Financials"]
+F --> G["Cost of Goods Calculation"]
+G --> H["Profit Margin Analysis"]
+H --> I["Breakeven Insights"]
 ```
 
 **Diagram sources**
@@ -384,7 +466,7 @@ RoundFee --> Return
 - Create order
   - Method: `POST /api/orders`
   - Auth: `protect`, `requireCheckIn`
-  - Body includes: `items`, `table_number`, `order_type`, `payment_method`, `spiceness`, `delivery_address`, `delivery_notes`, `distance_km`, `knock_bell`, `pickup_extra_items`, `customer_name`, `customer_phone`, `customer_email`, discount fields.
+  - Body includes: `items`, `table_number`, `order_type`, `payment_method`, `spiceness`, `special_instructions`, `delivery_address`, `delivery_notes`, `distance_km`, `knock_bell`, `pickup_extra_items`, `customer_name`, `customer_phone`, `customer_email`, discount fields.
   - Response: 201 with order and items.
 - Guest order
   - Method: `POST /api/orders/guest`
@@ -500,11 +582,11 @@ RoundFee --> Return
 - [checkout.js:21-343](file://biryanibox-backend/routes/checkout.js#L21-L343)
 
 ### Common Use Cases
-- Customer places a dine-in order via table QR; order is created, kitchen notified, table marked occupied.
-- Customer places a delivery order; pricing engine computes fee; delivery record created when cooking starts; rider accepts, waits for dispatch, delivers, and marks paid.
+- Customer places a dine-in order via table QR with spice preference; order is created, kitchen notified, table marked occupied.
+- Customer places a delivery order with special instructions; pricing engine computes fee; delivery record created when cooking starts; rider accepts, waits for dispatch, delivers, and marks paid.
 - Waiter confirms dine-in order, serves, and marks paid; table released after payment.
 - Chef starts cooking, adjusts ETA, completes cooking; kitchen queue updates.
-- Manager reviews financials and reports; inventory alerts trigger reordering.
+- Manager reviews enhanced financial reports with cost analysis; inventory alerts trigger reordering.
 
 **Section sources**
 - [orders.js:503-792](file://biryanibox-backend/routes/orders.js#L503-L792)
@@ -515,7 +597,7 @@ RoundFee --> Return
 
 ## Dependency Analysis
 - Routes depend on Prisma client for data access.
-- Orders route depends on pricing service and notification utility.
+- Orders route depends on pricing service, notification utility, and spice normalization.
 - Checkout route depends on pricing service and notification utility.
 - Deliveries route depends on notification utility.
 - Reports service uses raw SQL queries bound safely via Prisma.
@@ -525,6 +607,7 @@ graph LR
 ORDERS["orders.js"] --> PRISMA["Prisma Client"]
 ORDERS --> PRICING["deliveryPricingService.js"]
 ORDERS --> NOTIFY["notify.js"]
+ORDERS --> SPICE["spice.js"]
 CHECKOUT["checkout.js"] --> PRICING
 CHECKOUT --> NOTIFY
 DELIVERIES["deliveries.js"] --> NOTIFY
@@ -538,6 +621,7 @@ REPORTS["dashboardReports.js"] --> PRISMA
 - [dashboardReports.js:1-20](file://biryanibox-backend/services/reports/dashboardReports.js#L1-L20)
 - [deliveryPricingService.js:1-16](file://biryanibox-backend/services/deliveryPricingService.js#L1-L16)
 - [notify.js:1-11](file://biryanibox-backend/utils/notify.js#L1-L11)
+- [spice.js:1-29](file://biryanibox-backend/utils/spice.js#L1-L29)
 
 **Section sources**
 - [orders.js:1-12](file://biryanibox-backend/routes/orders.js#L1-L12)
@@ -546,6 +630,7 @@ REPORTS["dashboardReports.js"] --> PRISMA
 - [dashboardReports.js:1-20](file://biryanibox-backend/services/reports/dashboardReports.js#L1-L20)
 - [deliveryPricingService.js:1-16](file://biryanibox-backend/services/deliveryPricingService.js#L1-L16)
 - [notify.js:1-11](file://biryanibox-backend/utils/notify.js#L1-L11)
+- [spice.js:1-29](file://biryanibox-backend/utils/spice.js#L1-L29)
 
 ## Performance Considerations
 - Batch-fetch related data (e.g., delivery records for multiple orders) to reduce N+1 queries.
@@ -553,6 +638,8 @@ REPORTS["dashboardReports.js"] --> PRISMA
 - Raw SQL in reporting avoids complex aggregation limitations and improves query efficiency.
 - Notification writes are fire-and-forget with error swallowing to prevent blocking critical flows.
 - Dynamic delivery pricing caches configuration and uses efficient distance resolution strategies.
+- Spice normalization is lightweight string processing with minimal overhead.
+- Instruction sanitization uses efficient regex replacement and string slicing.
 
 [No sources needed since this section provides general guidance]
 
@@ -563,13 +650,16 @@ REPORTS["dashboardReports.js"] --> PRISMA
 - Insufficient stock: Validate recipes and ingredient stock before checkout; endpoints return 400.
 - Pricing engine error: Check environment variables and address validity; endpoints return 422.
 - Duplicate delivery: Creating a delivery for an existing order returns 409.
+- Spice level issues: Invalid spice levels default to "medium"; check normalization function.
+- Special instructions: Long instructions are truncated to 500 characters; whitespace is normalized.
 
 **Section sources**
 - [orders.js:868-1153](file://biryanibox-backend/routes/orders.js#L868-L1153)
 - [checkout.js:21-343](file://biryanibox-backend/routes/checkout.js#L21-L343)
 - [deliveries.js:380-403](file://biryanibox-backend/routes/deliveries.js#L380-L403)
+- [spice.js:1-29](file://biryanibox-backend/utils/spice.js#L1-L29)
 
 ## Conclusion
-The Order Management System provides a robust, role-aware workflow for managing orders across dine-in, delivery, pickup, and takeaway channels. It enforces strict status transitions, validates inputs, calculates dynamic delivery fees, tracks inventory, and supports comprehensive financial reporting. The modular design separates API concerns, domain services, and data access, enabling maintainability and scalability.
+The Order Management System provides a robust, role-aware workflow for managing orders across dine-in, delivery, pickup, and takeaway channels. It enforces strict status transitions, validates inputs, calculates dynamic delivery fees, tracks inventory, and supports comprehensive financial reporting. The enhanced features now include flexible spice level selection with intelligent normalization, secure special customer instructions support with sanitization, and improved financial reporting with cost of goods calculation. The modular design separates API concerns, domain services, and data access, enabling maintainability and scalability.
 
 [No sources needed since this section summarizes without analyzing specific files]

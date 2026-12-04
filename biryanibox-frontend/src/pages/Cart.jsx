@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useCart, useAuth } from '../context/useContextHooks';
-import { ordersAPI, tablesAPI, giftCardsAPI, loyaltyAPI, deliveryPricingAPI } from '../services/api';
+import { ordersAPI, tablesAPI, giftCardsAPI, loyaltyAPI, deliveryPricingAPI, paymentsAPI } from '../services/api';
 import { useNavigate } from 'react-router-dom';
 import {
   ShoppingBag, Plus, Minus, ArrowRight, ChevronLeft,
@@ -12,6 +12,8 @@ import {
 } from 'lucide-react';
 
 import { resolveMenuImage, getLocalMenuImage } from '../utils/menuImage';
+import OrderCountdown from '../components/OrderCountdown';
+import { openRazorpayCheckout } from '../utils/razorpay';
 import '../styles/cart-light.css';
 
 const getItemImage = (item) => resolveMenuImage(item);
@@ -36,7 +38,6 @@ const saveActiveOrder = (data) => localStorage.setItem(KEY_ACTIVE_ORDER, JSON.st
 const loadActiveOrder = () => { try { const d = localStorage.getItem(KEY_ACTIVE_ORDER); return d ? JSON.parse(d) : null; } catch { return null; } };
 const clearActiveOrder = () => localStorage.removeItem(KEY_ACTIVE_ORDER);
 
-const SERVICE_FEE      = 2;
 const REWARD_MILESTONE = 1000;
 const REWARD_AMOUNT    = 200;
 
@@ -90,6 +91,9 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
   const stepMap  = ot === 'delivery' ? DELIVERY_STATUS_STEP : ot === 'pickup' ? PICKUP_STATUS_STEP : DINEIN_STATUS_STEP;
   const currentStep = order ? (stepMap[order.status] ?? 0) : 0;
   const isDone      = order?.status === 'paid' || order?.status === 'served' || order?.status === 'delivered';
+  // A cancelled order is finished too — stop polling and stop advertising it.
+  const isCancelled = order?.status === 'cancelled';
+  const isTerminal  = isDone || isCancelled;
 
   const fetchOrder = useCallback(async (manual = false) => {
     if (!orderId) return;
@@ -105,11 +109,11 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
 
   useEffect(() => {
     fetchOrder();
-    const id = setInterval(() => { if (!isDone) fetchOrder(); }, 12000);
+    const id = setInterval(() => { if (!isTerminal) fetchOrder(); }, 12000);
     return () => clearInterval(id);
-  }, [fetchOrder, isDone]);
+  }, [fetchOrder, isTerminal]);
 
-  useEffect(() => { if (isDone) clearActiveOrder(); }, [isDone]);
+  useEffect(() => { if (isTerminal) clearActiveOrder(); }, [isTerminal]);
 
   const displayItems   = (order?.items?.length ? order.items : placedItems) || [];
   // Pickup-specific status message (delivery style)
@@ -177,13 +181,21 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
                           className={`w-8 h-8 rounded-full flex items-center justify-center border-2 transition-all ${done ? 'bg-primary border-primary' : active ? 'bg-primary border-primary shadow-lg shadow-primary/40' : 'bg-secondary border-white/20'}`}>
                           <Icon size={13} className={done || active ? 'text-white' : 'text-text-muted'} />
                         </motion.div>
-                        <span className={`text-[8px] font-black uppercase tracking-wider ${active ? 'text-primary' : done ? 'text-white/50' : 'text-text-muted'}`}>
+                        <span className={`hidden text-center text-[8px] font-black uppercase tracking-wider sm:block ${active ? 'text-primary' : done ? 'text-white/50' : 'text-text-muted'}`}>
                           {step.label}
                         </span>
                       </div>
                     );
                   })}
                 </div>
+
+                {/* Six labels never fit on a phone — name the current step instead */}
+                <p className="-mt-2 text-center text-[9px] font-black uppercase tracking-widest text-primary sm:hidden">
+                  {steps[currentStep]?.label}
+                </p>
+
+                {/* Live minute/second counter */}
+                <OrderCountdown order={order} />
 
                 {/* Items summary */}
                 <div className="bg-white/5 rounded-2xl p-3 space-y-1.5">
@@ -234,7 +246,11 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
                   </div>
                 )}
 
-                {isDone && (
+                {isCancelled ? (
+                  <div className="flex items-center gap-2 text-red-500 text-xs font-black">
+                    <XCircle size={14} /> This order was cancelled — please order again or talk to our staff.
+                  </div>
+                ) : isDone && (
                   <div className="flex items-center gap-2 text-green-400 text-xs font-black">
                     <CheckCircle size={14} /> Order Complete! Thank you 🙏
                   </div>
@@ -294,15 +310,23 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
                     className={`w-10 h-10 rounded-full flex items-center justify-center border-2 transition-all ${done ? 'bg-primary border-primary' : active ? 'bg-primary border-primary shadow-lg shadow-primary/40' : 'bg-secondary border-white/20'}`}>
                     <Icon size={16} className={done || active ? 'text-white' : 'text-text-muted'} />
                   </motion.div>
-                  <span className={`text-[9px] font-black uppercase tracking-widest ${active ? 'text-primary' : done ? 'text-white/60' : 'text-text-muted'}`}>
+                  <span className={`hidden text-center text-[9px] font-black uppercase tracking-widest sm:block ${active ? 'text-primary' : done ? 'text-white/60' : 'text-text-muted'}`}>
                     {step.label}
                   </span>
                 </div>
               );
             })}
           </div>
+
+          {/* Six labels never fit on a phone — name the current step instead */}
+          <p className="mt-3 text-center text-[10px] font-black uppercase tracking-widest text-primary sm:hidden">
+            {steps[currentStep]?.label}
+          </p>
         </div>
-         
+
+        {/* Live minute/second counter */}
+        <OrderCountdown order={order} />
+
         {/* Pickup status message (full page) */}
         {order && ot === 'pickup' && order.status && pickupStatusMsg[order.status] && (
           <div className="bg-primary/10 border border-primary/30 rounded-2xl p-4 text-sm text-primary font-black text-center">
@@ -366,7 +390,13 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
           )}
         </AnimatePresence>
 
-        {isDone && (
+        {isCancelled ? (
+          <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="text-center py-6 space-y-2">
+            <XCircle size={40} className="mx-auto text-red-500" />
+            <p className="font-black text-white text-lg">Order Cancelled</p>
+            <p className="text-text-muted text-sm">This order was cancelled. Please place a new one or talk to our staff.</p>
+          </motion.div>
+        ) : isDone && (
           <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="text-center py-6 space-y-2">
             <CheckCircle size={40} className="mx-auto text-green-400" />
             <p className="font-black text-white text-lg">Order Complete!</p>
@@ -394,7 +424,7 @@ const ORDER_TYPE_STYLES = {
   delivery: { label: '🚗 Delivery',  bg: 'bg-blue-500/20',   border: 'border-blue-500/40',   text: 'text-blue-300'   },
 };
 
-const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, onTrack, onNewOrder }) => {
+const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, order, onTrack, onNewOrder, payment, paying, onPay }) => {
   const typeStyle = ORDER_TYPE_STYLES[orderType] || ORDER_TYPE_STYLES.dinein;
   return (
   <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }}
@@ -418,6 +448,35 @@ const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, 
         {knockBell ? '🔔 Rider will ring bell / knock on door' : '🤫 Rider will leave at door — Do Not Disturb'}
       </div>
     )}
+
+    {/* The clock starts the moment the order is confirmed */}
+    {order && (
+      <div className="pt-1 text-left">
+        <OrderCountdown order={order} />
+      </div>
+    )}
+
+    {/* Online payment — the order is already with the kitchen, so this panel
+        stays useful whether the modal was completed or dismissed. */}
+    {payment && (payment.status === 'paid' ? (
+      <div className="flex items-center justify-center gap-2 rounded-xl border border-green-500/30 bg-green-500/10 px-4 py-3 text-xs font-black text-green-400">
+        <CheckCircle size={15} />
+        Paid ₹{Number(payment.amount || 0).toFixed(2)}{payment.method ? ` · ${String(payment.method).toUpperCase()}` : ''}
+      </div>
+    ) : (
+      <div className="rounded-2xl border border-yellow-500/30 bg-yellow-500/10 p-4 text-left space-y-2.5">
+        <p className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-yellow-400">
+          <CreditCard size={14} /> Payment pending{payment.amount ? ` · ₹${Number(payment.amount).toFixed(2)}` : ''}
+        </p>
+        <p className="text-[11px] font-medium text-white/60 leading-relaxed">
+          {payment.message || 'Complete the payment to settle this order, or pay at the counter.'}
+        </p>
+        <button onClick={onPay} disabled={paying}
+          className="w-full py-2.5 rounded-xl bg-primary text-white text-[10px] font-black uppercase tracking-widest hover:bg-primary-hover transition-all disabled:opacity-60">
+          {paying ? 'Opening payment…' : 'Pay now'}
+        </button>
+      </div>
+    ))}
 
     <div className="flex gap-3 justify-center mt-4">
       <button onClick={onTrack} className="px-8 py-3 whitespace-nowrap bg-primary text-white font-black text-xs uppercase tracking-widest rounded-full hover:bg-primary-hover transition-all">
@@ -515,6 +574,12 @@ const Cart = () => {
   const [showTracker, setShowTracker] = useState(false);
   const [placedOrderType,  setPlacedOrderType]  = useState('dinein');
   const [placedKnockBell,  setPlacedKnockBell]  = useState(true);
+  const [placedCreatedAt,  setPlacedCreatedAt]  = useState(null);
+  const [placedEtaMinutes, setPlacedEtaMinutes] = useState(null);
+  const [placedDistanceKm, setPlacedDistanceKm] = useState(null);
+  // Online payment state for the just-placed order (card / UPI only)
+  const [paying,           setPaying]           = useState(false);
+  const [placedPayment,    setPlacedPayment]    = useState(null); // { status, method, amount, message }
 
   useEffect(() => {
     if (userId) setHistory(getHistory(userId));
@@ -602,7 +667,7 @@ const Cart = () => {
   const tierDiscAmt     = tierPct > 0   ? parseFloat(((total - couponDiscAmt - giftDiscAmt) * tierPct / 100).toFixed(2)) : 0;
   const discountAmt     = couponDiscAmt; // keep for legacy coupon display
   const deliveryFee     = (orderMode === 'delivery' && pricingData) ? (pricingData.deliveryFee || 0) : 0;
-  const grandTotal      = parseFloat((total + SERVICE_FEE + deliveryFee - couponDiscAmt - giftDiscAmt - tierDiscAmt).toFixed(2));
+  const grandTotal      = parseFloat((total + deliveryFee - couponDiscAmt - giftDiscAmt - tierDiscAmt).toFixed(2));
 
   const handleCopy = (code) => {
     navigator.clipboard.writeText(code).catch(() => {});
@@ -698,11 +763,12 @@ const Cart = () => {
     // Validate payment method
     if (!paymentMethod) { setOrderError('Please select a payment method to continue.'); return; }
 
-    // Prefill: account details for members, remembered details for table guests
+    // Prefill: account details win, then whatever was used on the last order
     let remembered = {};
-    if (!user) {
-      try { remembered = JSON.parse(localStorage.getItem('bb_guest_contact') || '{}') || {}; } catch { remembered = {}; }
-    }
+    try {
+      const key = user ? `bb_contact_${user._id || user.id || 'member'}` : 'bb_guest_contact';
+      remembered = JSON.parse(localStorage.getItem(key) || '{}') || {};
+    } catch { remembered = {}; }
     setContactName(user?.name || remembered.name || '');
     setContactPhone(user?.phone || remembered.phone || '');
     setContactEmail(user?.email || remembered.email || '');
@@ -722,11 +788,69 @@ const Cart = () => {
 
     setContactError('');
     setShowContact(false);
-    // Remember a guest's details so their next order from the table is quicker
-    if (!user) {
-      try { localStorage.setItem('bb_guest_contact', JSON.stringify({ name, phone, email })); } catch {}
-    }
+    // Remember the details so the next order is quicker to place — members get
+    // their own slot, guests share the table-session one.
+    try {
+      const key = user ? `bb_contact_${user._id || user.id || 'member'}` : 'bb_guest_contact';
+      localStorage.setItem(key, JSON.stringify({ name, phone, email }));
+    } catch {}
     await placeOrder({ name, phone, email });
+  };
+
+  // Card / UPI is collected AFTER the order row exists, so closing the Razorpay
+  // modal never loses the order — the banner keeps a retry until it is paid.
+  const runPayment = async (orderId, { orderNumber, contact } = {}) => {
+    if (!orderId) return;
+    const method = paymentMethod || 'card';
+    let chargeAmount = null; // rupees — always the server's amount, never a client estimate
+    setPaying(true);
+    setPlacedPayment({ status: 'pending', method, amount: null, message: '' });
+    try {
+      const { data: session } = await paymentsAPI.create(orderId);
+      chargeAmount = (session.amount || 0) / 100;
+      setPlacedPayment({ status: 'pending', method, amount: chargeAmount, message: '' });
+      const gateway = await openRazorpayCheckout({
+        session,
+        customer: {
+          name:  contact?.name  || contactName  || user?.name,
+          email: contact?.email || contactEmail || user?.email,
+          phone: contact?.phone || contactPhone || user?.phone,
+        },
+        description: `Order ${session?.order?.number || orderNumber || ''}`.trim(),
+      });
+
+      if (gateway?.dismissed) {
+        setPlacedPayment({
+          status: 'pending',
+          method,
+          amount: chargeAmount,
+          message: 'Payment was not completed. You can pay now, or settle at the counter.',
+        });
+        return;
+      }
+
+      const { data: verified } = await paymentsAPI.verify({
+        order_id:            orderId,
+        razorpay_order_id:   gateway.razorpay_order_id,
+        razorpay_payment_id: gateway.razorpay_payment_id,
+        razorpay_signature:  gateway.razorpay_signature,
+      });
+
+      setPlacedPayment({
+        status: 'paid',
+        method: verified?.method || method,
+        amount: Number(verified?.amount ?? session.amount ?? 0) / 100,
+      });
+    } catch (err) {
+      setPlacedPayment({
+        status: 'failed',
+        method,
+        amount: chargeAmount,
+        message: err?.message || 'Payment could not be completed. Please try again.',
+      });
+    } finally {
+      setPaying(false);
+    }
   };
 
   const placeOrder = async (contact = {}) => {
@@ -763,6 +887,8 @@ const Cart = () => {
       const res = isGuest ? await ordersAPI.createGuest(payload) : await ordersAPI.create(payload);
       const orderId  = res.data?._id || res.data?.order?._id;
       const orderNum = res.data?.order_number || res.data?.order?.order_number || ('BOX-' + Date.now().toString().slice(-5));
+      const createdIso = res.data?.created_at || new Date().toISOString();
+      const etaFromApi = Number(res.data?.estimated_cooking_minutes);
 
       // ── GIFT CARD: redeem only the applied partial amount ────────────────
       if (appliedGift && orderId) {
@@ -787,6 +913,12 @@ const Cart = () => {
       setPlacedOrderId(orderId);
       setPlacedOrderType(orderMode);
       setPlacedKnockBell(knockBell);
+      setPlacedCreatedAt(createdIso);
+      setPlacedEtaMinutes(Number.isFinite(etaFromApi) && etaFromApi > 0 ? etaFromApi : null);
+      // Kept for the countdown: a delivery's ETA includes the ride (3 min/km).
+      setPlacedDistanceKm(Number.isFinite(Number(pricingData?.distanceKm)) && Number(pricingData.distanceKm) > 0
+        ? Number(pricingData.distanceKm)
+        : null);
       saveActiveOrder({ orderId, orderNum, items: snapshot, total: grandTotal, placedAt: Date.now() });
       clearCart();
       // The table session survives the order — the guest stays seated at the same
@@ -794,6 +926,11 @@ const Cart = () => {
 
       // Show success banner first, then allow tracking
       setShowSuccess(true);
+
+      // Card / UPI opens the gateway right away. Cash is settled at the counter.
+      if (orderId && paymentMethod !== 'cash') {
+        await runPayment(orderId, { orderNumber: orderNum, contact });
+      }
     } catch (err) {
       // The menu changed underneath a persisted cart. Drop the dead lines and ask
       // the customer to confirm, rather than failing identically on every retry.
@@ -818,6 +955,8 @@ const Cart = () => {
     setPlacedOrderId(null); setPlacedOrderNum(''); setPlacedItemsSnap([]); setPlacedTotal(0);
     setNewCoupon(null); setShowTracker(false); setShowSuccess(false);
     setPlacedOrderType('dinein'); setPlacedKnockBell(true); setPickupExtraItems('');
+    setPlacedCreatedAt(null); setPlacedEtaMinutes(null); setPlacedDistanceKm(null);
+    setPlacedPayment(null); setPaying(false);
   };
 
   const handleGoToBooking = () => {
@@ -845,8 +984,20 @@ const Cart = () => {
             orderNum={placedOrderNum}
             orderType={placedOrderType}
             knockBell={placedKnockBell}
+            order={{
+              _id: placedOrderId,
+              order_number: placedOrderNum,
+              created_at: placedCreatedAt,
+              order_type: placedOrderType === 'dinein' ? 'dine-in' : placedOrderType,
+              estimated_cooking_minutes: placedEtaMinutes,
+              distance_km: placedDistanceKm,
+              status: 'pending',
+            }}
             onTrack={() => { setShowSuccess(false); setShowTracker(true); }}
             onNewOrder={handleNewOrder}
+            payment={placedPayment}
+            paying={paying}
+            onPay={() => runPayment(placedOrderId, { orderNumber: placedOrderNum })}
           />
         </div>
       </div>
@@ -871,6 +1022,25 @@ const Cart = () => {
           {/* ── Left: Cart items + tracker ── */}
           <div className="flex-1 space-y-8">
             <h1 className="text-4xl font-bold font-heading">Your Flavor Box</h1>
+
+            {/* ── Active order strip: keeps the live timer one tap away while shopping ── */}
+            {placedOrderId && !showTracker && cart.length > 0 && (
+              <button onClick={() => setShowTracker(true)}
+                className="w-full flex items-center justify-between gap-3 rounded-2xl border border-primary/30 bg-primary/5 px-5 py-3.5 text-left hover:bg-primary/10 transition-all">
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <ChefHat size={15} className="text-primary shrink-0" />
+                  <span className="min-w-0">
+                    <span className="block text-[10px] font-black uppercase tracking-widest text-primary">Order in progress</span>
+                    <span className="block truncate text-xs font-bold text-white/60">
+                      #{placedOrderNum || '—'}<span className="hidden sm:inline"> — tap for the live timer</span>
+                    </span>
+                  </span>
+                </span>
+                <span className="flex shrink-0 items-center gap-1 text-[10px] font-black uppercase tracking-widest text-primary">
+                  Track <ArrowRight size={13} />
+                </span>
+              </button>
+            )}
 
             {/* ── Inline Live Tracker: shown when cart has items + active order ── */}
             {placedOrderId && showTracker && cart.length > 0 && (
@@ -1021,10 +1191,9 @@ const Cart = () => {
 
               <div className="bg-secondary/30 border border-white/10 rounded-2xl p-5 space-y-3">
                 <div className="flex justify-between text-sm"><span className="text-text-muted">Subtotal</span><span className="font-bold">₹{total.toFixed(2)}</span></div>
-                <div className="flex justify-between text-sm"><span className="text-text-muted">Service Fee</span><span className="font-bold">₹{SERVICE_FEE.toFixed(2)}</span></div>
                 {orderMode === 'delivery' && (
                   <div className="flex justify-between text-sm text-primary">
-                    <span className="flex items-center gap-1"><Truck size={12} /> Delivery Fee{pricingData ? ` (${pricingData.distance})` : ''}</span>
+                    <span className="flex items-center gap-1"><Truck size={12} /> Delivery Fee{pricingData ? ` · ${pricingData.distance}` : ''}</span>
                     <span className="font-bold">
                       {pricingLoading ? '…' : pricingData?.freeDelivery ? '🎉 Free' : pricingData ? `+₹${pricingData.deliveryFee}` : '—'}
                     </span>
@@ -1069,7 +1238,7 @@ const Cart = () => {
                     <div className="space-y-2">
                       <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Apply Reward Code</p>
                       <div className="flex gap-2">
-                        <input type="text" value={couponInput}
+                        <input type="text" id="cart-coupon" name="coupon_code" autoComplete="off" aria-label="Reward code" value={couponInput}
                           onChange={e => { setCouponInput(e.target.value.toUpperCase()); setCouponError(''); }}
                           onKeyDown={e => e.key === 'Enter' && handleApplyCoupon()}
                           placeholder="e.g. BB-USER-C1-XXXX"
@@ -1119,6 +1288,9 @@ const Cart = () => {
                       <div className="flex gap-2">
                         <input
                           type="number"
+                          id="cart-gift-amount"
+                          name="gift_amount"
+                          aria-label="Gift card amount to use this order"
                           min="1"
                           max={appliedGift.balance}
                           step="0.01"
@@ -1153,7 +1325,7 @@ const Cart = () => {
                   </div>
                 ) : (
                   <div className="flex gap-2">
-                    <input type="text" value={giftInput}
+                    <input type="text" id="cart-gift-code" name="gift_code" autoComplete="off" aria-label="Gift card code" value={giftInput}
                       onChange={e => { setGiftInput(e.target.value.toUpperCase()); setGiftError(''); }}
                       onKeyDown={e => e.key === 'Enter' && handleApplyGift()}
                       placeholder="Gift card code..."
@@ -1244,7 +1416,7 @@ const Cart = () => {
                       <p className="text-xs font-black text-primary uppercase tracking-widest">Restaurant Pickup</p>
                     </div>
                     <p className="text-xs text-text-muted">Your order will be ready at the counter. Show this order number when you arrive.</p>
-                    <input value={deliveryNotes} onChange={e => setDeliveryNotes(e.target.value)}
+                    <input id="cart-pickup-notes" name="pickup_notes" aria-label="Pickup instructions" value={deliveryNotes} onChange={e => setDeliveryNotes(e.target.value)}
                       placeholder="Do you want any extra spoons or extra raita?"
                       className="w-full mt-3 bg-bg-main border border-white/10 px-3 py-2 rounded-xl text-white text-xs focus:outline-none focus:border-primary transition-all placeholder:text-text-muted/50" />
                     {/* Extra items for pickup */}
@@ -1266,7 +1438,7 @@ const Cart = () => {
                           );
                         })}
                       </div>
-                      <input value={pickupExtraItems} onChange={e => setPickupExtraItems(e.target.value)}
+                      <input id="cart-pickup-extras" name="pickup_extras" aria-label="Custom extra items" value={pickupExtraItems} onChange={e => setPickupExtraItems(e.target.value)}
                         placeholder="Or type custom extras (e.g. extra spoons, sambar)..."
                         className="w-full bg-bg-main border border-white/10 px-3 py-2 rounded-xl text-white text-xs focus:outline-none focus:border-amber-500/50 transition-all placeholder:text-text-muted/50" />
                     </div>
@@ -1277,10 +1449,10 @@ const Cart = () => {
                 {orderMode === 'delivery' && (
                   <div className="space-y-3">
                     <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Delivery Address *</p>
-                    <textarea value={deliveryAddr} onChange={e => setDeliveryAddr(e.target.value)} rows={2}
+                    <textarea id="cart-delivery-address" name="delivery_address" autoComplete="street-address" aria-label="Delivery address" value={deliveryAddr} onChange={e => setDeliveryAddr(e.target.value)} rows={2}
                       placeholder="Enter your full delivery address..."
                       className="w-full bg-bg-main border border-white/10 px-4 py-3 rounded-xl text-white text-xs focus:outline-none focus:border-primary transition-all resize-none placeholder:text-text-muted/50" />
-                    <input value={deliveryNotes} onChange={e => setDeliveryNotes(e.target.value)}
+                    <input id="cart-delivery-landmark" name="delivery_landmark" autoComplete="off" aria-label="Delivery landmark" value={deliveryNotes} onChange={e => setDeliveryNotes(e.target.value)}
                       placeholder="Landmark, floor, gate number... (optional)"
                       className="w-full bg-bg-main border border-white/10 px-4 py-2.5 rounded-xl text-white text-xs focus:outline-none focus:border-primary transition-all placeholder:text-text-muted/50" />
                     {/* Knock bell preference */}
@@ -1288,11 +1460,11 @@ const Cart = () => {
                       <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Arrival Preference</p>
                       <div className="flex gap-2">
                         <label className={`flex-1 flex items-center gap-2 px-3 py-2.5 rounded-xl border cursor-pointer transition-all ${knockBell ? 'bg-primary/10 border-primary/40 text-primary' : 'bg-white/5 border-white/10 text-white/40'}`}>
-                          <input type="radio" name="knockBell" checked={knockBell} onChange={() => setKnockBell(true)} className="accent-orange-500 shrink-0" />
+                          <input type="radio" id="cart-knock-bell" name="knockBell" checked={knockBell} onChange={() => setKnockBell(true)} className="accent-orange-500 shrink-0" />
                           <span className="text-xs font-bold">🔔 Ring Bell / Knock</span>
                         </label>
                         <label className={`flex-1 flex items-center gap-2 px-3 py-2.5 rounded-xl border cursor-pointer transition-all ${!knockBell ? 'bg-secondary border-white/30 text-white' : 'bg-white/5 border-white/10 text-white/40'}`}>
-                          <input type="radio" name="knockBell" checked={!knockBell} onChange={() => setKnockBell(false)} className="accent-orange-500 shrink-0" />
+                          <input type="radio" id="cart-dnd" name="knockBell" checked={!knockBell} onChange={() => setKnockBell(false)} className="accent-orange-500 shrink-0" />
                           <span className="text-xs font-bold">🤫 Do Not Disturb</span>
                         </label>
                       </div>
@@ -1475,7 +1647,7 @@ const Cart = () => {
                   <span className="text-[10px] font-black uppercase tracking-widest text-text-muted">Full Name *</span>
                   <div className="relative">
                     <User size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/30" />
-                    <input value={contactName} onChange={e => setContactName(e.target.value)} placeholder="e.g. Rahul Sharma" autoFocus
+                    <input id="cart-contact-name" name="contact_name" autoComplete="name" value={contactName} onChange={e => setContactName(e.target.value)} placeholder="e.g. Rahul Sharma" autoFocus
                       className="w-full bg-[#252525] border border-white/10 pl-10 pr-3 py-3 rounded-xl text-white text-sm focus:border-primary outline-none transition-all" />
                   </div>
                 </label>
@@ -1484,7 +1656,7 @@ const Cart = () => {
                   <span className="text-[10px] font-black uppercase tracking-widest text-text-muted">Phone Number *</span>
                   <div className="relative">
                     <Phone size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/30" />
-                    <input value={contactPhone} onChange={e => setContactPhone(e.target.value)} type="tel" inputMode="tel" placeholder="e.g. 98765 43210"
+                    <input id="cart-contact-phone" name="contact_phone" autoComplete="tel" value={contactPhone} onChange={e => setContactPhone(e.target.value)} type="tel" inputMode="tel" placeholder="e.g. 98765 43210"
                       className="w-full bg-[#252525] border border-white/10 pl-10 pr-3 py-3 rounded-xl text-white text-sm focus:border-primary outline-none transition-all" />
                   </div>
                 </label>
@@ -1493,7 +1665,7 @@ const Cart = () => {
                   <span className="text-[10px] font-black uppercase tracking-widest text-text-muted">Email <span className="text-text-muted/60 normal-case tracking-normal">(optional)</span></span>
                   <div className="relative">
                     <Mail size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/30" />
-                    <input value={contactEmail} onChange={e => setContactEmail(e.target.value)} type="email" placeholder="you@example.com"
+                    <input id="cart-contact-email" name="contact_email" autoComplete="email" value={contactEmail} onChange={e => setContactEmail(e.target.value)} type="email" placeholder="you@example.com"
                       className="w-full bg-[#252525] border border-white/10 pl-10 pr-3 py-3 rounded-xl text-white text-sm focus:border-primary outline-none transition-all" />
                   </div>
                 </label>

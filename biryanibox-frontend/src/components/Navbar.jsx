@@ -66,6 +66,7 @@ const Navbar = () => {
     { name: 'Reservations', href: '/reservations' },
     { name: 'Gift Cards',   href: '/gift-cards'   },
     { name: 'Catering',     href: '/catering'     },
+    { name: 'Games',        href: '/games'        },
   ];
 
   const handleNavClick = (href) => {
@@ -121,13 +122,13 @@ const Navbar = () => {
       <div className="container flex justify-between items-center">
 
         {/* Logo */}
-        <a onClick={() => navigate(homeHref)} className="text-3xl font-black flex items-center gap-2 group cursor-pointer">
+        <a onClick={() => navigate(homeHref)} className="text-3xl font-black flex items-center gap-2 group cursor-pointer shrink-0 whitespace-nowrap">
           <span className="text-primary group-hover:scale-110 transition-transform">BIRYANI</span>
           <span className="text-white">BOX</span>
         </a>
 
         {/* Desktop nav */}
-        <div className="hidden md:flex items-center gap-8">
+        <div className="hidden md:flex items-center gap-3 lg:gap-4 xl:gap-6">
 
           {/* ── Dine-In / Delivery toggle ── */}
           {/* <div className="flex bg-white/5 p-1 rounded-full border border-white/10 mr-2">
@@ -148,19 +149,19 @@ const Navbar = () => {
           {/* Nav links */}
           {navLinks.map(link => (
             <button key={link.name} onClick={() => handleNavClick(link.href)}
-              className="text-[10px] font-black hover:text-primary transition-colors uppercase tracking-[0.3em] text-white/60">
+              className="whitespace-nowrap text-[10px] font-black hover:text-primary transition-colors uppercase tracking-[0.14em] xl:tracking-[0.22em] text-white/60">
               {link.name}
             </button>
           ))}
 
           {/* Right actions */}
-          <div className="flex items-center gap-4 pl-8 border-l border-white/10">
-            <div className="flex items-center gap-2 text-primary font-black text-[10px] uppercase tracking-[0.2em] bg-primary/10 px-3 py-2 rounded-full border border-primary/20">
+          <div className="flex items-center gap-3 xl:gap-4 pl-4 lg:pl-6 xl:pl-8 border-l border-white/10">
+            <div className="hidden 2xl:flex items-center gap-2 text-primary font-black text-[10px] uppercase tracking-[0.2em] bg-primary/10 px-3 py-2 rounded-full border border-primary/20">
               <Clock size={12} /> Open Now
             </div>
 
             {/* Cart */}
-            <button onClick={() => navigate('/cart')} className="relative p-2 text-white hover:text-primary transition-colors">
+            <button onClick={() => navigate('/cart')} className="relative p-2 shrink-0 text-white hover:text-primary transition-colors">
               <ShoppingBag size={20} />
               {cart.length > 0 && (
                 <span className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-primary text-[10px] font-black flex items-center justify-center border-2 border-bg-main shadow-lg">
@@ -173,11 +174,11 @@ const Navbar = () => {
             {user ? (
               <div className="relative">
                 <button onClick={() => setIsProfileOpen(!isProfileOpen)}
-                  className="flex items-center gap-3 bg-white/5 border border-white/10 p-1.5 pr-4 rounded-full hover:border-primary/50 transition-all group">
+                  className="flex items-center gap-3 bg-white/5 border border-white/10 p-1.5 pr-2 xl:pr-4 rounded-full hover:border-primary/50 transition-all group shrink-0">
                   <div className="w-8 h-8 rounded-full border border-primary/20 overflow-hidden shadow-inner">
                     <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${user.name}`} className="w-full h-full" alt="User" />
                   </div>
-                  <span className="text-[10px] font-black uppercase tracking-widest text-white/80 group-hover:text-primary">
+                  <span className="hidden xl:block text-[10px] font-black uppercase tracking-widest text-white/80 group-hover:text-primary">
                     {user.name?.split(' ')[0]}
                   </span>
                   <ChevronDown size={14} className={`text-white/30 transition-transform ${isProfileOpen ? 'rotate-180' : ''}`} />
@@ -213,7 +214,7 @@ const Navbar = () => {
               </div>
             ) : (
               <button onClick={() => navigate('/auth')}
-                className="flex items-center gap-2 bg-primary/10 border border-primary/20 px-4 py-2 rounded-full text-[10px] font-black uppercase tracking-widest text-primary hover:bg-primary hover:text-white transition-all">
+                className="flex items-center gap-2 shrink-0 bg-primary/10 border border-primary/20 px-3 xl:px-4 py-2 rounded-full text-[10px] font-black uppercase tracking-widest text-primary hover:bg-primary hover:text-white transition-all">
                 <User size={13} /> Sign In
               </button>
             )}

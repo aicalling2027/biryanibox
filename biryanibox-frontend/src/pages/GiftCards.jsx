@@ -9,6 +9,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
+import '../styles/cart-light.css';
 
 
 // Silent auto-refresh — background polling never shows loading spinner
@@ -120,6 +121,8 @@ const GiftCardItem = ({ card, copyCode, copied, onRefresh }) => {
               <div className="flex gap-2">
                 <input
                   type="number"
+                  id="gc-redeem-amount"
+                  name="redeem_amount"
                   min="1"
                   max={card.balance}
                   step="0.01"
@@ -233,7 +236,7 @@ const GiftCards = () => {
       : 'bg-white/10 text-white/40 border-white/20';
 
   return (
-    <div className="min-h-screen bg-bg-main text-white pt-32 pb-20 relative overflow-hidden">
+    <div className="light-page min-h-screen pt-32 pb-20 relative overflow-hidden">
       <Navbar />
       <div className="absolute top-0 left-0 w-[800px] h-[800px] bg-primary/5 blur-[150px] rounded-full -translate-x-1/2 -translate-y-1/2 pointer-events-none" />
       <div className="container max-w-5xl mx-auto relative z-10 px-6">
@@ -397,8 +400,8 @@ const GiftCards = () => {
                       ))}
                     </div>
                     <div className="mb-6">
-                      <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Custom amount (₹)</label>
-                      <input type="number" min="10" max="100000" value={amount}
+                      <label htmlFor="gc-amount" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Custom amount (₹)</label>
+                      <input type="number" min="10" max="100000" id="gc-amount" name="amount" value={amount}
                         onChange={e => setAmount(Number(e.target.value))}
                         className="w-full bg-white/5 border border-white/10 rounded-2xl px-5 py-3 text-sm text-white focus:outline-none focus:border-primary/50" />
                     </div>
@@ -416,15 +419,15 @@ const GiftCards = () => {
                     <div className="space-y-4 mb-6">
                       <p className="text-[10px] font-black uppercase tracking-widest text-primary/80">From (Sender)</p>
                       <div>
-                        <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-1.5 block">Your Name</label>
-                        <input value={form.sender_name} onChange={sf('sender_name')} placeholder="Your name"
+                        <label htmlFor="gc-sender-name" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-1.5 block">Your Name</label>
+                        <input value={form.sender_name} onChange={sf('sender_name')} placeholder="Your name" id="gc-sender-name" name="sender_name"
                           className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-white placeholder-white/20 focus:outline-none focus:border-primary/50" />
                       </div>
                       <div>
-                        <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-1.5 block">Your Email</label>
+                        <label htmlFor="gc-sender-email" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-1.5 block">Your Email</label>
                         <div className="relative">
                           <Mail size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/30" />
-                          <input type="email" value={form.sender_email} onChange={sf('sender_email')} placeholder="your@email.com"
+                          <input type="email" value={form.sender_email} onChange={sf('sender_email')} placeholder="your@email.com" id="gc-sender-email" name="sender_email"
                             className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-4 py-3 text-sm text-white placeholder-white/20 focus:outline-none focus:border-primary/50" />
                         </div>
                       </div>
@@ -432,17 +435,17 @@ const GiftCards = () => {
                         <p className="text-[10px] font-black uppercase tracking-widest text-primary/80 mb-3">To (Recipient)</p>
                         <div className="space-y-3">
                           <div>
-                            <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-1.5 block">Recipient Name *</label>
-                            <input value={form.receiver_name} onChange={sf('receiver_name')} placeholder="Friend's name"
+                            <label htmlFor="gc-receiver-name" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-1.5 block">Recipient Name *</label>
+                            <input value={form.receiver_name} onChange={sf('receiver_name')} placeholder="Friend's name" id="gc-receiver-name" name="receiver_name"
                               className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-white placeholder-white/20 focus:outline-none focus:border-primary/50" />
                           </div>
                           <div>
-                            <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-1.5 block">
+                            <label htmlFor="gc-receiver-email" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-1.5 block">
                               Recipient Email * <span className="text-primary">(code sent here)</span>
                             </label>
                             <div className="relative">
                               <Mail size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-primary/60" />
-                              <input type="email" value={form.receiver_email} onChange={sf('receiver_email')} placeholder="friend@email.com"
+                              <input type="email" value={form.receiver_email} onChange={sf('receiver_email')} placeholder="friend@email.com" id="gc-receiver-email" name="receiver_email"
                                 className="w-full bg-primary/5 border border-primary/30 rounded-xl pl-9 pr-4 py-3 text-sm text-white placeholder-white/20 focus:outline-none focus:border-primary/60" />
                             </div>
                             <p className="text-[10px] text-white/20 mt-1.5 flex items-center gap-1">

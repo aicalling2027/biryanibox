@@ -11,7 +11,9 @@ import {
 } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
+import OrderCountdown from '../components/OrderCountdown';
 import { ordersAPI, addressesAPI, announcementsAPI, feedbackAPI, loyaltyAPI, usersAPI, authAPI } from '../services/api';
+import '../styles/cart-light.css';
 
 const MotionDiv = motion.div;
 
@@ -163,6 +165,9 @@ const OrderTracker = ({ order }) => {
           <p className="text-2xl font-black text-primary">₹{(order.total || 0).toFixed(2)}</p>
         </div>
       </div>
+
+      {/* Live minute/second counter */}
+      <OrderCountdown order={order} />
 
       {/* Progress steps — same step tracker style as rider page */}
       <div className="px-1">
@@ -383,7 +388,7 @@ const ProfileHub = () => {
   const [addrMsg,    setAddrMsg]    = useState('');
 
   // Feedback
-  const [fbForm,       setFbForm]      = useState({ name: '', mobile: '', review: '', suggestions: '', rating: 0, category: 'General' });
+  const [fbForm,       setFbForm]      = useState({ name: '', mobile: '', email: '', review: '', suggestions: '', rating: 0, category: 'General' });
   const [fbSubmitting, setFbSubmitting] = useState(false);
   const [fbDone,       setFbDone]      = useState(false);
   const [fbError,      setFbError]     = useState('');
@@ -640,22 +645,22 @@ const ProfileHub = () => {
   const tierCfg = TIER_CONFIG[currentTierName] || TIER_CONFIG.Bronze;
 
   return (
-    <div className="min-h-screen bg-bg-main text-white">
+    <div className="light-page min-h-screen">
       <Navbar />
       <div className="pt-32 pb-20 container max-w-6xl mx-auto px-6">
 
         {/* Header */}
-        <div className="flex items-center gap-6 mb-10 mt-32">
+        <div className="flex flex-wrap items-center gap-4 sm:gap-6 mb-10 mt-32">
           <div className="w-16 h-16 rounded-full overflow-hidden border-2 border-primary/30 shrink-0">
             <img src={'https://api.dicebear.com/7.x/avataaars/svg?seed=' + user.name} alt="Avatar" className="w-full h-full" />
           </div>
-          <div>
+          <div className="min-w-0">
             <h1 className="text-3xl font-black">{user.name}</h1>
-            <p className="text-white/40 text-sm">{user.email}</p>
+            <p className="text-white/40 text-sm break-words">{user.email}</p>
             <p className={`text-xs font-black mt-1 ${tierCfg.color}`}>{tierCfg.emoji} {currentTierName} Member · {userPoints} pts</p>
           </div>
           <button onClick={() => { logout(); navigate('/'); }}
-            className="ml-auto flex items-center gap-2 px-5 py-2.5 bg-red-500/10 border border-red-500/20 text-red-400 font-black text-[10px] uppercase tracking-widest rounded-full hover:bg-red-500/20 transition-all">
+            className="ml-auto shrink-0 whitespace-nowrap flex items-center gap-2 px-5 py-2.5 bg-red-500/10 border border-red-500/20 text-red-400 font-black text-[10px] uppercase tracking-widest rounded-full hover:bg-red-500/20 transition-all">
             Sign Out
           </button>
         </div>
@@ -954,7 +959,8 @@ const ProfileHub = () => {
 
                   {/* Star Rating */}
                   <div className="text-center">
-                    <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-4 block">How Would You Rate Us? *</label>
+                    {/* Group captions, not field labels — a <label> here would point at nothing. */}
+                    <p className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-4 block">How Would You Rate Us? *</p>
                     <div className="flex justify-center gap-3">
                       {[1,2,3,4,5].map(n => (
                         <button key={n} type="button" onClick={() => setFbForm(p => ({ ...p, rating: n }))}
@@ -972,7 +978,7 @@ const ProfileHub = () => {
 
                   {/* Feedback Category */}
                   <div>
-                    <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-3 block">Feedback Category</label>
+                    <p className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-3 block">Feedback Category</p>
                     <div className="flex flex-wrap gap-2">
                       {[
                         { id: 'General',      emoji: '💬' },
@@ -997,14 +1003,14 @@ const ProfileHub = () => {
                   {/* Name + Mobile */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Your Name</label>
-                      <input value={fbForm.name} onChange={e => setFbForm(p => ({ ...p, name: e.target.value }))}
+                      <label htmlFor="fb-name" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Your Name</label>
+                      <input id="fb-name" name="name" autoComplete="name" value={fbForm.name} onChange={e => setFbForm(p => ({ ...p, name: e.target.value }))}
                         placeholder="e.g. Rahul Sharma"
                         className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-white placeholder-white/20 focus:outline-none focus:border-primary/50" />
                     </div>
                     <div>
-                      <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Mobile Number *</label>
-                      <input value={fbForm.mobile} onChange={e => setFbForm(p => ({ ...p, mobile: e.target.value }))}
+                      <label htmlFor="fb-mobile" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Mobile Number *</label>
+                      <input id="fb-mobile" name="mobile" autoComplete="tel" value={fbForm.mobile} onChange={e => setFbForm(p => ({ ...p, mobile: e.target.value }))}
                         placeholder="e.g. 9876543210" required
                         className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-white placeholder-white/20 focus:outline-none focus:border-primary/50" />
                     </div>
@@ -1012,25 +1018,25 @@ const ProfileHub = () => {
 
                   {/* Email (read-only) */}
                   <div>
-                    <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block flex items-center gap-1">
+                    <label htmlFor="fb-email" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block flex items-center gap-1">
                       <Mail size={10} /> Email Address * <span className="text-white/20 normal-case font-normal">(owner may reply here)</span>
                     </label>
-                    <input value={fbForm.email} readOnly
+                    <input id="fb-email" name="email" autoComplete="email" value={fbForm.email} readOnly
                       className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-white/60 cursor-not-allowed" />
                   </div>
 
                   {/* Review */}
                   <div>
-                    <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Your Review *</label>
-                    <textarea value={fbForm.review} onChange={e => setFbForm(p => ({ ...p, review: e.target.value }))} rows={4} required
+                    <label htmlFor="fb-review" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Your Review *</label>
+                    <textarea id="fb-review" name="review" value={fbForm.review} onChange={e => setFbForm(p => ({ ...p, review: e.target.value }))} rows={4} required
                       placeholder="Tell us what you loved or how we can improve..."
                       className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-white placeholder-white/20 focus:outline-none focus:border-primary/50 resize-none" />
                   </div>
 
                   {/* Suggestions (optional) */}
                   <div>
-                    <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Suggestions <span className="text-white/20 normal-case font-normal">(optional)</span></label>
-                    <textarea value={fbForm.suggestions} onChange={e => setFbForm(p => ({ ...p, suggestions: e.target.value }))} rows={2}
+                    <label htmlFor="fb-suggestions" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Suggestions <span className="text-white/20 normal-case font-normal">(optional)</span></label>
+                    <textarea id="fb-suggestions" name="suggestions" value={fbForm.suggestions} onChange={e => setFbForm(p => ({ ...p, suggestions: e.target.value }))} rows={2}
                       placeholder="Any suggestions to improve our food, service, or experience..."
                       className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-white placeholder-white/20 focus:outline-none focus:border-primary/50 resize-none" />
                   </div>
@@ -1155,8 +1161,9 @@ const ProfileHub = () => {
                       ['Pincode', 'pincode', '500001'             ],
                     ].map(([label, field, ph]) => (
                       <div key={field}>
-                        <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">{label}</label>
-                        <input required={field === 'street' || field === 'city'}
+                        <label htmlFor={`addr-${field}`} className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">{label}</label>
+                        <input required={field === 'street' || field === 'city'} id={`addr-${field}`} name={field}
+                          autoComplete={field === 'pincode' ? 'postal-code' : field === 'street' ? 'street-address' : field === 'city' ? 'address-level2' : field === 'state' ? 'address-level1' : 'off'}
                           value={addForm[field]} onChange={e => setAddForm(p => ({ ...p, [field]: e.target.value }))} placeholder={ph}
                           className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-white placeholder-white/20 focus:outline-none focus:border-primary/50" />
                       </div>
@@ -1204,19 +1211,19 @@ const ProfileHub = () => {
                 <form onSubmit={handleSaveProfile} className="bg-secondary/40 border border-white/10 rounded-3xl p-6 space-y-4">
                   <h3 className="font-black text-white">Personal Info</h3>
                   <div>
-                    <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block flex items-center gap-1"><User size={10} /> Full Name</label>
-                    <input value={profileForm.name} onChange={e => setProfileForm(p => ({ ...p, name: e.target.value }))}
+                    <label htmlFor="pf-name" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block flex items-center gap-1"><User size={10} /> Full Name</label>
+                    <input id="pf-name" name="name" autoComplete="name" value={profileForm.name} onChange={e => setProfileForm(p => ({ ...p, name: e.target.value }))}
                       className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-primary/50" />
                   </div>
                   <div>
-                    <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block flex items-center gap-1"><Phone size={10} /> Mobile Number *</label>
-                    <input required value={profileForm.phone} onChange={e => setProfileForm(p => ({ ...p, phone: e.target.value }))}
+                    <label htmlFor="pf-phone" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block flex items-center gap-1"><Phone size={10} /> Mobile Number *</label>
+                    <input required id="pf-phone" name="phone" autoComplete="tel" value={profileForm.phone} onChange={e => setProfileForm(p => ({ ...p, phone: e.target.value }))}
                       placeholder="e.g. 9876543210"
                       className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-primary/50" />
                   </div>
                   <div>
-                    <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block flex items-center gap-1"><Mail size={10} /> Email (read-only)</label>
-                    <input value={user.email} disabled
+                    <label htmlFor="pf-email" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block flex items-center gap-1"><Mail size={10} /> Email (read-only)</label>
+                    <input id="pf-email" name="email" autoComplete="email" value={user.email} disabled
                       className="w-full bg-white/3 border border-white/5 rounded-xl px-4 py-3 text-sm text-white/30 cursor-not-allowed" />
                   </div>
                   <button type="submit" disabled={profileSaving}
@@ -1229,15 +1236,21 @@ const ProfileHub = () => {
                 {/* Change password */}
                 <form onSubmit={handleChangePassword} className="bg-secondary/40 border border-white/10 rounded-3xl p-6 space-y-4">
                   <h3 className="font-black text-white">Change Password</h3>
+                  {/* Chrome asks every password form to expose a username field for
+                      password managers. It stays hidden and read-only. */}
+                  <input type="text" name="username" autoComplete="username" value={user.email} readOnly hidden />
                   {[
                     { label: 'Current Password', field: 'current_password' },
                     { label: 'New Password',      field: 'new_password'      },
                     { label: 'Confirm New Password', field: 'confirm'        },
                   ].map(({ label, field }) => (
                     <div key={field}>
-                      <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">{label}</label>
+                      <label htmlFor={`pf-${field}`} className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">{label}</label>
                       <div className="relative">
                         <input
+                          id={`pf-${field}`}
+                          name={field}
+                          autoComplete={field === 'current_password' ? 'current-password' : 'new-password'}
                           type={showPass ? 'text' : 'password'}
                           value={passForm[field]}
                           onChange={e => setPassForm(p => ({ ...p, [field]: e.target.value }))}
@@ -1302,30 +1315,33 @@ const ProfileHub = () => {
                   {/* Step 2: OTP + new password form */}
                   {(fpMode === 'otp_sent' || fpMode === 'resetting') && (
                     <form onSubmit={handleResetPassOTP} className="space-y-3">
+                      <input type="text" name="username" autoComplete="username" value={user.email} readOnly hidden />
                       {fpMsg && (
                         <p className="text-xs text-green-400 font-bold">{fpMsg}</p>
                       )}
                       <div>
-                        <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">OTP Code</label>
+                        <label htmlFor="fp-otp" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">OTP Code</label>
                         <input
-                          type="text" inputMode="numeric" maxLength={6}
+                          type="text" inputMode="numeric" maxLength={6} id="fp-otp" name="otp" autoComplete="one-time-code"
                           value={fpOtp} onChange={e => setFpOtp(e.target.value.replace(/\D/g, ''))}
                           placeholder="Enter 6-digit OTP"
                           className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-white tracking-[0.3em] text-center focus:outline-none focus:border-primary/50"
                         />
                       </div>
                       <div>
-                        <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">New Password <span className="text-white/20">(min 6 chars)</span></label>
+                        <label htmlFor="fp-new-password" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">New Password <span className="text-white/20">(min 6 chars)</span></label>
                         <input
-                          type="password" value={fpNewPass} onChange={e => setFpNewPass(e.target.value)}
+                          type="password" id="fp-new-password" name="new_password" autoComplete="new-password"
+                          value={fpNewPass} onChange={e => setFpNewPass(e.target.value)}
                           placeholder="New password"
                           className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-primary/50"
                         />
                       </div>
                       <div>
-                        <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Confirm New Password</label>
+                        <label htmlFor="fp-confirm-password" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Confirm New Password</label>
                         <input
-                          type="password" value={fpConfirm} onChange={e => setFpConfirm(e.target.value)}
+                          type="password" id="fp-confirm-password" name="confirm_password" autoComplete="new-password"
+                          value={fpConfirm} onChange={e => setFpConfirm(e.target.value)}
                           placeholder="Confirm password"
                           className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-primary/50"
                         />

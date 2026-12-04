@@ -41,6 +41,11 @@ app.use(cors({
   allowedHeaders: ['Content-Type', 'Authorization'],
 }));
 
+// Razorpay signs the exact request bytes, so the webhook body must stay raw.
+// express.json skips a body that is already parsed (req._body), so this runs
+// first and every other route still gets parsed JSON.
+app.use('/api/payments/webhook', express.raw({ type: 'application/json', limit: '1mb' }));
+
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 
@@ -73,6 +78,7 @@ app.use('/api/leaves',        require('./routes/leaves'));
 app.use('/api/budget',        require('./routes/Budget'));
 app.use('/api/waste',         require('./routes/Waste'));
 app.use('/api/delivery-pricing', require('./routes/deliveryPricing'));
+app.use('/api/payments',        require('./routes/payments'));
 
 app.get('/', (req, res) => res.json({ message: 'Biryani Box API Running', status: 'ok' }));
 app.use(errorHandler);

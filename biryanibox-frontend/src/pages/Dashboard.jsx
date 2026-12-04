@@ -5404,10 +5404,11 @@ const CateringPanel = () => {
   }, []);
 
   // ── Auto-recalculate price when editMenuText or guest_count changes ──────────
+  // Mirrors PACKAGES in Catering.jsx — keep the per-head rates in sync.
   const CATERING_PACKAGES = [
-    { name: 'Basic Spread',   price_per_head: 18 },
-    { name: 'Premium Feast',  price_per_head: 28 },
-    { name: 'Royal Banquet',  price_per_head: 45 },
+    { name: 'Basic Spread',   price_per_head: 1200 },
+    { name: 'Premium Feast',  price_per_head: 1900 },
+    { name: 'Royal Banquet',  price_per_head: 3000 },
   ];
 
   const recalcPrice = (menuText, guestCount) => {
@@ -8707,7 +8708,11 @@ const RidersPanel = ({ currentUserRole }) => {
           <div className="space-y-2">
             {awaitingDispatch.map(d => {
               const pm = d.order_id?.payment_method;
-              const isPrepaid = pm && pm !== 'cash';
+              const ps = d.order_id?.payment_status;
+              // A card/UPI order is only prepaid once the gateway confirmed it —
+              // the chosen method alone says nothing about whether money arrived.
+              const isPrepaid = ps === 'paid';
+              const isCod = ps === 'cod' || (!ps && pm === 'cash');
               return (
               <div key={d._id} className="flex items-center justify-between gap-4 flex-wrap" style={{
                 background: 'var(--gl-surface)', border: '1px solid var(--gl-line)',
@@ -8718,15 +8723,15 @@ const RidersPanel = ({ currentUserRole }) => {
                     <p style={{ fontSize: 13, fontWeight: 800, color: 'var(--gl-ink-strong)' }}>Order #{d.order_id?.order_number || '—'}</p>
                     <span className="gl-badge gl-badge--info">🚗 Delivery</span>
                     {/* Payment status badge */}
-                    {pm && (
+                    {(pm || ps) && (
                       <span className={`gl-badge ${isPrepaid ? 'gl-badge--success' : 'gl-badge--warning'}`}>
-                        {isPrepaid ? '✅ Prepaid' : '💵 Cash on delivery'}
+                        {isPrepaid ? '✅ Prepaid' : isCod ? '💵 Cash on delivery' : '⚠️ Payment not completed'}
                       </span>
                     )}
                   </div>
                   <p className="gl-muted truncate" style={{ fontSize: 11 }}>{d.delivery_address || d.order_id?.delivery_address}</p>
                   <p style={{ fontSize: 10, fontWeight: 700, color: '#1d4ed8' }}>Rider: {d.driver_id?.name || '—'} · Waiting for dispatch</p>
-                  {!isPrepaid && pm === 'cash' && (
+                  {isCod && (
                     <p style={{ fontSize: 10, fontWeight: 800, color: '#b45309', marginTop: 2 }}>⚠ Rider must collect ₹{(d.order_id?.total || 0).toFixed(2)} cash on delivery</p>
                   )}
                 </div>

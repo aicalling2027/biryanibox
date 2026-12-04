@@ -1,1 +1,0 @@
-Flat npm workspace that groups three sibling projects — a marketing site, a React ordering frontend, and an Express/Prisma backend — sharing only the @supabase/server dependency.

@@ -3,13 +3,19 @@ import { motion, AnimatePresence } from 'framer-motion';
 const MotionDiv = motion.div;
 import { useCart, useAuth } from '../context/useContextHooks';
 import { useNavigate } from 'react-router-dom';
-import { checkoutAPI, usersAPI, deliveryPricingAPI } from '../services/api';
+import { checkoutAPI, usersAPI, deliveryPricingAPI, paymentsAPI } from '../services/api';
 import { getOrderType } from '../components/Navbar';
 import {
   CreditCard, MapPin, CheckCircle, ChevronLeft,
   Home, ShieldCheck, Printer, Truck, Ticket, Tag, X, Flame, MessageSquare,
 } from 'lucide-react';
 import { SPICE_LEVELS, SpiceMeter } from '../components/SpiceMeter';
+import { openRazorpayCheckout } from '../utils/razorpay';
+import '../styles/cart-light.css';
+
+// The navbar toggle emits 'dinein' | 'delivery', but the order record (and every
+// downstream screen) uses 'dine-in'. Normalise once so we never store 'dinein'.
+const toOrderType = (mode) => (mode === 'dinein' ? 'dine-in' : mode);
 
 const Checkout = () => {
   const { cart, total, clearCart } = useCart();
@@ -17,7 +23,7 @@ const Checkout = () => {
   const navigate    = useNavigate();
 
   const [step,            setStep]            = useState(1);
-  const [orderType,       setOrderType]       = useState(getOrderType());
+  const [orderType,       setOrderType]       = useState(() => toOrderType(getOrderType()));
   const [paymentMethod,   setPaymentMethod]   = useState('card');
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [deliveryNotes,   setDeliveryNotes]   = useState('');
@@ -31,6 +37,11 @@ const Checkout = () => {
   const [error,           setError]           = useState('');
   const [orderNumber,     setOrderNumber]     = useState('');
   const [earnedPoints,    setEarnedPoints]    = useState(0);
+
+  // Online payment — settled after the order row exists
+  const [orderId,         setOrderId]         = useState(null);
+  const [paying,          setPaying]          = useState(false);
+  const [payment,         setPayment]         = useState(null); // { status, method, amount, message }
 
   // Reward coupons
   const [availableCoupons, setAvailableCoupons] = useState([]);
@@ -61,7 +72,7 @@ const Checkout = () => {
 
   // Stay in sync if user flips the navbar toggle while checkout is open
   useEffect(() => {
-    const handler = (e) => setOrderType(e.detail);
+    const handler = (e) => setOrderType(toOrderType(e.detail));
     window.addEventListener('bb_order_mode_change', handler);
     return () => window.removeEventListener('bb_order_mode_change', handler);
   }, []);
@@ -78,7 +89,8 @@ const Checkout = () => {
         const res = await deliveryPricingAPI.calculate(deliveryAddress.trim(), subtotal);
         setPricingData(res.data);
       } catch (err) {
-        setPricingError(err.message || 'Could not calculate delivery fee.');
+        console.error('[Checkout] delivery pricing failed:', err.message);
+        setPricingError('Delivery fee could not be calculated — the kitchen will confirm it with your order.');
         setPricingData(null);
       } finally { setPricingLoading(false); }
     }, 800);
@@ -93,6 +105,57 @@ const Checkout = () => {
   };
 
   const removeCoupon = () => setAppliedCoupon(null);
+
+  // Card / UPI runs once the order is confirmed. Closing the modal leaves the
+  // order intact and the success screen offers a retry, so nothing is lost.
+  const payForOrder = async ({ orderId: id, orderNumber: num }) => {
+    if (!id) return;
+    let chargeAmount = null; // rupees — the server decides the amount
+    setPaying(true);
+    setPayment({ status: 'pending', method: paymentMethod, amount: null, message: '' });
+    try {
+      const { data: session } = await paymentsAPI.create(id);
+      chargeAmount = (session.amount || 0) / 100;
+      setPayment({ status: 'pending', method: paymentMethod, amount: chargeAmount, message: '' });
+      const gateway = await openRazorpayCheckout({
+        session,
+        customer: { name: user?.name, email: user?.email, phone: user?.phone },
+        description: `Order ${session?.order?.number || num || ''}`.trim(),
+      });
+
+      if (gateway?.dismissed) {
+        setPayment({
+          status: 'pending',
+          method: paymentMethod,
+          amount: chargeAmount,
+          message: 'Payment was not completed. You can pay now, or settle at the counter.',
+        });
+        return;
+      }
+
+      const { data: verified } = await paymentsAPI.verify({
+        order_id:            id,
+        razorpay_order_id:   gateway.razorpay_order_id,
+        razorpay_payment_id: gateway.razorpay_payment_id,
+        razorpay_signature:  gateway.razorpay_signature,
+      });
+
+      setPayment({
+        status: 'paid',
+        method: verified?.method || paymentMethod,
+        amount: Number(verified?.amount ?? session.amount ?? 0) / 100,
+      });
+    } catch (err) {
+      setPayment({
+        status: 'failed',
+        method: paymentMethod,
+        amount: chargeAmount,
+        message: err?.message || 'Payment could not be completed. Please try again.',
+      });
+    } finally {
+      setPaying(false);
+    }
+  };
 
   const handleCheckout = async (e) => {
     e.preventDefault();
@@ -116,11 +179,23 @@ const Checkout = () => {
         coupon_discount:  couponDiscount  > 0 ? couponDiscount : undefined,
       };
       const res = await checkoutAPI.process(payload);
-      setOrderNumber(res.data?.order?.order_number || `BOX-${Math.floor(Math.random() * 90000 + 10000)}`);
+      const created    = res.data?.order;
+      const createdId  = created?.id || created?._id || null;
+      const createdNum = created?.order_number || `BOX-${Math.floor(Math.random() * 90000 + 10000)}`;
+      setOrderNumber(createdNum);
+      setOrderId(createdId);
       setEarnedPoints(res.data?.loyalty_points_earned || 0);
       clearCart();
       setStep(2);
-      setTimeout(() => navigate('/'), 5000);
+
+      if (paymentMethod === 'cash') {
+        // Nothing to collect online — cash settles at the counter.
+        setTimeout(() => navigate('/'), 5000);
+      } else {
+        // The order is already confirmed; the gateway payment happens on top of it.
+        await payForOrder({ orderId: createdId, orderNumber: createdNum });
+        setTimeout(() => navigate('/'), 5000);
+      }
     } catch (err) {
       setError(err.message || 'Something went wrong. Please try again.');
     } finally {
@@ -131,8 +206,8 @@ const Checkout = () => {
   if (cart.length === 0 && step === 1) { navigate('/cart'); return null; }
 
   return (
-    <div className="min-h-screen bg-bg-main text-white p-6 md:p-12 relative overflow-hidden">
-      <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-primary/10 blur-[120px] rounded-full -translate-y-1/2 translate-x-1/2" />
+    <div className="light-page min-h-screen p-6 md:p-12 relative overflow-hidden">
+      <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-primary/5 blur-[120px] rounded-full -translate-y-1/2 translate-x-1/2 pointer-events-none" />
 
       <div className="container max-w-4xl mx-auto relative z-10">
         <button onClick={() => navigate('/cart')}
@@ -149,7 +224,7 @@ const Checkout = () => {
                 <div>
                   <h1 className="text-4xl font-bold font-heading">Secure Checkout</h1>
                   <div className={`inline-flex items-center gap-2 mt-3 px-4 py-2 rounded-full text-xs font-bold uppercase tracking-widest border ${orderType === 'delivery' ? 'bg-primary/10 border-primary/30 text-primary' : 'bg-white/5 border-white/10 text-white/50'}`}>
-                    {orderType === 'delivery' ? <><Truck size={13} /> Delivery Order</> : <><MapPin size={13} /> Pickup Order</>}
+                    {orderType === 'delivery' ? <><Truck size={13} /> Delivery Order</> : orderType === 'pickup' ? <><MapPin size={13} /> Pickup Order</> : <><MapPin size={13} /> Dine-In Order</>}
                   </div>
                 </div>
 
@@ -163,10 +238,12 @@ const Checkout = () => {
                         <Truck size={18} /> Delivery Address
                       </div>
                       <div className="space-y-4">
-                        <textarea required value={deliveryAddress} onChange={e => setDeliveryAddress(e.target.value)}
+                        <textarea required id="delivery-address" name="delivery_address" autoComplete="street-address" aria-label="Delivery address"
+                          value={deliveryAddress} onChange={e => setDeliveryAddress(e.target.value)}
                           className="w-full bg-bg-main border border-white/10 p-4 rounded-xl text-sm focus:border-primary outline-none transition-colors resize-none"
                           placeholder="House No., Street, Area, City, ZIP code…" rows={3} />
-                        <textarea value={deliveryNotes} onChange={e => setDeliveryNotes(e.target.value)}
+                        <textarea id="delivery-notes" name="delivery_notes" autoComplete="off" aria-label="Delivery instructions"
+                          value={deliveryNotes} onChange={e => setDeliveryNotes(e.target.value)}
                           className="w-full bg-bg-main border border-white/10 p-4 rounded-xl text-sm focus:border-primary outline-none transition-colors resize-none"
                           placeholder="Delivery instructions (Gate code, landmark…)" rows={2} />
                         {/* Knock Bell / Do Not Disturb */}
@@ -174,11 +251,11 @@ const Checkout = () => {
                           <p className="text-[10px] font-black uppercase tracking-widest text-white/40">Arrival Preference</p>
                           <div className="flex gap-3">
                             <label className={`flex-1 flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all ${knockBell ? 'bg-primary/10 border-primary/40 text-primary' : 'bg-white/5 border-white/10 text-white/50'}`}>
-                              <input type="radio" name="knockBell" checked={knockBell} onChange={() => setKnockBell(true)} className="accent-orange-500" />
+                              <input type="radio" id="checkout-knock-bell" name="knockBell" checked={knockBell} onChange={() => setKnockBell(true)} className="accent-orange-500" />
                               <span className="text-xs font-bold">🔔 Ring Doorbell / Knock</span>
                             </label>
                             <label className={`flex-1 flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all ${!knockBell ? 'bg-secondary/60 border-white/30 text-white' : 'bg-white/5 border-white/10 text-white/50'}`}>
-                              <input type="radio" name="knockBell" checked={!knockBell} onChange={() => setKnockBell(false)} className="accent-orange-500" />
+                              <input type="radio" id="checkout-dnd" name="knockBell" checked={!knockBell} onChange={() => setKnockBell(false)} className="accent-orange-500" />
                               <span className="text-xs font-bold">🤫 Do Not Disturb</span>
                             </label>
                           </div>
@@ -246,17 +323,21 @@ const Checkout = () => {
                     </div>
                   )}
 
-                  {/* Pickup info */}
-                  {orderType === 'pickup' && (
+                  {/* Pickup / dine-in info */}
+                  {orderType !== 'delivery' && (
                     <div className="bg-secondary/40 p-8 rounded-3xl border border-white/5 space-y-4">
                       <div className="flex items-center gap-4 text-primary font-bold uppercase tracking-widest text-xs">
-                        <MapPin size={18} /> Pickup Location
+                        <MapPin size={18} /> {orderType === 'pickup' ? 'Pickup Location' : 'Table Service'}
                       </div>
                       <div className="flex items-start gap-4 p-4 bg-white/5 rounded-xl border border-white/10">
                         <Home size={20} className="text-primary mt-1 shrink-0" />
                         <div>
                           <p className="text-sm font-bold text-white">Biryani Box — Main Kitchen</p>
-                          <p className="text-xs text-text-muted mt-1">Ready in 15–20 minutes after order confirmation</p>
+                          <p className="text-xs text-text-muted mt-1">
+                            {orderType === 'pickup'
+                              ? 'Ready in 15–20 minutes after order confirmation'
+                              : 'Goes straight to the kitchen — served at your table in 15–20 minutes'}
+                          </p>
                         </div>
                       </div>
                     </div>
@@ -276,7 +357,7 @@ const Checkout = () => {
                             onClick={() => setSpiceLevel(opt.value)}
                             className={`flex flex-col items-center gap-2 py-4 rounded-2xl border transition-all ${active ? 'bg-primary/10 border-primary' : 'bg-white/5 border-white/5 hover:border-white/20'}`}>
                             <SpiceMeter level={opt.value} size={15}
-                              emptyColor={active ? 'rgba(255,255,255,0.38)' : 'rgba(255,255,255,0.18)'} />
+                              emptyColor={active ? 'rgba(42,31,20,0.30)' : 'rgba(42,31,20,0.16)'} />
                             <span className={`text-[11px] font-black uppercase tracking-widest ${active ? 'text-primary' : 'text-white/50'}`}>
                               {opt.label}
                             </span>
@@ -288,7 +369,7 @@ const Checkout = () => {
                       <label htmlFor="checkout-instructions" className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-white/40">
                         <MessageSquare size={12} /> Special instructions
                       </label>
-                      <textarea id="checkout-instructions" value={instructions} onChange={e => setInstructions(e.target.value)}
+                      <textarea id="checkout-instructions" name="special_instructions" value={instructions} onChange={e => setInstructions(e.target.value)}
                         maxLength={500} rows={3}
                         className="w-full bg-bg-main border border-white/10 p-4 rounded-xl text-sm focus:border-primary outline-none transition-colors resize-none"
                         placeholder="Allergies, no onions, extra raita, cutlery…" />
@@ -345,7 +426,7 @@ const Checkout = () => {
                       ))}
                     </div>
                     <div className="bg-black/20 p-4 rounded-2xl border border-white/5 border-dashed">
-                      <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest text-center">Secured by Stripe Encryption Standard</p>
+                      <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest text-center">Secured by Razorpay · PCI-DSS compliant</p>
                     </div>
                   </div>
 
@@ -387,8 +468,8 @@ const Checkout = () => {
                   <button
                     onClick={() => document.getElementById('checkoutSubmit').click()}
                     disabled={loading}
-                    className="btn-primary w-full py-5 flex items-center justify-center gap-3 shadow-xl shadow-primary/20 disabled:opacity-60">
-                    {loading ? 'Processing…' : orderType === 'delivery' ? '🚴 Place Delivery Order' : '✓ Place Pickup Order'}
+                    className="btn-primary w-full py-5 flex items-center justify-center gap-3 text-[13px] shadow-xl shadow-primary/20 disabled:opacity-60">
+                    {loading ? 'Processing…' : 'Place Order'}
                   </button>
                 </div>
               </div>
@@ -405,7 +486,9 @@ const Checkout = () => {
                 <p className="text-text-muted text-sm font-medium">
                   {orderType === 'delivery'
                     ? '🚴 Your order is in the queue — a rider will pick it up shortly.'
-                    : '⏱ Your order is being prepared. Ready for pickup in ~15 min.'}
+                    : orderType === 'pickup'
+                      ? '⏱ Your order is being prepared. Ready for pickup in ~15 min.'
+                      : '🍽 Your order is with the kitchen — it will be served at your table.'}
                 </p>
               </div>
               <div className="flex flex-col items-center gap-4">
@@ -413,6 +496,29 @@ const Checkout = () => {
                   <ShieldCheck size={18} className="text-primary" />
                   <span className="text-[10px] font-bold uppercase tracking-widest">Order #{orderNumber} Confirmed</span>
                 </div>
+
+                {/* Online payment — the order is already with the kitchen, so a
+                    dismissed modal never invalidates it. */}
+                {payment && (payment.status === 'paid' ? (
+                  <div className="flex items-center gap-2 rounded-xl border border-green-500/30 bg-green-500/10 px-5 py-3 text-xs font-black text-green-400">
+                    <CheckCircle size={15} />
+                    Paid ₹{Number(payment.amount || 0).toFixed(2)}{payment.method ? ` · ${String(payment.method).toUpperCase()}` : ''}
+                  </div>
+                ) : (
+                  <div className="w-full max-w-sm rounded-2xl border border-yellow-500/30 bg-yellow-500/10 p-4 text-left space-y-2.5">
+                    <p className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-yellow-400">
+                      <CreditCard size={14} /> Payment pending{payment.amount ? ` · ₹${Number(payment.amount).toFixed(2)}` : ''}
+                    </p>
+                    <p className="text-[11px] font-medium text-white/60 leading-relaxed">
+                      {payment.message || 'Complete the payment to settle this order, or pay at the counter.'}
+                    </p>
+                    <button onClick={() => payForOrder({ orderId, orderNumber })}
+                      disabled={paying}
+                      className="w-full py-2.5 rounded-xl bg-primary text-white text-[10px] font-black uppercase tracking-widest hover:bg-primary-hover transition-all disabled:opacity-60">
+                      {paying ? 'Opening payment…' : 'Pay now'}
+                    </button>
+                  </div>
+                ))}
                 {earnedPoints > 0 && (
                   <div className="flex items-center gap-2 text-xs text-primary font-bold bg-primary/10 px-4 py-2 rounded-full border border-primary/20">
                     🎉 +{earnedPoints} loyalty points earned!

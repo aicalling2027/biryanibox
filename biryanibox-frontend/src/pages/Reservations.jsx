@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
+import '../styles/cart-light.css';
 
 const MotionDiv = motion.div;
 
@@ -73,7 +74,7 @@ const ScrollTimePicker = ({ value, onChange }) => {
   return (
     <div className="relative">
       <Clock size={15} className="absolute left-4 top-1/2 -translate-y-1/2 text-white/30 z-10 pointer-events-none" />
-      <button type="button" onClick={() => setOpen(o => !o)}
+      <button type="button" onClick={() => setOpen(o => !o)} id="res-time-search"
         className="w-full bg-white/5 border border-white/10 rounded-xl pl-11 pr-4 py-3 text-sm text-left focus:outline-none focus:border-primary/50 transition-all text-white">
         {value || <span className="text-white/30">Select time</span>}
       </button>
@@ -85,6 +86,7 @@ const ScrollTimePicker = ({ value, onChange }) => {
               type="text"
               placeholder="e.g. 3:45"
               value={search}
+              id="res-time-query" name="time_search"
               onChange={e => setSearch(e.target.value)}
               className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-2 text-sm text-white placeholder-white/30 focus:outline-none focus:border-primary/50"
             />
@@ -228,7 +230,7 @@ const Reservations = () => {
   const today = new Date().toISOString().split('T')[0];
 
   return (
-    <div className="min-h-screen bg-bg-main text-white">
+    <div className="light-page min-h-screen">
       <Navbar/>
       <div className="pt-32 pb-20 container max-w-4xl mx-auto px-6">
 
@@ -269,52 +271,52 @@ const Reservations = () => {
             <form onSubmit={handleSubmit} className="space-y-5">
               <div className="grid md:grid-cols-2 gap-5">
                 <div>
-                  <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Full Name *</label>
+                  <label htmlFor="res-name" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Full Name *</label>
                   <div className="relative">
                     <User size={15} className="absolute left-4 top-1/2 -translate-y-1/2 text-white/30" />
                     <input value={formData.customer_name} onChange={setField('customer_name')}
-                      placeholder="Your name"
+                      placeholder="Your name" id="res-name" name="customer_name" autoComplete="name"
                       className="w-full bg-white/5 border border-white/10 rounded-xl pl-11 pr-4 py-3 text-sm text-white placeholder-white/20 focus:outline-none focus:border-primary/50 transition-all" />
                   </div>
                 </div>
                 <div>
-                  <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Email *</label>
+                  <label htmlFor="res-email" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Email *</label>
                   <div className="relative">
                     <Mail size={15} className="absolute left-4 top-1/2 -translate-y-1/2 text-white/30" />
                     <input type="email" value={formData.email} onChange={setField('email')}
-                      placeholder="you@example.com"
+                      placeholder="you@example.com" id="res-email" name="email" autoComplete="email"
                       className="w-full bg-white/5 border border-white/10 rounded-xl pl-11 pr-4 py-3 text-sm text-white placeholder-white/20 focus:outline-none focus:border-primary/50 transition-all" />
                   </div>
                 </div>
                 <div>
-                  <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Mobile Number *</label>
+                  <label htmlFor="res-phone" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Mobile Number *</label>
                   <div className="relative">
                     <Phone size={15} className="absolute left-4 top-1/2 -translate-y-1/2 text-white/30" />
                     <input type="tel" required value={formData.phone} onChange={setField('phone')}
-                      placeholder="+91 98765 43210"
+                      placeholder="+91 98765 43210" id="res-phone" name="phone" autoComplete="tel"
                       className="w-full bg-white/5 border border-white/10 rounded-xl pl-11 pr-4 py-3 text-sm text-white placeholder-white/20 focus:outline-none focus:border-primary/50 transition-all" />
                   </div>
                 </div>
                 <div>
-                  <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Guests *</label>
+                  <label htmlFor="res-guests" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Guests *</label>
                   <div className="relative">
                     <Users size={15} className="absolute left-4 top-1/2 -translate-y-1/2 text-white/30" />
-                    <select value={formData.guests} onChange={setField('guests')}
+                    <select value={formData.guests} onChange={setField('guests')} id="res-guests" name="guests"
                       className="w-full bg-white/5 border border-white/10 rounded-xl pl-11 pr-4 py-3 text-sm text-white focus:outline-none focus:border-primary/50 transition-all">
                       {[1,2,3,4,5,6,7,8].map(n => <option key={n} value={n} className="bg-secondary">{n} {n === 1 ? 'Guest' : 'Guests'}</option>)}
                     </select>
                   </div>
                 </div>
                 <div>
-                  <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Date *</label>
+                  <label htmlFor="res-date" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Date *</label>
                   <div className="relative">
                     <Calendar size={15} className="absolute left-4 top-1/2 -translate-y-1/2 text-white/30" />
-                    <input type="date" value={formData.date} onChange={setField('date')} min={today}
+                    <input type="date" value={formData.date} onChange={setField('date')} min={today} id="res-date" name="date"
                       className="w-full bg-white/5 border border-white/10 rounded-xl pl-11 pr-4 py-3 text-sm text-white focus:outline-none focus:border-primary/50 transition-all" />
                   </div>
                 </div>
                 <div>
-                  <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Time *</label>
+                  <label htmlFor="res-time-search" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Time *</label>
                   <ScrollTimePicker
                     value={formData.time}
                     onChange={v => setFormData(prev => ({ ...prev, time: v }))}
@@ -323,8 +325,8 @@ const Reservations = () => {
               </div>
 
               <div>
-                <label className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Special Requests</label>
-                <textarea value={formData.notes} onChange={setField('notes')} rows={3}
+                <label htmlFor="res-notes" className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Special Requests</label>
+                <textarea value={formData.notes} onChange={setField('notes')} rows={3} id="res-notes" name="notes"
                   placeholder="Any dietary preferences, special occasions, seating preference…"
                   className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-white placeholder-white/20 focus:outline-none focus:border-primary/50 transition-all resize-none" />
               </div>

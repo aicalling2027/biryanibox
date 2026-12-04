@@ -17,7 +17,15 @@
 - [deliveries.js](file://biryanibox-backend/routes/deliveries.js)
 - [addresses.js](file://biryanibox-backend/routes/addresses.js)
 - [tables.js](file://biryanibox-backend/routes/tables.js)
+- [spice.js](file://biryanibox-backend/utils/spice.js)
 </cite>
+
+## Update Summary
+**Changes Made**
+- Enhanced Menu endpoints with new image upload functionality via POST /api/menu/upload-image
+- Improved Orders endpoints with special customer instructions handling through cleanInstructions utility
+- Updated API service layer documentation to reflect better error handling patterns and Supabase storage integration
+- Added comprehensive documentation for the new image upload endpoint and instruction sanitization features
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -43,6 +51,7 @@ Server --> AuthMW["Auth Middleware<br/>protect / authorize / requireCheckIn"]
 Server --> Routes["Route Modules<br/>auth, users, menu, orders, cart,<br/>checkout, reservations, catering,<br/>gift-cards, deliveries, addresses, tables"]
 Routes --> Prisma["Prisma Postgres Client"]
 Routes --> Notify["Notification Utilities"]
+Routes --> Storage["Supabase Storage<br/>Menu Image Upload"]
 Server --> Jobs["Background Jobs<br/>Reservation Auto-Reserve<br/>Catering Reminder"]
 ```
 
@@ -76,7 +85,7 @@ The API follows a layered structure:
 - Entry point server.js mounts all route modules and starts background jobs.
 - Route modules implement domain-specific endpoints with input whitelisting and Prisma queries.
 - Middleware enforces security and operational constraints.
-- Service utilities handle notifications and email delivery.
+- Service utilities handle notifications, email delivery, and file storage operations.
 
 ```mermaid
 sequenceDiagram
@@ -86,12 +95,15 @@ participant A as "Auth Middleware"
 participant R as "Route Module"
 participant DB as "Postgres (Prisma)"
 participant N as "Notify/Email"
+participant ST as "Supabase Storage"
 C->>S : HTTP Request
 S->>A : protect / authorize / requireCheckIn
 A-->>S : req.user or error
 S->>R : Dispatch to route handler
 R->>DB : Query/Update
 DB-->>R : Data
+R->>ST : File Upload (Menu Images)
+ST-->>R : Public URL
 R->>N : Optional notifications/emails
 R-->>C : JSON Response
 ```
@@ -279,6 +291,14 @@ Base path: /api/menu
   - Response: { success, data }
   - Errors: 404 not found.
 
+- **POST /api/menu/upload-image** *(New)*
+  - Auth: Required (protect, authorize owner|manager)
+  - Content-Type: multipart/form-data
+  - Request schema: { image: File } (JPG, PNG, WebP, AVIF formats supported, max 5MB)
+  - Response: { success, data: { url, path } }
+  - Business logic: Validates image format and size, uploads to Supabase Storage bucket, generates unique filename with timestamp and random suffix, returns public URL for client to save as menu item image_url.
+  - Errors: 400 unsupported image type or file too large, 400 no image file received, 503 storage not configured, 502 upload failed.
+
 - POST /api/menu
   - Auth: Required (protect, authorize owner|manager)
   - Request schema: { name, description, price, category, image_url?, prep_time?, rating?, spice_level?, is_veg?, is_halal?, stock?, min_stock?, is_available? }
@@ -306,8 +326,10 @@ Base path: /api/menu
   - Response: { success, message }
   - Errors: 404 not found.
 
+**Updated** Added new image upload endpoint for menu items with Supabase Storage integration and enhanced error handling.
+
 **Section sources**
-- [menu.js:1-120](file://biryanibox-backend/routes/menu.js#L1-L120)
+- [menu.js:1-197](file://biryanibox-backend/routes/menu.js#L1-L197)
 
 ### Orders Endpoints
 Base path: /api/orders
@@ -359,9 +381,9 @@ Base path: /api/orders
 
 - POST /api/orders
   - Auth: Required (protect, requireCheckIn)
-  - Request schema: { items[], table_number?, order_type?, payment_method?, spiceness?, delivery_address?, delivery_notes?, distance_km?, knock_bell?, pickup_extra_items?, customer_name, customer_phone, customer_email?, coupon_code?, coupon_discount?, gift_card_discount? }
+  - Request schema: { items[], table_number?, order_type?, payment_method?, spiceness?, delivery_address?, delivery_notes?, distance_km?, knock_bell?, pickup_extra_items?, customer_name, customer_phone, customer_email?, coupon_code?, coupon_discount?, gift_card_discount?, special_instructions? }
   - Response: { success, data: { order, items[] } }
-  - Business logic: Guest flow via /guest; validates contact details; validates menu items and availability; dynamic delivery pricing; auto-assign waiter; deduct ingredients; notify chefs/managers/waiters/riders; mark table occupied for dine-in.
+  - Business logic: Guest flow via /guest; validates contact details; validates menu items and availability; dynamic delivery pricing; auto-assign waiter; deduct ingredients; notify chefs/managers/waiters/riders; mark table occupied for dine-in; sanitize special instructions.
   - Errors: 400 validation, 403 guest restrictions, 404 stale menu items, 422 pricing engine error.
 
 - POST /api/orders/guest
@@ -381,9 +403,13 @@ Status transitions and permissions:
 Service layer interactions:
 - Delivery pricing via services/deliveryPricingService.
 - Notifications via utils/notify.
+- Special instructions sanitization via utils/spice.cleanInstructions.
+
+**Updated** Enhanced with special customer instructions handling through the cleanInstructions utility that sanitizes and limits instruction length for kitchen display.
 
 **Section sources**
-- [orders.js:1-800](file://biryanibox-backend/routes/orders.js#L1-L800)
+- [orders.js:1-1272](file://biryanibox-backend/routes/orders.js#L1-L1272)
+- [spice.js:1-29](file://biryanibox-backend/utils/spice.js#L1-L29)
 
 ### Cart Endpoints
 Base path: /api/cart
@@ -434,14 +460,17 @@ Base path: /api/checkout
 
 - POST /api/checkout
   - Auth: Required (protect)
-  - Request schema: { payment_method?, gift_card_code?, order_type?, delivery_address?, delivery_notes?, knock_bell?, pickup_extra_items?, coupon_code?, coupon_discount? }
+  - Request schema: { payment_method?, gift_card_code?, order_type?, delivery_address?, delivery_notes?, knock_bell?, pickup_extra_items?, coupon_code?, coupon_discount?, special_instructions? }
   - Response: { success, data: { order, delivery?, message, loyalty_points_earned, delivery_fee, discount_summary } }
-  - Business logic: Gift card handling, reward coupon discount, dynamic delivery pricing, stock check, transactional order creation, loyalty award, delivery record creation.
+  - Business logic: Gift card handling, reward coupon discount, dynamic delivery pricing, stock check, transactional order creation, loyalty award, delivery record creation, special instructions sanitization.
   - Errors: 400 validation, 409 cart race condition, 422 pricing error.
 
 Service layer interactions:
 - Delivery pricing via services/deliveryPricingService.
 - Transactional writes via Prisma $transaction.
+- Special instructions sanitization via utils/spice.cleanInstructions.
+
+**Updated** Enhanced with special customer instructions handling through the cleanInstructions utility.
 
 **Section sources**
 - [checkout.js:1-343](file://biryanibox-backend/routes/checkout.js#L1-L343)
@@ -570,7 +599,7 @@ Base path: /api/catering
 - GET /api/catering/send-reminders
   - Auth: Required (protect, authorize owner|manager)
   - Response: { success, message }
-  - Business logic: Finds tomorrow’s events; notifies staff and customers; marks reminder sent.
+  - Business logic: Finds tomorrow's events; notifies staff and customers; marks reminder sent.
 
 **Section sources**
 - [catering.js:1-435](file://biryanibox-backend/routes/catering.js#L1-L435)
@@ -818,10 +847,13 @@ Base path: /api/tables
   - Auth middleware for JWT validation, role checks, and shift check-in.
   - Notification utilities for in-app alerts and email delivery.
   - Services for delivery pricing calculations.
+  - Supabase Storage for menu image uploads.
+  - Spice utilities for instruction sanitization and spice normalization.
 - Cross-cutting concerns:
   - Input whitelisting and type coercion ensure schema compatibility.
   - Consistent error shaping via errorHandler.
   - Background jobs coordinate with Prisma and notification utilities.
+  - File upload validation and storage integration for enhanced media handling.
 
 ```mermaid
 graph LR
@@ -829,6 +861,8 @@ Auth["Auth Middleware"] --> Routes["Route Modules"]
 Routes --> Prisma["Prisma Client"]
 Routes --> Notify["Notify Utilities"]
 Routes --> Pricing["Delivery Pricing Service"]
+Routes --> Storage["Supabase Storage"]
+Routes --> Spice["Spice Utilities"]
 Server["Server Mounts Routes"] --> Routes
 Server --> Jobs["Background Jobs"]
 ```
@@ -847,8 +881,8 @@ Server --> Jobs["Background Jobs"]
 - Indexing: Queries use selective projections and filters to minimize data transfer.
 - Fallbacks: Delivery pricing falls back to a safe fee when the service is unavailable.
 - Idempotency: Delivery accept/skip and cart checkout include guards to prevent races and duplicates.
-
-[No sources needed since this section provides general guidance]
+- Memory optimization: Menu image uploads use memory storage with 5MB limit to avoid disk cleanup overhead.
+- Storage efficiency: Supabase Storage provides CDN-backed image hosting with caching headers.
 
 ## Troubleshooting Guide
 Common errors and resolutions:
@@ -858,17 +892,18 @@ Common errors and resolutions:
 - 409 Conflict: Duplicate keys or cart race conditions; retry with fresh data.
 - 422 Unprocessable Entity: Delivery pricing error; check address and pricing service configuration.
 - Email failures: 502 indicates provider issues; check RESEND_API_KEY or SMTP settings.
+- Image upload failures: 400 for unsupported formats or size limits, 503 for storage configuration issues, 502 for Supabase connectivity problems.
 
 Operational tips:
 - Use GET /api/orders/track/:id for guest tracking without exposing sensitive data.
 - Leverage GET /api/deliveries/live-locations for real-time map updates.
 - Monitor background job logs for reservation and catering reminders.
+- Verify Supabase Storage configuration for menu image upload functionality.
+- Check spice normalization for consistent heat level handling across the system.
 
 **Section sources**
 - [errorHandler.js:1-23](file://biryanibox-backend/middleware/errorHandler.js#L1-L23)
 - [server.js:89-319](file://biryanibox-backend/server.js#L89-L319)
 
 ## Conclusion
-The Biryani Box API provides a comprehensive set of endpoints covering authentication, users, menu, orders, cart, checkout, reservations, catering, gift cards, deliveries, addresses, and tables. Endpoints enforce robust authentication, authorization, and data validation patterns while integrating with Postgres via Prisma. Service layer interactions include delivery pricing and notifications. The architecture supports both authenticated and guest flows, with clear error handling and status codes for reliable client integration.
-
-[No sources needed since this section summarizes without analyzing specific files]
+The Biryani Box API provides a comprehensive set of endpoints covering authentication, users, menu, orders, cart, checkout, reservations, catering, gift cards, deliveries, addresses, and tables. Endpoints enforce robust authentication, authorization, and data validation patterns while integrating with Postgres via Prisma. Service layer interactions include delivery pricing, notifications, Supabase storage for images, and spice normalization utilities. The architecture supports both authenticated and guest flows, with clear error handling and status codes for reliable client integration. Recent enhancements include improved menu image upload capabilities and enhanced special customer instructions handling for better kitchen communication.

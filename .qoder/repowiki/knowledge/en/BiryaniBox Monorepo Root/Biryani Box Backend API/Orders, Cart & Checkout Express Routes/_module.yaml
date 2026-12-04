@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: biryani_box_backend/orders_cart_checkout
-title: Orders, Cart & Checkout HTTP Routes
+title: Orders, Cart & Checkout Express Routes
 scope:
     - biryanibox-backend/routes/orders.js
     - biryanibox-backend/routes/cart.js

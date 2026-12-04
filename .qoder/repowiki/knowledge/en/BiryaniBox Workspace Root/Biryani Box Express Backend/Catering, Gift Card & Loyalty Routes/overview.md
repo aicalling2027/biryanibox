@@ -1,1 +1,0 @@
-Express route modules exposing REST endpoints for catering orders, gift card issuance/redeem/validate, and loyalty points earning/redeeming/referral with Prisma-backed Postgres persistence.

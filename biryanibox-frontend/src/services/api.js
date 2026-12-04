@@ -176,6 +176,15 @@ export const checkoutAPI = {
   invoice:  (orderId) => request(`/checkout/invoice/${orderId}`),
 };
 
+// ── PAYMENTS ──────────────────────────────────────────────────────────
+// The order row is created first; these calls then hand it to Razorpay. The
+// amount is always read from the order server-side, never sent from here.
+export const paymentsAPI = {
+  create:  (orderId)     => request('/payments/create', { method: 'POST', body: JSON.stringify({ order_id: orderId }) }),
+  verify:  (body)        => request('/payments/verify', { method: 'POST', body: JSON.stringify(body) }),
+  status:  (orderId)     => request(`/payments/order/${orderId}`),
+};
+
 // ── RESERVATIONS ──────────────────────────────────────────────────
 export const reservationsAPI = {
   getAll:       (params = '') => request(`/reservations${params}`),

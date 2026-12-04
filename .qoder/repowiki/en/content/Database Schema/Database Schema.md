@@ -9,8 +9,20 @@
 - [20261201061538_init_p5a/migration.sql](file://biryanibox-backend/prisma/migrations/20261201061538_init_p5a/migration.sql)
 - [20261201075000_init_p5b/migration.sql](file://biryanibox-backend/prisma/migrations/20261201075000_init_p5b/migration.sql)
 - [20261202082550_phase6_remaining_domains/migration.sql](file://biryanibox-backend/prisma/migrations/20261202082550_phase6_remaining_domains/migration.sql)
+- [20261204031223_order_special_instructions/migration.sql](file://biryanibox-backend/prisma/migrations/20261204031223_order_special_instructions/migration.sql)
+- [orders.js](file://biryanibox-backend/routes/orders.js)
+- [spice.js](file://biryanibox-backend/utils/spice.js)
 - [README.md](file://biryanibox-backend/README.md)
 </cite>
+
+## Update Summary
+**Changes Made**
+- Added documentation for the new `special_instructions` field in the Order entity
+- Updated the Order entity table to include the special instructions field
+- Enhanced the Order and OrderItem section with details about customer preferences handling
+- Updated the Migration Strategy section to include the new migration
+- Added information about instruction cleaning and validation in the Data Validation Rules section
+- Updated sample queries to demonstrate special instructions usage
 
 ## Table of Contents
 
@@ -48,6 +60,7 @@ The data model lives in a single Prisma schema file. Each domain was migrated in
 | Phase 5a | Ingredient, MenuRecipe, Delivery | `20261201061538_init_p5a` |
 | Phase 5b | Notification, Review, Feedback | `20261201075000_init_p5b` |
 | Phase 6 | Reservation, RestaurantTable, CateringOrder, staff, loyalty, money, and back-office domains | `20261202082550_phase6_remaining_domains` |
+| Special Instructions | Order special instructions field | `20261204031223_order_special_instructions` |
 
 ```mermaid
 graph TB
@@ -61,6 +74,7 @@ Reservations["Front-of-House<br/>Reservation, RestaurantTable"] --> Orders
 Catering["Catering<br/>CateringOrder"] --> Orders
 Staff["Staff Administration<br/>ShiftLog, Leave, Announcement"] --> Orders
 BackOffice["Back Office<br/>BudgetEntry, WasteLog, ContactMessage, DeliveryPricing"] --> Orders
+SpecialInstructions["Customer Preferences<br/>Order.special_instructions"] --> Orders
 ```
 
 **Diagram sources**
@@ -84,7 +98,7 @@ The following table summarizes the core entities required by the documentation o
 | Entity | Table | Primary Key | Purpose |
 |---|---|---|---|
 | `User` | `users` | `id` | Customer, staff, manager, owner, chef, waiter, rider, and other roles |
-| `Order` | `orders` | `id` | Dine-in, pickup, and delivery order lifecycle |
+| `Order` | `orders` | `id` | Dine-in, pickup, and delivery order lifecycle with special instructions |
 | `MenuItem` | `menu_items` | `id` | Menu catalog entry |
 | `Delivery` | `deliveries` | `id` | One-to-one delivery record per order |
 | `Reservation` | `reservations` | `id` | Table reservation request and status |
@@ -246,7 +260,9 @@ An index on `category` and `name` supports sorted menu listings.
 
 ### Order and OrderItem
 
-The `Order` entity tracks the full order lifecycle. It includes price breakdowns, discounts, payment method, spiceness preference, delivery details, denormalized customer contact fields, cooking timestamps, and status transitions.
+The `Order` entity tracks the full order lifecycle. It includes price breakdowns, discounts, payment method, spiceness preference, **special instructions for customer preferences**, delivery details, denormalized customer contact fields, cooking timestamps, and status transitions.
+
+**Updated** Added support for customer special instructions and kitchen notes through the `special_instructions` field.
 
 | Field | Type | Constraint | Notes |
 |---|---|---|---|
@@ -271,6 +287,7 @@ The `Order` entity tracks the full order lifecycle. It includes price breakdowns
 | `order_type` | String | Default `dine-in` | Order channel |
 | `payment_method` | String? | Nullable | Payment type |
 | `spiceness` | String | Default `medium` | Legacy field name preserved |
+| `special_instructions` | String? | Nullable | **Customer preferences and kitchen notes (max 500 chars)** |
 | `rating` | Int? | Nullable | Order rating |
 | `feedback` | String? | Nullable | Free-text feedback |
 | `delivery_address` | String? | Nullable | Delivery address |
@@ -309,6 +326,7 @@ Indexes exist on `order_id` and `menu_item_id`.
 **Section sources**
 - [schema.prisma:185-288](file://biryanibox-backend/prisma/schema.prisma#L185-L288)
 - [20261201053340_init_p4/migration.sql:1-139](file://biryanibox-backend/prisma/migrations/20261201053340_init_p4/migration.sql#L1-L139)
+- [20261204031223_order_special_instructions/migration.sql:71-72](file://biryanibox-backend/prisma/migrations/20261204031223_order_special_instructions/migration.sql#L71-L72)
 
 ### Delivery
 
@@ -492,6 +510,7 @@ Prisma migrations are applied incrementally. Each folder contains a timestamped 
 | `20261201061538_init_p5a` | Creates `ingredients`, `menu_recipes`, and `deliveries` |
 | `20261201075000_init_p5b` | Creates `notifications`, `reviews`, and `feedbacks` |
 | `20261202082550_phase6_remaining_domains` | Creates all remaining Phase 6 tables, indexes, and foreign keys |
+| `20261204031223_order_special_instructions` | **Adds `special_instructions` column to orders table and sets hex defaults for all tables** |
 
 The migration strategy follows three important rules:
 
@@ -519,6 +538,7 @@ Seed --> App["Application Routes"]
 - [20261201061538_init_p5a/migration.sql:1-114](file://biryanibox-backend/prisma/migrations/20261201061538_init_p5a/migration.sql#L1-L114)
 - [20261201075000_init_p5b/migration.sql:1-138](file://biryanibox-backend/prisma/migrations/20261201075000_init_p5b/migration.sql#L1-L138)
 - [20261202082550_phase6_remaining_domains/migration.sql:1-507](file://biryanibox-backend/prisma/migrations/20261202082550_phase6_remaining_domains/migration.sql#L1-L507)
+- [20261204031223_order_special_instructions/migration.sql:1-91](file://biryanibox-backend/prisma/migrations/20261204031223_order_special_instructions/migration.sql#L1-L91)
 
 **Section sources**
 - [schema.prisma:1-20](file://biryanibox-backend/prisma/schema.prisma#L1-L20)
@@ -545,6 +565,7 @@ The schema enforces constraints through column types, defaults, unique indexes, 
 | Phone length | VARCHAR limit | `users.phone`, `feedbacks.mobile_number`, `waste_logs.unit` |
 | Address length | VARCHAR limit | `users.address`, `feedbacks.customer_name`, `announcements.title` |
 | Message length | VARCHAR limit | `announcements.message`, `leaves.reason`, `waste_logs.notes` |
+| **Special instructions length** | **VARCHAR limit** | **`orders.special_instructions` (max 500 chars)** |
 | Boolean defaults | Column default | `is_available`, `is_veg`, `is_halal`, `knock_bell`, `is_read`, `is_active` |
 | Numeric defaults | Column default | `price`, `stock`, `min_stock`, `subtotal`, `total`, `delivery_fee` |
 | Timestamp defaults | Column default | `created_at`, `createdAt` |
@@ -556,6 +577,9 @@ Several legacy behaviors are preserved rather than enforced at the database leve
 - Role and category values are stored as plain strings to keep legacy rows valid.
 - Nested arrays from MongoDB are stored as JSONB or text arrays without join tables when no query filters target individual elements.
 - Denormalized customer fields on `orders` exist so historical records remain readable after user deletion.
+- **Special instructions are cleaned and truncated to 500 characters via `cleanInstructions()` utility function.**
+
+**Updated** Added validation rule for special instructions field length and cleaning process.
 
 **Section sources**
 - [schema.prisma:31-138](file://biryanibox-backend/prisma/schema.prisma#L31-L138)
@@ -566,6 +590,7 @@ Several legacy behaviors are preserved rather than enforced at the database leve
 - [schema.prisma:658-755](file://biryanibox-backend/prisma/schema.prisma#L658-L755)
 - [schema.prisma:757-837](file://biryanibox-backend/prisma/schema.prisma#L757-L837)
 - [schema.prisma:839-1048](file://biryanibox-backend/prisma/schema.prisma#L839-L1048)
+- [spice.js:21-26](file://biryanibox-backend/utils/spice.js#L21-L26)
 
 ## Indexing and Performance Optimization
 
@@ -620,6 +645,7 @@ Performance guidance:
 - Keep denormalized fields like `customer_name`, `customer_email`, and `customer_phone` on `orders` to avoid expensive joins for historical reads.
 - Use JSONB only when nested data is never filtered individually.
 - Monitor large tables such as `orders`, `order_items`, `deliveries`, `notifications`, `loyalty_transactions`, and `waste_logs` for index bloat and dead tuples.
+- **Consider adding an index on `orders.special_instructions` if frequent searches by customer preferences are needed.**
 
 **Section sources**
 - [schema.prisma:167-168](file://biryanibox-backend/prisma/schema.prisma#L167-L168)
@@ -652,7 +678,7 @@ The schema does not include built-in archival tables or automatic retention poli
 | Entity | Lifecycle Signal | Recommended Policy |
 |---|---|---|
 | `User` | `is_active`, `is_verified`, `disabled_at` | Soft-deactivate inactive accounts; retain audit history |
-| `Order` | `status`, `created_at`, `paid_at` | Archive completed orders older than retention window |
+| `Order` | `status`, `created_at`, `paid_at`, `special_instructions` | Archive completed orders older than retention window |
 | `OrderItem` | `order_id` | Archive with parent order |
 | `Delivery` | `status`, `delivered_at`, `paid_at` | Archive delivered or failed deliveries |
 | `Reservation` | `status`, `date`, `table_reserved` | Archive past reservations |
@@ -679,6 +705,9 @@ Recommended lifecycle practices:
 5. Schedule background jobs to update `table_reserved`, `reminder_24h_sent`, and similar guard flags instead of deleting them.
 6. Apply soft deletes for sensitive entities such as `User` by setting `is_active = false` and `disabled_at`.
 7. Retain order history even when users or menu items are deleted by using `SetNull` foreign keys.
+8. **Preserve `special_instructions` in archived orders as they contain valuable customer preference data for future service improvements.**
+
+**Updated** Added guidance for preserving special instructions in archived orders.
 
 **Section sources**
 - [schema.prisma:31-138](file://biryanibox-backend/prisma/schema.prisma#L31-L138)
@@ -700,6 +729,7 @@ SELECT o.id,
        o.order_number,
        o.status,
        o.total,
+       o.special_instructions,
        o.created_at
 FROM orders o
 WHERE o.customer_id = 'hex_identifier'
@@ -748,6 +778,20 @@ SELECT oi.id,
 FROM order_items oi
 LEFT JOIN menu_items mi ON oi.menu_item_id = mi.id
 WHERE oi.order_id = 'hex_identifier';
+```
+
+### Get orders with special instructions
+
+```sql
+SELECT o.id,
+       o.order_number,
+       o.special_instructions,
+       o.status,
+       o.created_at
+FROM orders o
+WHERE o.special_instructions IS NOT NULL
+  AND o.special_instructions != ''
+ORDER BY o.created_at DESC;
 ```
 
 ### Get unread notifications for a user
@@ -851,6 +895,8 @@ WHERE wl.item_type = 'ingredient'
 ORDER BY wl.created_at DESC;
 ```
 
+**Updated** Added sample query for retrieving orders with special instructions.
+
 **Section sources**
 - [schema.prisma:185-288](file://biryanibox-backend/prisma/schema.prisma#L185-L288)
 - [schema.prisma:385-442](file://biryanibox-backend/prisma/schema.prisma#L385-L442)
@@ -886,6 +932,10 @@ Common schema-related issues and their causes:
 | Large notification table slowdown | Unbounded growth | Archive or purge old notifications |
 | Large order table slowdown | Missing partitioning | Consider partitioning by `created_at` |
 | JSONB performance issue | Filtering nested arrays | Add application-side filtering or denormalize |
+| **Special instructions truncation** | **Input exceeds 500 characters** | **Use `cleanInstructions()` utility to truncate input** |
+| **Special instructions formatting** | **Extra whitespace or malformed text** | **Clean and normalize input before storage** |
+
+**Updated** Added troubleshooting entries for special instructions handling.
 
 **Section sources**
 - [schema.prisma:140-169](file://biryanibox-backend/prisma/schema.prisma#L140-L169)
@@ -895,6 +945,7 @@ Common schema-related issues and their causes:
 - [schema.prisma:658-755](file://biryanibox-backend/prisma/schema.prisma#L658-L755)
 - [schema.prisma:757-837](file://biryanibox-backend/prisma/schema.prisma#L757-L837)
 - [schema.prisma:839-1048](file://biryanibox-backend/prisma/schema.prisma#L839-L1048)
+- [spice.js:21-26](file://biryanibox-backend/utils/spice.js#L21-L26)
 
 ## Conclusion
 
@@ -909,5 +960,8 @@ The most important design decisions are:
 - Add targeted indexes for status, user, date, and composite query patterns.
 - Treat lifecycle and archival as application responsibilities until tables require partitioning.
 - Keep migrations incremental and timestamped so each domain can be migrated safely.
+- **Support customer preferences through the `special_instructions` field with proper validation and cleaning.**
 
 This structure supports customer orders, delivery logistics, reservations, catering events, inventory, kitchen operations, staff administration, loyalty rewards, gift cards, feedback, notifications, and back-office reporting within a single coherent PostgreSQL database.
+
+**Updated** Added emphasis on customer preferences support through special instructions.

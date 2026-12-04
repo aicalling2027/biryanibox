@@ -52,7 +52,7 @@ export default function ContactSection() {
             </h2>
             <p className="bb-section-lead">
               A South Indian Authentic Kitchen — available daily for sealed handi dispatch,
-              dine-in gatherings, and bespoke ceremonial catering across Clarks Summit and Scranton.
+              dine-in gatherings, and bespoke ceremonial catering across Vijayawada and Guntur.
             </p>
 
             <div className="bb-contact-meta">
@@ -60,7 +60,7 @@ export default function ContactSection() {
                 <MapPin size={16} strokeWidth={1.6} />
                 <div>
                   <strong>Flagship Kitchen</strong>
-                  <span>38 Waterford Rd, Clarks Summit, PA 18411</span>
+                  <span>Trenset Mall, Benz Circle, Vijayawada, AP 520010</span>
                 </div>
               </div>
               <div className="bb-meta-item">
@@ -74,7 +74,7 @@ export default function ContactSection() {
                 <Phone size={16} strokeWidth={1.6} />
                 <div>
                   <strong>Concierge Desk</strong>
-                  <span>(570) 840-1760 · www.biryani-box.com</span>
+                  <span>+91 98765 43210 · www.biryani-box.com</span>
                 </div>
               </div>
             </div>

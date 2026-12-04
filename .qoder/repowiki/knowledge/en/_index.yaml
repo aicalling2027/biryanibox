@@ -3,11 +3,11 @@ schema_version: 1
 locale: en-US
 branch: main
 nodes_managed: true
-exported_at: "2026-12-03T12:20:37Z"
+exported_at: "2026-12-04T05:11:16Z"
 modules:
     "":
-        dir_name: BiryaniBox Workspace Root
-        title: BiryaniBox Workspace Root
+        dir_name: BiryaniBox Monorepo Root
+        title: BiryaniBox Monorepo Root
         scope:
             - .gitignore
             - package.json
@@ -29,8 +29,8 @@ modules:
         depends_on: []
         related_to: []
     biryani_box_backend:
-        dir_name: Biryani Box Express Backend
-        title: Biryani Box Express Backend
+        dir_name: Biryani Box Backend API
+        title: Biryani Box Backend API
         scope:
             - biryanibox-backend/
         source_files: []
@@ -56,8 +56,8 @@ modules:
         related_to:
             - path: biryani_box_frontend
     biryani_box_backend/catering_giftcards_loyalty:
-        dir_name: Catering, Gift Card & Loyalty Routes
-        title: Catering, Gift Card & Loyalty Routes
+        dir_name: Catering, Gift Card & Loyalty Route Modules
+        title: Catering, Gift Card & Loyalty Route Modules
         scope:
             - biryanibox-backend/routes/catering.js
             - biryanibox-backend/routes/giftCards.js
@@ -68,8 +68,8 @@ modules:
         related_to:
             - path: biryani_box_frontend
     biryani_box_backend/deliveries_pricing:
-        dir_name: Delivery Routing & Dynamic Pricing Engine
-        title: Delivery Routing & Dynamic Pricing Engine
+        dir_name: Delivery Lifecycle & Dynamic Pricing Engine
+        title: Delivery Lifecycle & Dynamic Pricing Engine
         scope:
             - biryanibox-backend/routes/deliveries.js
             - biryanibox-backend/routes/deliveryPricing.js
@@ -93,8 +93,8 @@ modules:
         related_to:
             - path: biryani_box_frontend
     biryani_box_backend/menu_recipes_ingredients:
-        dir_name: Menu, Recipes & Ingredients REST API
-        title: Menu, Recipes & Ingredients REST API
+        dir_name: Menu, Recipe & Ingredient CRUD Routes
+        title: Menu, Recipe & Ingredient CRUD Routes
         scope:
             - biryanibox-backend/routes/menu.js
             - biryanibox-backend/routes/recipes.js
@@ -105,8 +105,8 @@ modules:
         related_to:
             - path: biryani_box_frontend
     biryani_box_backend/orders_cart_checkout:
-        dir_name: Orders, Cart & Checkout HTTP Routes
-        title: Orders, Cart & Checkout HTTP Routes
+        dir_name: Orders, Cart & Checkout Express Routes
+        title: Orders, Cart & Checkout Express Routes
         scope:
             - biryanibox-backend/routes/orders.js
             - biryanibox-backend/routes/cart.js

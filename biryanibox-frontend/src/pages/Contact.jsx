@@ -5,18 +5,19 @@ import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import { useAuth } from '../context/useContextHooks';
 import { contactAPI } from '../services/api';
+import '../styles/cart-light.css';
 
 const CONTACT_CARDS = [
   {
     icon: MapPin,
     label: 'Visit Us',
-    lines: ['38 Waterford Rd', 'Clarks Summit, PA 18411'],
+    lines: ['Trenset Mall, Benz Circle', 'Vijayawada, AP 520010'],
   },
   {
     icon: Phone,
     label: 'Call Us',
-    lines: ['(570) 840-1760'],
-    href: 'tel:+15708401760',
+    lines: ['+91 98765 43210'],
+    href: 'tel:+919876543210',
   },
   {
     icon: Mail,
@@ -70,11 +71,14 @@ const Contact = () => {
   };
 
   return (
-    <div className="min-h-screen bg-bg-main text-white">
+    <div className="light-page min-h-screen">
       <Navbar />
 
       {/* ── Hero ─────────────────────────────────────────────────────────── */}
-      <section className="relative overflow-hidden pt-40 pb-24 section-padding">
+      {/* .section-padding is emitted after Tailwind's utilities, so it silently
+          overrode pt-40 and tucked the eyebrow under the fixed navbar. Use
+          plain utilities here; .container supplies the horizontal rhythm. */}
+      <section className="relative overflow-hidden pt-40 pb-20">
         <div className="absolute top-0 right-0 w-[600px] h-[600px] bg-primary/10 blur-[160px] rounded-full -translate-y-1/2 translate-x-1/3 pointer-events-none" />
         <div className="container relative z-10">
           <span className="text-primary font-black uppercase tracking-[0.4em] text-[10px] mb-6 block">Talk To Us</span>
@@ -89,7 +93,7 @@ const Contact = () => {
       </section>
 
       {/* ── Details + form ───────────────────────────────────────────────── */}
-      <section className="section-padding pt-0">
+      <section className="pb-24">
         <div className="container grid lg:grid-cols-5 gap-14 items-start">
 
           {/* Contact details */}
@@ -156,28 +160,28 @@ const Contact = () => {
 
                 <div className="grid sm:grid-cols-2 gap-5">
                   <input
-                    required type="text" placeholder="YOUR NAME" value={form.name} onChange={setField('name')}
+                    required type="text" id="contact-name" name="name" autoComplete="name" placeholder="YOUR NAME" value={form.name} onChange={setField('name')}
                     className="w-full bg-white/5 border border-white/10 rounded-2xl p-5 focus:border-primary outline-none text-white text-[10px] font-black uppercase tracking-widest placeholder:text-white/30"
                   />
                   <input
-                    required type="email" placeholder="EMAIL ADDRESS" value={form.email} onChange={setField('email')}
+                    required type="email" id="contact-email" name="email" autoComplete="email" placeholder="EMAIL ADDRESS" value={form.email} onChange={setField('email')}
                     className="w-full bg-white/5 border border-white/10 rounded-2xl p-5 focus:border-primary outline-none text-white text-[10px] font-black uppercase tracking-widest placeholder:text-white/30"
                   />
                 </div>
 
                 <div className="grid sm:grid-cols-2 gap-5">
                   <input
-                    type="date" value={form.date_requested} onChange={setField('date_requested')}
+                    type="date" id="contact-date" name="date_requested" value={form.date_requested} onChange={setField('date_requested')}
                     className="w-full bg-white/5 border border-white/10 rounded-2xl p-5 focus:border-primary outline-none text-white text-[10px] font-black uppercase tracking-widest"
                   />
                   <input
-                    type="number" min="1" placeholder="NUMBER OF GUESTS" value={form.guest_count} onChange={setField('guest_count')}
+                    type="number" min="1" id="contact-guests" name="guest_count" placeholder="NUMBER OF GUESTS" value={form.guest_count} onChange={setField('guest_count')}
                     className="w-full bg-white/5 border border-white/10 rounded-2xl p-5 focus:border-primary outline-none text-white text-[10px] font-black uppercase tracking-widest placeholder:text-white/30"
                   />
                 </div>
 
                 <textarea
-                  required rows={5} placeholder="TELL US ABOUT YOUR EVENT OR QUESTION…"
+                  required rows={5} id="contact-message" name="message" placeholder="TELL US ABOUT YOUR EVENT OR QUESTION…"
                   value={form.message} onChange={setField('message')}
                   className="w-full bg-white/5 border border-white/10 rounded-2xl p-6 focus:border-primary outline-none text-white text-sm leading-relaxed placeholder:text-white/30 resize-none"
                 />

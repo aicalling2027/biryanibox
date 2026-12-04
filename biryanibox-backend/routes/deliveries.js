@@ -10,7 +10,7 @@ const ORDER_SUMMARY = {
   select: {
     id: true, order_number: true, total: true, delivery_address: true,
     delivery_notes: true, order_type: true, status: true,
-    knock_bell: true, payment_method: true, created_at: true,
+    knock_bell: true, payment_method: true, payment_status: true, created_at: true,
   },
 };
 const ORDER_SHORT = { select: { id: true, order_number: true, total: true, delivery_address: true } };

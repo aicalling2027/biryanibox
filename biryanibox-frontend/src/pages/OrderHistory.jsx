@@ -12,6 +12,8 @@ import {
   AlertCircle, ChevronDown, CalendarDays, Edit2, Trash2,
   Gift, Award, TrendingUp, Zap, Check, Mail, Ticket, Lock,
 } from 'lucide-react';
+import OrderCountdown from '../components/OrderCountdown';
+import '../styles/cart-light.css';
 
 const ORDER_STEPS = [
   { key: 'placed',     label: 'PLACED',     icon: Package },
@@ -144,6 +146,11 @@ const LiveOrderCard = ({ order, onRefresh }) => {
         </button>
       </div>
 
+      {/* Live minute/second counter */}
+      <div className="px-6 pt-5">
+        <OrderCountdown order={order} />
+      </div>
+
       <div className="px-6 pt-6 pb-4">
         {isCancelled ? (
           <div className="text-center py-4">
@@ -158,19 +165,19 @@ const LiveOrderCard = ({ order, onRefresh }) => {
               const Icon = step.icon;
               return (
                 <React.Fragment key={step.key}>
-                  <div className="flex flex-col items-center gap-2" style={{ minWidth: 0, flex: '0 0 auto' }}>
-                    <div className={`w-10 h-10 rounded-full border-2 flex items-center justify-center transition-all
+                  <div className="flex min-w-0 flex-col items-center gap-2">
+                    <div className={`w-8 h-8 sm:w-10 sm:h-10 rounded-full border-2 flex items-center justify-center transition-all
                       ${active ? 'bg-primary border-primary shadow-lg shadow-primary/40' :
                         done ? 'bg-primary/20 border-primary/40' : 'bg-white/5 border-white/10'}`}>
-                      <Icon size={15} className={active ? 'text-white' : done ? 'text-primary/70' : 'text-white/20'} />
+                      <Icon size={14} className={active ? 'text-white' : done ? 'text-primary/70' : 'text-white/20'} />
                     </div>
-                    <span className={`text-[8px] font-black uppercase tracking-widest text-center
+                    <span className={`text-[7px] sm:text-[8px] font-black uppercase tracking-tight sm:tracking-wide leading-tight text-center
                       ${active ? 'text-primary' : done ? 'text-white/40' : 'text-white/20'}`}>
                       {step.label}
                     </span>
                   </div>
                   {i < steps.length - 1 && (
-                    <div className={`flex-1 h-0.5 mb-5 mx-1 ${done ? 'bg-primary/40' : 'bg-white/10'}`} />
+                    <div className={`flex-1 h-0.5 mb-5 mx-0.5 sm:mx-1 ${done ? 'bg-primary/40' : 'bg-white/10'}`} />
                   )}
                 </React.Fragment>
               );
@@ -358,29 +365,33 @@ const InlineFeedbackForm = ({ user, onSuccess }) => {
   return (
     <form onSubmit={handleSubmit} className="space-y-5">
       <div>
-        <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-3 block">Your Rating *</label>
+        {/* Group captions, not field labels — a <label> here would point at nothing. */}
+        <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-3 block">Your Rating *</p>
         <StarRating value={form.rating} onChange={v => setForm(p => ({ ...p, rating: v }))} />
       </div>
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
-          <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Your Name</label>
-          <input type="text" value={form.customer_name} onChange={sf('customer_name')} placeholder="Your name"
+          <label htmlFor="oh-fb-name" className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Your Name</label>
+          <input type="text" id="oh-fb-name" name="customer_name" autoComplete="name" value={form.customer_name} onChange={sf('customer_name')} placeholder="Your name"
             className="w-full bg-black/40 border border-white/10 p-3 rounded-xl focus:border-primary outline-none text-white text-sm placeholder:text-white/30" />
         </div>
         <div>
-          <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">📱 Mobile *</label>
-          <input type="tel" value={form.mobile_number} onChange={sf('mobile_number')} placeholder="+1 555 000 0000" required
+          <label htmlFor="oh-fb-mobile" className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">📱 Mobile *</label>
+          <input type="tel" id="oh-fb-mobile" name="mobile_number" autoComplete="tel" value={form.mobile_number} onChange={sf('mobile_number')} placeholder="+91 98765 43210" required
             className="w-full bg-black/40 border border-white/10 p-3 rounded-xl focus:border-primary outline-none text-white text-sm placeholder:text-white/30" />
         </div>
       </div>
       {/* Email — mandatory */}
       <div>
-        <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block flex items-center gap-1.5">
-          <Mail size={10} className="text-primary" /> Email Address *
+        <label htmlFor="oh-fb-email" className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block flex items-center gap-1.5">
+          <Mail size={10} className="text-primary" /> <span className="whitespace-nowrap">Email Address *</span>
           <span className="text-primary text-[9px] normal-case font-normal ml-1">(owner may reply here)</span>
         </label>
         <input
           type="email"
+          id="oh-fb-email"
+          name="customer_email"
+          autoComplete="email"
           required
           value={form.customer_email}
           onChange={sf('customer_email')}
@@ -389,7 +400,7 @@ const InlineFeedbackForm = ({ user, onSuccess }) => {
         />
       </div>
       <div>
-        <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Category</label>
+        <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Category</p>
         <div className="flex gap-2 flex-wrap">
           {['food', 'service', 'ambience', 'general'].map(c => (
             <button key={c} type="button" onClick={() => setForm(p => ({ ...p, category: c }))}
@@ -401,13 +412,13 @@ const InlineFeedbackForm = ({ user, onSuccess }) => {
         </div>
       </div>
       <div>
-        <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Your Review</label>
-        <textarea value={form.message} onChange={sf('message')} rows={3} placeholder="Tell us about your experience..."
+        <label htmlFor="oh-fb-review" className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Your Review</label>
+        <textarea id="oh-fb-review" name="message" value={form.message} onChange={sf('message')} rows={3} placeholder="Tell us about your experience..."
           className="w-full bg-black/40 border border-white/10 p-3 rounded-xl focus:border-primary outline-none text-white text-sm resize-none placeholder:text-white/30" />
       </div>
       <div>
-        <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Suggestions (optional)</label>
-        <textarea value={form.suggestion} onChange={sf('suggestion')} rows={2} placeholder="Any suggestions to improve our service?"
+        <label htmlFor="oh-fb-suggestion" className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Suggestions (optional)</label>
+        <textarea id="oh-fb-suggestion" name="suggestion" value={form.suggestion} onChange={sf('suggestion')} rows={2} placeholder="Any suggestions to improve our service?"
           className="w-full bg-black/40 border border-white/10 p-3 rounded-xl focus:border-primary outline-none text-white text-sm resize-none placeholder:text-white/30" />
       </div>
       {error && <p className="text-red-400 text-sm font-bold bg-red-500/10 border border-red-500/20 rounded-xl p-3">{error}</p>}
@@ -523,16 +534,16 @@ const AddressesTab = () => {
               </button>
             </div>
             <form onSubmit={handleSave} className="space-y-4">
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Label</label>
-                  <input type="text" value={form.label} onChange={e => setForm(p => ({ ...p, label: e.target.value }))}
+                  <label htmlFor="oh-addr-label" className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Label</label>
+                  <input type="text" id="oh-addr-label" name="label" value={form.label} onChange={e => setForm(p => ({ ...p, label: e.target.value }))}
                     placeholder="e.g. Home, Work, Dad's place"
                     className="w-full bg-bg-main border border-white/10 p-3 rounded-xl focus:border-primary outline-none text-white text-sm" />
                 </div>
                 <div>
-                  <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Type</label>
-                  <select value={form.type} onChange={e => setForm(p => ({ ...p, type: e.target.value }))}
+                  <label htmlFor="oh-addr-type" className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Type</label>
+                  <select id="oh-addr-type" name="type" value={form.type} onChange={e => setForm(p => ({ ...p, type: e.target.value }))}
                     className="w-full bg-bg-main border border-white/10 p-3 rounded-xl focus:border-primary outline-none text-white text-sm">
                     <option value="home">🏠 Home</option>
                     <option value="office">🏢 Office</option>
@@ -541,13 +552,13 @@ const AddressesTab = () => {
                 </div>
               </div>
               <div>
-                <label className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Full Address *</label>
-                <textarea required value={form.address_line} onChange={e => setForm(p => ({ ...p, address_line: e.target.value }))}
+                <label htmlFor="oh-addr-line" className="text-[10px] text-text-muted font-bold uppercase tracking-widest mb-2 block">Full Address *</label>
+                <textarea required id="oh-addr-line" name="address_line" value={form.address_line} onChange={e => setForm(p => ({ ...p, address_line: e.target.value }))}
                   rows={2} placeholder="Street, Area, City, ZIP"
                   className="w-full bg-bg-main border border-white/10 p-3 rounded-xl focus:border-primary outline-none text-white text-sm resize-none" />
               </div>
               <label className="flex items-center gap-3 cursor-pointer">
-                <input type="checkbox" checked={form.is_default} onChange={e => setForm(p => ({ ...p, is_default: e.target.checked }))}
+                <input type="checkbox" id="oh-addr-default" name="is_default" checked={form.is_default} onChange={e => setForm(p => ({ ...p, is_default: e.target.checked }))}
                   className="w-4 h-4 accent-primary rounded" />
                 <span className="text-sm text-white font-bold">Set as default address</span>
               </label>
@@ -1036,8 +1047,8 @@ const OrderHistory = () => {
   ];
 
   return (
-    <div className="min-h-screen bg-bg-main text-white p-6 md:p-12 relative overflow-hidden">
-      <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-primary/10 blur-[120px] rounded-full -translate-y-1/2 translate-x-1/2" />
+    <div className="light-page min-h-screen p-6 md:p-12 relative overflow-hidden">
+      <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-primary/5 blur-[120px] rounded-full -translate-y-1/2 translate-x-1/2 pointer-events-none" />
       <div className="container max-w-5xl mx-auto relative z-10">
 
         <div className="flex flex-col md:flex-row md:items-end justify-between mb-10 gap-6">
@@ -1157,7 +1168,7 @@ const OrderHistory = () => {
                     </button>
                   </MotionDiv>
                 ) : (
-                  <div className="bg-secondary/40 rounded-3xl border border-white/5 p-8">
+                  <div className="bg-secondary/40 rounded-3xl border border-white/5 p-5 sm:p-8">
                     <InlineFeedbackForm user={user} onSuccess={() => setFeedbackSuccess(true)} />
                   </div>
                 )}

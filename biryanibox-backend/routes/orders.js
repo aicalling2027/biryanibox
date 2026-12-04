@@ -478,6 +478,14 @@ router.get('/track/:id', optionalProtect, async (req, res, next) => {
         customer_name: order.customer_name,
         created_at:   order.created_at,
         updated_at:   order.updated_at,
+        // The live countdown needs the kitchen clock and the ride length to show
+        // an honest ETA. These are timestamps and a distance — no prices.
+        estimated_cooking_minutes: order.estimated_cooking_minutes,
+        cooking_started_at:   order.cooking_started_at,
+        cooking_completed_at: order.cooking_completed_at,
+        paid_at:      order.paid_at,
+        served_at:    order.served_at,
+        distance_km:  order.distance_km,
         items,
       },
     });
@@ -710,6 +718,9 @@ const createOrder = async (req, res, next) => {
         payment_method: (couponDiscount > 0 && giftDiscount > 0) ? 'mixed'
                         : giftDiscount > 0 ? 'gift_card'
                         : (payment_method || 'cash'),
+        // Cash is settled at the counter; card/UPI stay unpaid until
+        // POST /api/payments/verify confirms the gateway signature.
+        payment_status: (payment_method || 'cash') === 'cash' ? 'cod' : 'unpaid',
         status: initialStatus,
         spiceness: normalizeSpiceWord(spiceness),
         special_instructions: cleanInstructions(special_instructions),

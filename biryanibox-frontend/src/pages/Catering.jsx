@@ -5,20 +5,23 @@ import { motion, AnimatePresence } from 'framer-motion';
 const MotionDiv = motion.div;
 import {
   Users, Truck, Utensils, Star, Calendar,
-  DollarSign, ChefHat, Plus, Minus, ShoppingBag,
+  IndianRupee, ChefHat, Plus, Minus, ShoppingBag,
   CheckCircle, Package, Search, Filter,
 } from 'lucide-react';
 import { useDemoData } from '../context/useContextHooks';
 import { menuAPI } from '../services/api';
+import '../styles/cart-light.css';
 
 // ─── Catering Packages ───────────────────────────────────────────────────────
+// Rupees per head. Kept in sync with CATERING_PACKAGES in Dashboard.jsx, which
+// re-derives the quote from the stored "Package: <name>" selection.
 const PACKAGES = [
   {
     id: 'basic',
     name: 'Basic Spread',
     desc: 'Perfect for small gatherings',
     guests: '50–100',
-    price_per_head: 18,
+    price_per_head: 1200,
     items: ['Chicken Biryani', 'Dal Makhani', 'Raita', 'Roti', 'Gulab Jamun'],
     badge: 'Popular',
     color: 'border-primary/40 bg-primary/5',
@@ -29,7 +32,7 @@ const PACKAGES = [
     name: 'Premium Feast',
     desc: 'Full service for weddings & events',
     guests: '100–300',
-    price_per_head: 28,
+    price_per_head: 1900,
     items: ['Mutton Biryani', 'Chicken Tikka', 'Dal Makhani', 'Paneer Butter Masala', 'Raita', 'Naan', 'Pulao', 'Haleem', 'Kheer'],
     badge: 'Best Value',
     color: 'border-yellow-500/40 bg-yellow-500/5',
@@ -40,7 +43,7 @@ const PACKAGES = [
     name: 'Royal Banquet',
     desc: 'Complete luxury catering experience',
     guests: '300–1000+',
-    price_per_head: 45,
+    price_per_head: 3000,
     items: ['Dum Mutton Biryani', 'Chicken Tikka', 'Seekh Kebab', 'Dal Makhani', 'Paneer Hyderabadi', 'Raita', 'Garlic Naan', 'Zafrani Pulao', 'Haleem', 'Kheer', 'Double Ka Meetha', 'Live Counter'],
     badge: 'Luxury',
     color: 'border-purple-500/40 bg-purple-500/5',
@@ -182,7 +185,7 @@ const Catering = () => {
   };
 
   return (
-    <div className="min-h-screen bg-bg-main text-white pt-24 pb-20 relative overflow-hidden">
+    <div className="light-page min-h-screen pt-24 pb-20 relative overflow-hidden">
       <Navbar />
       <div className="absolute top-0 right-0 w-[1000px] h-[1000px] bg-primary/5 blur-[200px] rounded-full translate-x-1/2 -translate-y-1/2" />
       <div className="absolute bottom-0 left-0 w-[600px] h-[600px] bg-primary/5 blur-[150px] rounded-full -translate-x-1/2 translate-y-1/2" />
@@ -237,7 +240,7 @@ const Catering = () => {
                   <div className="flex items-center gap-2 mb-4">
                     <Users size={14} className="text-text-muted" />
                     <span className="text-xs text-text-muted">{pkg.guests} guests</span>
-                    <span className="ml-auto text-lg font-black text-primary">₹{pkg.price_per_head}<span className="text-xs text-text-muted font-normal">/head</span></span>
+                    <span className="ml-auto text-lg font-black text-primary">₹{pkg.price_per_head.toLocaleString('en-IN')}<span className="text-xs text-text-muted font-normal">/head</span></span>
                   </div>
                   <div className="space-y-1.5">
                     {pkg.items.map(item => (
@@ -269,7 +272,7 @@ const Catering = () => {
               <div className="flex flex-col md:flex-row gap-3">
                 <div className="relative flex-1">
                   <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted" />
-                  <input type="text" placeholder="Search menu items…"
+                  <input type="text" id="catering-menu-search" name="menu_search" aria-label="Search menu items" placeholder="Search menu items…"
                     value={menuSearch} onChange={e => setMenuSearch(e.target.value)}
                     className="w-full bg-secondary/40 border border-white/10 pl-10 pr-4 py-3 rounded-xl focus:border-primary outline-none text-white text-sm placeholder:text-text-muted" />
                 </div>
@@ -347,7 +350,7 @@ const Catering = () => {
                 <p className="text-sm font-black text-green-400">Menu Selection Ready</p>
                 <p className="text-xs text-text-muted mt-0.5">
                   {selectedPackage
-                    ? `${selectedPackage.name} package · ₹${selectedPackage.price_per_head}/head`
+                    ? `${selectedPackage.name} package · ₹${selectedPackage.price_per_head.toLocaleString('en-IN')}/head`
                     : `${totalCustomItems} item type${totalCustomItems !== 1 ? 's' : ''} selected`}
                 </p>
                 {quoteValue > 0 && (
@@ -382,19 +385,23 @@ const Catering = () => {
               { ph: 'Phone Number *',       f: 'phone',         type: 'tel',   req: true },
               { ph: 'Event Type (Wedding…)',f: 'event_type',    type: 'text',  req: false },
             ].map(({ ph, f, type, req }) => (
-              <input key={f} type={type} placeholder={ph} required={req} value={formData[f]} onChange={sf(f)}
-                className="px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder-text-muted focus:outline-none focus:border-primary transition-all" />
+              <input key={f} type={type} id={`catering-${f}`} name={f} placeholder={ph} required={req} value={formData[f]} onChange={sf(f)}
+                autoComplete={f === 'email' ? 'email' : f === 'phone' ? 'tel' : f === 'customer_name' ? 'name' : undefined}
+                className="px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder:text-text-muted focus:outline-none focus:border-primary transition-all" />
             ))}
 
             <input type="date" required value={formData.event_date} onChange={sf('event_date')}
               min={new Date().toISOString().split('T')[0]}
+              id="catering-event_date" name="event_date"
               className="px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white focus:outline-none focus:border-primary transition-all" />
 
             <input type="number" placeholder="Number of Guests *" min="10" required value={formData.guest_count} onChange={sf('guest_count')}
-              className="px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder-text-muted focus:outline-none focus:border-primary transition-all" />
+              id="catering-guest_count" name="guest_count"
+              className="px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder:text-text-muted focus:outline-none focus:border-primary transition-all" />
 
             <textarea placeholder="Special Requirements / Notes" rows={2} value={formData.notes} onChange={sf('notes')}
-              className="col-span-full px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder-text-muted focus:outline-none focus:border-primary resize-none transition-all" />
+              id="catering-notes" name="notes"
+              className="col-span-full px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder:text-text-muted focus:outline-none focus:border-primary resize-none transition-all" />
 
             <button type="submit"
               className="col-span-full md:col-span-1 py-3 bg-primary text-white font-black rounded-xl hover:bg-primary-hover transition-all flex items-center justify-center gap-2 uppercase tracking-widest text-sm">
@@ -402,7 +409,7 @@ const Catering = () => {
             </button>
             {quoteValue > 0 && (
               <div className="col-span-full md:col-span-2 flex items-center gap-3 px-4 py-3 bg-yellow-500/10 border border-yellow-500/20 rounded-xl">
-                <DollarSign size={16} className="text-yellow-400 shrink-0" />
+                <IndianRupee size={16} className="text-yellow-400 shrink-0" />
                 <div>
                   <p className="text-[10px] uppercase font-black text-yellow-400 tracking-widest">Your Estimated Quote</p>
                   <p className="text-xl font-black text-white">₹{quoteValue.toLocaleString()} <span className="text-xs text-text-muted font-normal">for {formData.guest_count} guests</span></p>
@@ -439,7 +446,7 @@ const Catering = () => {
                       <Users size={14} className="text-primary" /> {order.guest_count} guests
                     </div>
                     <div className="flex items-center gap-2 text-text-muted">
-                      <DollarSign size={14} className="text-primary" />
+                      <IndianRupee size={14} className="text-primary" />
                       {order.total_price ? `₹${order.total_price.toFixed(0)}` : order.quote_value ? `Est. ₹${order.quote_value.toLocaleString()} (pending confirmation)` : 'Quote pending'}
                     </div>
                   </div>

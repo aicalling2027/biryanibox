@@ -133,6 +133,7 @@ model User {
   loyaltyTransactions  LoyaltyTransaction[]
   giftCardsSent        GiftCard[]
   tables               RestaurantTable[]
+  payments             Payment[]
 
   @@map("users")
 }
@@ -213,6 +214,10 @@ model Order {
   confirmation_expires_at  DateTime?
   order_type               String    @default("dine-in")
   payment_method           String?
+  // Online payment state, kept separate from `status`: the kitchen lifecycle
+  // must not jump to "paid" just because the customer prepaid.
+  // unpaid | paid | failed | refunded | cod
+  payment_status           String    @default("unpaid")
   // NB: spelled `spiceness` in the old Mongoose Order schema — kept verbatim so the JSON
   // contract stays byte-identical for the frontend.
   spiceness                String    @default("medium")
@@ -261,6 +266,7 @@ model Order {
   // One delivery per order (unique in Mongo). Cascade because a delivery row
   // without its order has no meaning, and Mongo left it dangling on delete.
   delivery Delivery?
+  payment  Payment?
   chefAssignments      ChefOrderAssignment[]
   loyaltyTransactions  LoyaltyTransaction[]
   giftCardTransactions GiftCardTransaction[]
@@ -1047,4 +1053,42 @@ model DeliveryPricing {
   updatedAt DateTime @updatedAt
 
   @@map("delivery_pricings")
+}
+
+// One row per online payment attempt. Razorpay is the only provider today, but
+// provider_* columns keep a second gateway from needing a migration.
+// Amounts are stored in paise (Razorpay's unit) so no float rounding creeps in.
+model Payment {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  order_id String @unique
+  user_id  String?
+
+  provider String @default("razorpay")
+
+  // order_xxx (created by us), pay_xxx (returned by checkout), signature HMAC.
+  // Kept so a disputed payment can be re-verified without calling support.
+  provider_order_id   String  @unique
+  provider_payment_id String? @unique
+  signature           String?
+
+  amount   Int      // paise
+  currency String   @default("INR")
+
+  // created | paid | failed | refunded
+  status        String    @default("created")
+  method        String?   // card | upi | netbanking | wallet …
+  verified_at   DateTime?
+  error_code    String?
+  error_message String?
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  order Order @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  user  User? @relation(fields: [user_id], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([user_id])
+  @@map("payments")
 }

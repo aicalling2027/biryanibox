@@ -215,6 +215,9 @@ router.post('/', protect, async (req, res, next) => {
             status:             'pending',
             order_type:         order_type || 'dine-in',
             payment_method:     finalPaymentMethod,
+            // Cash settles at the counter; card/UPI stay unpaid until the
+            // gateway signature is confirmed by /api/payments/verify.
+            payment_status:     finalPaymentMethod === 'cash' ? 'cod' : 'unpaid',
             delivery_address:   order_type === 'delivery' ? delivery_address : null,
             delivery_notes:     order_type === 'delivery' ? (delivery_notes || '') : null,
             knock_bell:         order_type === 'delivery' ? (knock_bell !== false) : undefined,

@@ -13,6 +13,7 @@ import Catering          from './pages/Catering';
 import Reservations      from './pages/Reservations';
 import Contact           from './pages/Contact';
 import ProfileHub        from './pages/ProfileHub';
+import Games             from './pages/Games';
 import DesignSystem       from './pages/DesignSystem';
 import ProtectedRoute    from './components/ProtectedRoute';
 
@@ -51,6 +52,7 @@ function App() {
         <Route path="/reservations" element={<Reservations />} />
         <Route path="/contact"      element={<Contact />} />
         <Route path="/profile"      element={<ProfileHub />} />
+        <Route path="/games"        element={<Games />} />
 
         {/* ── Design system reference (static, no auth) ── */}
         <Route path="/design-system" element={<DesignSystem />} />

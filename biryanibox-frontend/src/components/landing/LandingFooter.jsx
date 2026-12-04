@@ -56,7 +56,7 @@ export default function LandingFooter({ onScrollToSection }) {
 
         <div className="bb-footer-bottom">
           <span>© 2026 Biryani Box · A South Indian Authentic Kitchen</span>
-          <span>38 Waterford Rd, Clarks Summit, PA 18411 · (570) 840-1760</span>
+          <span>Trenset Mall, Benz Circle, Vijayawada, AP 520010 · +91 98765 43210</span>
         </div>
       </div>
     </footer>

@@ -1,1 +1,0 @@
-Express route handlers exposing CRUD and bulk operations for menu items, recipe-to-ingredient mappings, and ingredient inventory backed by Prisma.

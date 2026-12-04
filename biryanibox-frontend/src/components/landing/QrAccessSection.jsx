@@ -195,7 +195,7 @@ export default function QrAccessSection() {
             <div className="bb-qr-card">
               <div className="bb-qr-card-brand">
                 <span className="bb-brand-mark" aria-hidden="true" />
-                <span>BIRYANI BOX · CLARKS SUMMIT, PA</span>
+                <span>BIRYANI BOX · VIJAYAWADA, AP</span>
               </div>
 
               {activeUrl && pngDataUrl ? (

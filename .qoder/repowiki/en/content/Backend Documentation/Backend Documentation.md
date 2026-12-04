@@ -9,12 +9,24 @@
 - [errorHandler.js](file://biryanibox-backend/middleware/errorHandler.js)
 - [auth.js](file://biryanibox-backend/routes/auth.js)
 - [prisma.js](file://biryanibox-backend/config/prisma.js)
+- [supabase.js](file://biryanibox-backend/config/supabase.js)
 - [userService.js](file://biryanibox-backend/services/userService.js)
 - [notify.js](file://biryanibox-backend/utils/notify.js)
 - [serialize.js](file://biryanibox-backend/utils/serialize.js)
+- [spice.js](file://biryanibox-backend/utils/spice.js)
 - [users.js](file://biryanibox-backend/routes/users.js)
 - [menu.js](file://biryanibox-backend/routes/menu.js)
+- [checkout.js](file://biryanibox-backend/routes/checkout.js)
+- [orders.js](file://biryanibox-backend/routes/orders.js)
 </cite>
+
+## Update Summary
+**Changes Made**
+- Added new Supabase Storage integration section for image uploads with format validation and 5MB limits
+- Updated order handling documentation to include special instructions support
+- Enhanced financial reporting section with revenue, cost of goods, and profit analysis
+- Added new middleware and utility functions for image processing and instruction sanitization
+- Updated dependency analysis to include Supabase client and multer configuration
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -29,7 +41,7 @@
 10. [Appendices](#appendices)
 
 ## Introduction
-This document describes the backend for Biryani Box, an Express.js API server backed by PostgreSQL through Prisma ORM. It covers server configuration, middleware chain, routing structure, JWT authentication with role-based access control, database schema design, service layer utilities, error handling, logging, background jobs, and guidance for extending the API surface safely.
+This document describes the backend for Biryani Box, an Express.js API server backed by PostgreSQL through Prisma ORM. It covers server configuration, middleware chain, routing structure, JWT authentication with role-based access control, database schema design, service layer utilities, error handling, logging, background jobs, and guidance for extending the API surface safely. The system now includes a comprehensive image upload system using Supabase Storage, enhanced order handling with special instructions, and improved financial reporting capabilities.
 
 ## Project Structure
 The backend lives under `biryanibox-backend`. The entry point is `server.js`, which configures CORS, JSON parsing, mounts route modules, starts background jobs, and wires a global error handler. Routes are grouped by domain under `routes/`. Shared logic is split into `middleware/`, `services/`, `utils/`, and `config/`. Database models live in `prisma/schema.prisma` and migrations under `prisma/migrations/`.
@@ -44,6 +56,7 @@ Routes --> AuthMW["Auth Middleware<br/>middleware/auth.js"]
 Routes --> DB["Prisma Client<br/>config/prisma.js"]
 Routes --> Services["User Service<br/>services/userService.js"]
 Routes --> Utils["Serialization & Notify<br/>utils/*"]
+Routes --> Storage["Supabase Storage<br/>config/supabase.js"]
 Server --> Jobs["Background Jobs<br/>server.js"]
 Jobs --> DB
 Jobs --> Utils
@@ -54,6 +67,7 @@ Server --> Err["Global Error Handler<br/>middleware/errorHandler.js"]
 - [server.js:1-87](file://biryanibox-backend/server.js#L1-L87)
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
 - [prisma.js:1-13](file://biryanibox-backend/config/prisma.js#L1-L13)
+- [supabase.js:1-67](file://biryanibox-backend/config/supabase.js#L1-L67)
 - [userService.js:1-85](file://biryanibox-backend/services/userService.js#L1-L85)
 - [notify.js:1-64](file://biryanibox-backend/utils/notify.js#L1-L64)
 - [serialize.js:1-77](file://biryanibox-backend/utils/serialize.js#L1-L77)
@@ -71,8 +85,10 @@ Server --> Err["Global Error Handler<br/>middleware/errorHandler.js"]
   - JWT verification, optional token resolution, role-based guards, and staff check-in enforcement.
 - Data access:
   - Single Prisma client instance reused across the process.
+- Image storage:
+  - Supabase Storage integration for secure, scalable image hosting with format validation and size limits.
 - Utilities:
-  - Password hashing, OTP generation, JWT signing, name field normalization, response serialization to keep `_id` compatibility, and fire-and-forget notification helpers.
+  - Password hashing, OTP generation, JWT signing, name field normalization, response serialization to keep `_id` compatibility, fire-and-forget notification helpers, spice level normalization, and instruction sanitization.
 - Route modules:
   - Domain-specific routers for auth, users, menu, orders, cart, checkout, reservations, catering, deliveries, addresses, tables, notifications, chefs, kitchen, loyalty, reviews, contact, dashboard, shifts, announcements, feedback, leaves, budget, waste, and delivery pricing.
 
@@ -80,9 +96,11 @@ Server --> Err["Global Error Handler<br/>middleware/errorHandler.js"]
 - [server.js:1-87](file://biryanibox-backend/server.js#L1-L87)
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
 - [prisma.js:1-13](file://biryanibox-backend/config/prisma.js#L1-L13)
+- [supabase.js:1-67](file://biryanibox-backend/config/supabase.js#L1-L67)
 - [userService.js:1-85](file://biryanibox-backend/services/userService.js#L1-L85)
 - [serialize.js:1-77](file://biryanibox-backend/utils/serialize.js#L1-L77)
 - [notify.js:1-64](file://biryanibox-backend/utils/notify.js#L1-L64)
+- [spice.js:1-29](file://biryanibox-backend/utils/spice.js#L1-L29)
 
 ## Architecture Overview
 The API follows a layered pattern:
@@ -90,6 +108,7 @@ The API follows a layered pattern:
 - Middleware layer: authentication, authorization, and check-in enforcement.
 - Route layer: input validation, business orchestration, and response shaping.
 - Service layer: reusable primitives such as password hashing, OTP, and JWT signing.
+- Storage layer: Supabase Storage for images with format validation and size limits.
 - Data layer: Prisma ORM against PostgreSQL.
 - Background jobs: scheduled tasks for reservations and catering reminders.
 
@@ -100,6 +119,7 @@ participant E as "Express"
 participant A as "Auth Middleware"
 participant R as "Route Handler"
 participant S as "UserService"
+participant ST as "Supabase Storage"
 participant P as "Prisma Client"
 participant N as "Notify Utility"
 C->>E : "HTTP Request"
@@ -109,6 +129,8 @@ P-->>A : "User row"
 A-->>R : "req.user attached"
 R->>S : "Business helper calls"
 S-->>R : "Hashed values / tokens"
+R->>ST : "Image upload (if needed)"
+ST-->>R : "Public URL"
 R->>P : "Query / Mutation"
 P-->>R : "Result"
 R->>N : "Optional side effects"
@@ -118,6 +140,7 @@ R-->>C : "JSON Response"
 
 **Diagram sources**
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
+- [supabase.js:1-67](file://biryanibox-backend/config/supabase.js#L1-L67)
 - [userService.js:1-85](file://biryanibox-backend/services/userService.js#L1-L85)
 - [notify.js:1-64](file://biryanibox-backend/utils/notify.js#L1-L64)
 - [prisma.js:1-13](file://biryanibox-backend/config/prisma.js#L1-L13)
@@ -199,6 +222,117 @@ ShiftLog --> |No| Blocked["403 Check-in required"]
 **Section sources**
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
 
+### Image Upload System with Supabase Storage
+**Updated** New image upload system supporting multiple formats with Supabase Storage integration.
+
+- Storage configuration:
+  - Supabase client created with service role for server-only operations.
+  - Bucket lifecycle management with automatic creation and public access.
+  - File size limit of 5MB enforced at both multer and Supabase levels.
+- Format validation:
+  - Supports JPG, PNG, WebP, and AVIF formats only.
+  - MIME type validation prevents unsupported file types.
+  - Random suffix generation prevents filename collisions.
+- Upload workflow:
+  - Multer buffers files in memory (no local disk storage).
+  - Path generation includes timestamp and random bytes for uniqueness.
+  - Public URL retrieval for immediate frontend use.
+- Error handling:
+  - Graceful fallback when Supabase is not configured.
+  - Specific error messages for size limits and unsupported formats.
+  - Race condition handling for bucket creation.
+
+```mermaid
+flowchart TD
+Upload["Image Upload Request"] --> Multer["Multer Validation<br/>Size: 5MB, Formats"]
+Multer --> Valid{"Valid format?"}
+Valid --> |No| Error["400 Bad Request"]
+Valid --> |Yes| Config{"Supabase configured?"}
+Config --> |No| Unavailable["503 Service Unavailable"]
+Config --> |Yes| Bucket["Ensure Bucket Exists"]
+Bucket --> Upload["Upload to Supabase"]
+Upload --> Success["Return Public URL"]
+```
+
+**Diagram sources**
+- [supabase.js:1-67](file://biryanibox-backend/config/supabase.js#L1-L67)
+- [menu.js:19-133](file://biryanibox-backend/routes/menu.js#L19-L133)
+
+**Section sources**
+- [supabase.js:1-67](file://biryanibox-backend/config/supabase.js#L1-L67)
+- [menu.js:1-197](file://biryanibox-backend/routes/menu.js#L1-L197)
+
+### Enhanced Order Handling with Special Instructions
+**Updated** Orders now support customer special instructions with sanitization and formatting.
+
+- Instruction processing:
+  - Free-text special instructions accepted from checkout forms.
+  - Sanitization removes excessive whitespace and truncates to 500 characters.
+  - Integration with kitchen ticket printing systems.
+- Order creation flow:
+  - Instructions stored alongside other order metadata.
+  - Available for both signed-in customers and guest QR ordering.
+  - Displayed to kitchen staff and delivery personnel.
+- Spice level normalization:
+  - Accepts both numeric (0-3) and text ("mild", "medium", "hot") inputs.
+  - Normalizes to standardized words for consistent display.
+  - Handles edge cases and invalid inputs gracefully.
+
+```mermaid
+flowchart TD
+Order["Order Creation"] --> Input["Customer Input"]
+Input --> Clean["Sanitize Instructions<br/>cleanInstructions()"]
+Clean --> Normalize["Normalize Spice Level<br/>normalizeSpiceWord()"]
+Normalize --> Store["Store in Order Record"]
+Store --> Kitchen["Display to Kitchen Staff"]
+```
+
+**Diagram sources**
+- [checkout.js:84-348](file://biryanibox-backend/routes/checkout.js#L84-L348)
+- [orders.js:523-815](file://biryanibox-backend/routes/orders.js#L523-L815)
+- [spice.js:1-29](file://biryanibox-backend/utils/spice.js#L1-L29)
+
+**Section sources**
+- [checkout.js:1-348](file://biryanibox-backend/routes/checkout.js#L1-L348)
+- [orders.js:1-1272](file://biryanibox-backend/routes/orders.js#L1-L1272)
+- [spice.js:1-29](file://biryanibox-backend/utils/spice.js#L1-L29)
+
+### Improved Financial Reporting
+**Updated** Enhanced financial analytics with revenue tracking, cost analysis, and profitability metrics.
+
+- Revenue calculation:
+  - Aggregates total revenue from paid orders.
+  - Tracks average order value and order counts.
+  - Real-time updates as orders are completed.
+- Cost of goods analysis:
+  - Calculates COGS based on ingredient costs and recipe quantities.
+  - Batch queries to avoid N+1 database problems.
+  - Handles deleted menu items gracefully.
+- Profitability metrics:
+  - Gross profit calculation (revenue minus COGS).
+  - Profit margin percentage.
+  - Break-even analysis with fixed costs and contribution margins.
+- Dashboard integration:
+  - REST endpoint for admin dashboards.
+  - Protected by owner/manager role authorization.
+  - Comprehensive data for financial decision-making.
+
+```mermaid
+flowchart TD
+Revenue["Paid Orders"] --> Calculate["Calculate Total Revenue"]
+COGS["Recipe Ingredients"] --> CostCalc["Calculate Cost of Goods"]
+Calculate --> Profit["Compute Profit"]
+CostCalc --> Profit
+Profit --> Metrics["Generate Financial Metrics"]
+Metrics --> Dashboard["Admin Dashboard"]
+```
+
+**Diagram sources**
+- [orders.js:107-173](file://biryanibox-backend/routes/orders.js#L107-L173)
+
+**Section sources**
+- [orders.js:107-173](file://biryanibox-backend/routes/orders.js#L107-L173)
+
 ### Database Schema Design with Prisma ORM
 Key modeling decisions:
 - IDs:
@@ -217,7 +351,7 @@ Representative entities and relationships:
 - MenuItem:
   - Menu catalog with availability, stock, ratings, and recipe links.
 - Order and OrderItem:
-  - Orders capture price breakdowns, statuses, timestamps, and delivery details; items snapshot menu data at purchase time.
+  - Orders capture price breakdowns, statuses, timestamps, delivery details, and special instructions; items snapshot menu data at purchase time.
 - CartItem and Address:
   - Per-user shopping state and saved addresses.
 - Ingredient and MenuRecipe:
@@ -287,6 +421,10 @@ USER ||--o{ RESTAURANT_TABLE : "waiter"
   - Adds `_id` aliases for backward compatibility, strips sensitive fields from user objects, and folds Prisma relations into legacy populate shapes.
 - Notifications:
   - Fire-and-forget helpers that sanitize inputs, create single or bulk notifications, and swallow errors so critical operations are not blocked by side effects.
+- Spice Processing:
+  - Normalizes spice level inputs between numeric and text formats.
+  - Sanitizes free-text instructions for kitchen displays.
+  - Handles edge cases and invalid inputs gracefully.
 
 ```mermaid
 classDiagram
@@ -308,6 +446,10 @@ class Notify {
 +notify(data) Promise~object~
 +notifyMany(rows) Promise~object~
 }
+class SpiceUtils {
++normalizeSpiceWord(input) string
++cleanInstructions(input) string
+}
 class PrismaClient {
 +user
 +menuItem
@@ -323,12 +465,14 @@ Notify --> PrismaClient : "creates notifications"
 - [userService.js:1-85](file://biryanibox-backend/services/userService.js#L1-L85)
 - [serialize.js:1-77](file://biryanibox-backend/utils/serialize.js#L1-L77)
 - [notify.js:1-64](file://biryanibox-backend/utils/notify.js#L1-L64)
+- [spice.js:1-29](file://biryanibox-backend/utils/spice.js#L1-L29)
 - [prisma.js:1-13](file://biryanibox-backend/config/prisma.js#L1-L13)
 
 **Section sources**
 - [userService.js:1-85](file://biryanibox-backend/services/userService.js#L1-L85)
 - [serialize.js:1-77](file://biryanibox-backend/utils/serialize.js#L1-L77)
 - [notify.js:1-64](file://biryanibox-backend/utils/notify.js#L1-L64)
+- [spice.js:1-29](file://biryanibox-backend/utils/spice.js#L1-L29)
 
 ### Authentication Endpoints and Flow
 Endpoints covered by the auth router include OTP-based registration, direct registration, login, logout, profile retrieval, token refresh, and password reset flows using both email links and OTPs. Email delivery supports Resend and SMTP with fallback behavior.
@@ -375,7 +519,7 @@ Auth-->>Client : "New session token"
 - Users:
   - List, read own profile, update profile, change password, read by ID, create/update/delete staff, manage status, adjust loyalty points, and fetch loyalty history. Input fields are whitelisted and coerced before being written to the database.
 - Menu:
-  - Public listing with filters, search, and sorting; protected CRUD endpoints for owners/managers; availability and stock toggles.
+  - Public listing with filters, search, and sorting; protected CRUD endpoints for owners/managers; availability and stock toggles. Now includes image upload functionality with Supabase Storage integration.
 
 ```mermaid
 flowchart TD
@@ -388,15 +532,18 @@ MReq["Menu Request"] --> Filters["Build query filters"]
 Filters --> Query["Prisma findMany/findUnique"]
 Query --> Serialize["Add _id alias"]
 Serialize --> MRes["Menu Response"]
+ImgReq["Image Upload"] --> Multer["Multer Validation"]
+Multer --> Storage["Supabase Storage"]
+Storage --> ImgRes["Public URL Response"]
 ```
 
 **Diagram sources**
 - [users.js:1-307](file://biryanibox-backend/routes/users.js#L1-L307)
-- [menu.js:1-120](file://biryanibox-backend/routes/menu.js#L1-L120)
+- [menu.js:1-197](file://biryanibox-backend/routes/menu.js#L1-L197)
 
 **Section sources**
 - [users.js:1-307](file://biryanibox-backend/routes/users.js#L1-L307)
-- [menu.js:1-120](file://biryanibox-backend/routes/menu.js#L1-L120)
+- [menu.js:1-197](file://biryanibox-backend/routes/menu.js#L1-L197)
 
 ### Background Job Processing
 - Reservation auto-reserve:
@@ -424,20 +571,23 @@ Mark --> Wait
 
 ## Dependency Analysis
 - Runtime dependencies:
-  - Express, CORS, dotenv, Prisma client, bcryptjs, jsonwebtoken, express-validator, multer, nodemailer, csv-parser, resend.
+  - Express, CORS, dotenv, Prisma client, bcryptjs, jsonwebtoken, express-validator, multer, nodemailer, csv-parser, resend, @supabase/supabase-js.
 - Module coupling:
   - Routes depend on middleware for auth and on services/utilities for shared logic.
   - Background jobs depend on Prisma and notification utilities.
   - Error handler centralizes error normalization.
+  - Menu routes depend on Supabase Storage for image uploads.
 
 ```mermaid
 graph LR
 Server["server.js"] --> Routes["routes/*"]
 Routes --> AuthMW["middleware/auth.js"]
 Routes --> PrismaCfg["config/prisma.js"]
+Routes --> SupabaseCfg["config/supabase.js"]
 Routes --> UserService["services/userService.js"]
 Routes --> Serialize["utils/serialize.js"]
 Routes --> Notify["utils/notify.js"]
+Routes --> SpiceUtils["utils/spice.js"]
 Server --> ErrorHandler["middleware/errorHandler.js"]
 ```
 
@@ -445,9 +595,11 @@ Server --> ErrorHandler["middleware/errorHandler.js"]
 - [server.js:1-87](file://biryanibox-backend/server.js#L1-L87)
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
 - [prisma.js:1-13](file://biryanibox-backend/config/prisma.js#L1-L13)
+- [supabase.js:1-67](file://biryanibox-backend/config/supabase.js#L1-L67)
 - [userService.js:1-85](file://biryanibox-backend/services/userService.js#L1-L85)
 - [serialize.js:1-77](file://biryanibox-backend/utils/serialize.js#L1-L77)
 - [notify.js:1-64](file://biryanibox-backend/utils/notify.js#L1-L64)
+- [spice.js:1-29](file://biryanibox-backend/utils/spice.js#L1-L29)
 - [errorHandler.js:1-23](file://biryanibox-backend/middleware/errorHandler.js#L1-L23)
 
 **Section sources**
@@ -465,6 +617,13 @@ Server --> ErrorHandler["middleware/errorHandler.js"]
   - Notification writes are fire-and-forget to avoid blocking critical operations; failures are logged without propagating.
 - Background jobs:
   - Guard flags prevent duplicate processing; intervals are tuned to operational needs (5 minutes for reservations, hourly for catering reminders).
+- Image uploads:
+  - Memory storage avoids disk I/O bottlenecks.
+  - Supabase handles large-scale image serving efficiently.
+  - Format validation reduces storage overhead.
+- Financial calculations:
+  - Batch queries prevent N+1 database problems.
+  - Efficient aggregation of revenue and cost data.
 
 [No sources needed since this section provides general guidance]
 
@@ -479,6 +638,13 @@ Server --> ErrorHandler["middleware/errorHandler.js"]
   - If no provider is configured in production, password reset and OTP flows throw an explicit error; in development, OTP codes may be printed to logs when providers are skipped.
 - Background jobs:
   - Errors are caught and logged; guard flags ensure idempotency even if a job retries after partial work.
+- Image upload issues:
+  - Supabase not configured returns 503; check environment variables.
+  - File size exceeds limit returns 400 with specific message.
+  - Unsupported format rejected with clear error.
+- Order processing:
+  - Special instructions sanitized to prevent injection attacks.
+  - Spice level normalization handles various input formats.
 
 **Section sources**
 - [errorHandler.js:1-23](file://biryanibox-backend/middleware/errorHandler.js#L1-L23)
@@ -486,9 +652,12 @@ Server --> ErrorHandler["middleware/errorHandler.js"]
 - [auth.js:1-599](file://biryanibox-backend/routes/auth.js#L1-L599)
 - [server.js:89-223](file://biryanibox-backend/server.js#L89-L223)
 - [server.js:225-319](file://biryanibox-backend/server.js#L225-L319)
+- [supabase.js:1-67](file://biryanibox-backend/config/supabase.js#L1-L67)
+- [menu.js:1-197](file://biryanibox-backend/routes/menu.js#L1-L197)
+- [spice.js:1-29](file://biryanibox-backend/utils/spice.js#L1-L29)
 
 ## Conclusion
-The Biryani Box backend uses a clear separation of concerns: Express handles HTTP concerns, middleware secures requests, routes orchestrate business logic, services provide reusable primitives, and Prisma manages data access. JWT-based authentication with role-based guards and check-in enforcement ensures secure access. The schema preserves legacy compatibility while introducing strong relational integrity. Background jobs automate operational tasks, and centralized error handling plus fire-and-forget notifications improve reliability.
+The Biryani Box backend uses a clear separation of concerns: Express handles HTTP concerns, middleware secures requests, routes orchestrate business logic, services provide reusable primitives, and Prisma manages data access. JWT-based authentication with role-based guards and check-in enforcement ensures secure access. The schema preserves legacy compatibility while introducing strong relational integrity. Background jobs automate operational tasks, and centralized error handling plus fire-and-forget notifications improve reliability. The new Supabase Storage integration provides scalable image hosting, enhanced order handling captures customer preferences, and improved financial reporting enables data-driven business decisions.
 
 ## Appendices
 
@@ -499,12 +668,14 @@ The Biryani Box backend uses a clear separation of concerns: Express handles HTT
 - Whitelist and coerce input fields before writing to the database.
 - Return responses shaped with `withId`/`withIds` from `utils/serialize.js`.
 - For side effects, use `notify`/`notifyMany` from `utils/notify.js`.
+- For image uploads, integrate with Supabase Storage using the established patterns.
 
 **Section sources**
 - [server.js:47-76](file://biryanibox-backend/server.js#L47-L76)
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
 - [serialize.js:1-77](file://biryanibox-backend/utils/serialize.js#L1-L77)
 - [notify.js:1-64](file://biryanibox-backend/utils/notify.js#L1-L64)
+- [supabase.js:1-67](file://biryanibox-backend/config/supabase.js#L1-L67)
 
 ### Implementing Middleware
 - Place reusable logic in `middleware/`.
@@ -520,11 +691,15 @@ The Biryani Box backend uses a clear separation of concerns: Express handles HTT
 - Keep enum-like fields as strings to preserve legacy values.
 - Define indexes and unique constraints matching historical Mongo behavior.
 - Update routes to use Prisma queries and serialize responses consistently.
+- For file uploads, implement Multer validation and Supabase Storage integration.
+- For complex data processing, add utility functions in `utils/` following existing patterns.
 
 **Section sources**
 - [schema.prisma:1-800](file://biryanibox-backend/prisma/schema.prisma#L1-L800)
-- [menu.js:1-120](file://biryanibox-backend/routes/menu.js#L1-L120)
+- [menu.js:1-197](file://biryanibox-backend/routes/menu.js#L1-L197)
 - [users.js:1-307](file://biryanibox-backend/routes/users.js#L1-L307)
+- [supabase.js:1-67](file://biryanibox-backend/config/supabase.js#L1-L67)
+- [spice.js:1-29](file://biryanibox-backend/utils/spice.js#L1-L29)
 
 ### Security Considerations
 - Enforce HTTPS in production and restrict CORS origins explicitly.
@@ -532,6 +707,9 @@ The Biryani Box backend uses a clear separation of concerns: Express handles HTT
 - Use short-lived JWTs and rotate secrets via environment variables.
 - Validate and whitelist all inputs before persistence.
 - Avoid returning sensitive fields; strip hashes and tokens from responses.
+- Sanitize free-text inputs to prevent injection attacks.
+- Validate file formats and sizes for uploads.
+- Use service role credentials server-side only.
 
 [No sources needed since this section provides general guidance]
 
@@ -539,21 +717,27 @@ The Biryani Box backend uses a clear separation of concerns: Express handles HTT
 - Prefer explicit whitelists over broad acceptance of request bodies.
 - Coerce types early (dates, numbers) and reject invalid values with clear messages.
 - Centralize error mapping in the global error handler for consistent client responses.
+- Validate file uploads with Multer and format restrictions.
+- Sanitize free-text inputs for security and display purposes.
 
 **Section sources**
 - [users.js:22-55](file://biryanibox-backend/routes/users.js#L22-L55)
 - [menu.js:7-21](file://biryanibox-backend/routes/menu.js#L7-L21)
 - [errorHandler.js:1-23](file://biryanibox-backend/middleware/errorHandler.js#L1-L23)
+- [spice.js:21-26](file://biryanibox-backend/utils/spice.js#L21-L26)
 
 ### Logging Approaches
 - Console logging is used throughout for OTP delivery, email sending, job execution, and errors.
 - Background jobs log outcomes and errors without failing the main request flow.
 - Email providers log delivery results and skip gracefully in development.
+- Image upload operations log success and failure states.
+- Financial calculations log performance metrics.
 
 **Section sources**
 - [auth.js:1-599](file://biryanibox-backend/routes/auth.js#L1-L599)
 - [server.js:89-223](file://biryanibox-backend/server.js#L89-L223)
 - [server.js:225-319](file://biryanibox-backend/server.js#L225-L319)
+- [menu.js:84-133](file://biryanibox-backend/routes/menu.js#L84-L133)
 
 ### Performance Optimization Techniques
 - Reuse Prisma client instances.
@@ -561,5 +745,42 @@ The Biryani Box backend uses a clear separation of concerns: Express handles HTT
 - Cap payload sizes and parse only what is needed.
 - Use fire-and-forget notifications to avoid blocking critical paths.
 - Tune background job intervals and guard flags to reduce redundant work.
+- Implement batch queries for financial calculations.
+- Use memory storage for temporary file processing.
+- Cache Supabase client and bucket initialization.
 
 [No sources needed since this section provides general guidance]
+
+### Image Upload Implementation Guide
+- Configure Supabase environment variables (SUPABASE_URL, SUPABASE_SECRET_KEY).
+- Use Multer with memory storage and format validation.
+- Implement bucket existence checking and creation.
+- Generate unique filenames with timestamps and random suffixes.
+- Handle upload errors gracefully with appropriate HTTP status codes.
+- Return public URLs for immediate frontend use.
+
+**Section sources**
+- [supabase.js:1-67](file://biryanibox-backend/config/supabase.js#L1-L67)
+- [menu.js:19-133](file://biryanibox-backend/routes/menu.js#L19-L133)
+
+### Order Processing Enhancement Guide
+- Accept special instructions in checkout and order creation endpoints.
+- Sanitize instructions using cleanInstructions utility.
+- Normalize spice levels using normalizeSpiceWord utility.
+- Store instructions alongside other order metadata.
+- Display instructions to kitchen staff and delivery personnel.
+
+**Section sources**
+- [checkout.js:84-348](file://biryanibox-backend/routes/checkout.js#L84-L348)
+- [orders.js:523-815](file://biryanibox-backend/routes/orders.js#L523-L815)
+- [spice.js:1-29](file://biryanibox-backend/utils/spice.js#L1-L29)
+
+### Financial Reporting Implementation Guide
+- Implement revenue aggregation from paid orders.
+- Calculate cost of goods using recipe ingredients and unit costs.
+- Provide break-even analysis with configurable fixed costs.
+- Create protected endpoints for admin dashboards.
+- Optimize queries to avoid N+1 database problems.
+
+**Section sources**
+- [orders.js:107-173](file://biryanibox-backend/routes/orders.js#L107-L173)
