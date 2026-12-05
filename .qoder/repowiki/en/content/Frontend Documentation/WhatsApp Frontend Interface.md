@@ -8,9 +8,18 @@
 - [panes-inbox.jsx](file://biryanibox-frontend/src/components/whatsapp/panes-inbox.jsx)
 - [panes-engagement.jsx](file://biryanibox-frontend/src/components/whatsapp/panes-engagement.jsx)
 - [ui.jsx](file://biryanibox-frontend/src/components/whatsapp/ui.jsx)
+- [api.js](file://biryanibox-frontend/src/services/api.js)
+- [whatsappAutomation.js](file://biryanibox-backend/routes/whatsappAutomation.js)
 - [package.json](file://biryanibox-frontend/package.json)
 - [README.md](file://biryanibox-frontend/README.md)
 </cite>
+
+## Update Summary
+**Changes Made**
+- Updated WhatsApp Channel Pane section to reflect server-provided webhookUrl parameter
+- Added new section explaining the webhook URL resolution logic
+- Updated Architecture Overview diagram to show server-provided webhook URL flow
+- Enhanced Troubleshooting Guide with webhook URL configuration details
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -57,12 +66,12 @@ WA --> Channel["WhatsAppPane"]
 **Diagram sources**
 - [main.jsx:1-26](file://biryanibox-frontend/src/main.jsx#L1-L26)
 - [App.jsx:1-112](file://biryanibox-frontend/src/App.jsx#L1-L112)
-- [WhatsAppAutomation.jsx:1-629](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L1-L629)
+- [WhatsAppAutomation.jsx:1-631](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L1-L631)
 
 **Section sources**
 - [main.jsx:1-26](file://biryanibox-frontend/src/main.jsx#L1-L26)
 - [App.jsx:1-112](file://biryanibox-frontend/src/App.jsx#L1-L112)
-- [WhatsAppAutomation.jsx:1-629](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L1-L629)
+- [WhatsAppAutomation.jsx:1-631](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L1-L631)
 
 ## Core Components
 The WhatsApp Automation module is composed of one shell component and several panes. Each pane owns its own data loading, user actions, and error presentation through shared UI primitives.
@@ -80,7 +89,7 @@ Key responsibilities:
 Shared utilities provide consistent loading, action banners, status badges, time formatting, and phone formatting.
 
 **Section sources**
-- [WhatsAppAutomation.jsx:1-629](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L1-L629)
+- [WhatsAppAutomation.jsx:1-631](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L1-L631)
 - [panes-inbox.jsx:1-585](file://biryanibox-frontend/src/components/whatsapp/panes-inbox.jsx#L1-L585)
 - [panes-engagement.jsx:1-515](file://biryanibox-frontend/src/components/whatsapp/panes-engagement.jsx#L1-L515)
 - [ui.jsx:1-217](file://biryanibox-frontend/src/components/whatsapp/ui.jsx#L1-L217)
@@ -102,30 +111,23 @@ participant Backend as "Backend API"
 User->>WA : Open automation tab
 WA->>API : Load overview + templates
 API->>Backend : GET overview, GET templates
-Backend-->>API : JSON payload
-API-->>WA : Data ready
-WA->>WA : Render selected sub-pane
-User->>WA : Click Inbox
-WA->>API : List conversations
-API->>Backend : GET inbox
-Backend-->>API : Conversations
-API-->>WA : Conversation list
-User->>WA : Open thread and send reply
-WA->>API : Reply to conversation
-API->>Backend : POST reply
-Backend-->>API : Delivery result
-API-->>WA : Update UI and show banner
+Backend-->>API : JSON payload with webhook_url
+API-->>WA : Data ready with server webhook URL
+WA->>WA : Render selected sub-pane with configured webhook URL
+User->>WA : Click WhatsApp Channel
+WA->>WA : Use server-provided webhookUrl or fallback to env
+User->>WA : Copy webhook URL for Meta setup
 ```
 
 **Diagram sources**
-- [WhatsAppAutomation.jsx:519-629](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L519-L629)
+- [WhatsAppAutomation.jsx:519-631](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L519-L631)
 - [panes-inbox.jsx:57-269](file://biryanibox-frontend/src/components/whatsapp/panes-inbox.jsx#L57-L269)
 
 ## Detailed Component Analysis
 
 ### Module Shell: WhatsAppAutomation
 The shell component:
-- Maintains the active sub-tab and syncs with the parent dashboard’s URL.
+- Maintains the active sub-tab and syncs with the parent dashboard's URL.
 - Loads overview and template lists once for the whole module.
 - Renders the correct pane based on the current sub-tab.
 - Provides navigation chips with an unread badge on the Inbox chip.
@@ -148,17 +150,17 @@ SwitchPane --> |templates| TemplatesPane["Render TemplatesPane"]
 SwitchPane --> |chatbots| ChatBotsPane["Render ChatBotsPane"]
 SwitchPane --> |assistant| AssistantPane["Render AssistantPane"]
 SwitchPane --> |analytics| AnalyticsPane["Render AnalyticsPane"]
-SwitchPane --> |whatsapp| WhatsAppPane["Render WhatsAppPane"]
+SwitchPane --> |whatsapp| WhatsAppPane["Render WhatsAppPane with webhookUrl"]
 SwitchPane --> |team| TeamPane["Render TeamPane"]
 SwitchPane --> |profile| ProfilePane["Render ProfilePane"]
 SwitchPane --> |other| OverviewPane["Render OverviewPane"]
 ```
 
 **Diagram sources**
-- [WhatsAppAutomation.jsx:519-629](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L519-L629)
+- [WhatsAppAutomation.jsx:519-631](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L519-L631)
 
 **Section sources**
-- [WhatsAppAutomation.jsx:1-629](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L1-L629)
+- [WhatsAppAutomation.jsx:1-631](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L1-L631)
 
 ### Inbox Pane
 The Inbox pane supports:
@@ -278,7 +280,7 @@ The Team pane manages WhatsApp-specific permissions:
 These labels affect only the WhatsApp module and do not change ERP access.
 
 **Section sources**
-- [WhatsAppAutomation.jsx:328-445](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L328-L445)
+- [WhatsAppAutomation.jsx:330-447](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L330-L447)
 
 ### Business Profile Pane
 The Profile pane edits:
@@ -291,7 +293,7 @@ The Profile pane edits:
 Saving updates local storage and optionally pushes changes to Meta when the number is connected.
 
 **Section sources**
-- [WhatsAppAutomation.jsx:447-515](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L447-L515)
+- [WhatsAppAutomation.jsx:449-517](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L449-L517)
 
 ### WhatsApp Channel Pane
 The Channel pane handles connection setup:
@@ -301,10 +303,37 @@ The Channel pane handles connection setup:
 - Disconnect the account
 - Show verification date and quality rating when available
 
-The webhook URL is derived from the environment base URL and points to the backend automation endpoint.
+**Updated** The webhook URL is now resolved with priority given to server-provided URLs over client-side environment variables. The `webhookUrl` function checks for a server-provided URL first, then falls back to constructing the URL from the VITE_API_URL environment variable. This ensures consistency between what Meta sees and what the UI displays.
+
+```mermaid
+flowchart TD
+A["WhatsAppPane receives account + webhookUrl prop"] --> B{"Server webhookUrl provided?"}
+B --> |Yes| C["Use server webhookUrl directly"]
+B --> |No| D["Construct from VITE_API_URL + '/whatsapp-automation/webhook'"]
+C --> E["Display URL in UI"]
+D --> E
+E --> F["User copies URL for Meta setup"]
+```
+
+**Diagram sources**
+- [WhatsAppAutomation.jsx:184-189](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L184-L189)
+- [WhatsAppAutomation.jsx:237-238](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L237-L238)
 
 **Section sources**
-- [WhatsAppAutomation.jsx:182-326](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L182-L326)
+- [WhatsAppAutomation.jsx:184-328](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L184-L328)
+
+### Webhook URL Resolution Logic
+**New** The webhook URL resolution follows a strict priority order to ensure consistency between Meta's configuration and the UI display:
+
+1. **Server-provided URL**: If the backend returns a `webhook_url` field in the overview response, this takes precedence
+2. **Environment fallback**: If no server URL is provided, construct from `VITE_API_URL` environment variable plus `/whatsapp-automation/webhook` path
+3. **Default fallback**: If neither is available, use `http://localhost:5000/api` as the base
+
+This approach solves the common deployment issue where build-time environment variables might differ from runtime values, ensuring Meta always receives the correct public URL.
+
+**Section sources**
+- [WhatsAppAutomation.jsx:184-189](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L184-L189)
+- [whatsappAutomation.js:65-68](file://biryanibox-backend/routes/whatsappAutomation.js#L65-L68)
 
 ### Shared UI Primitives
 The shared UI file provides:
@@ -347,12 +376,13 @@ WA --> Engagement["panes-engagement.jsx"]
 WA --> UI["ui.jsx"]
 WA --> API["services/api.js"]
 API --> Backend["Backend API"]
+Backend --> WebhookURL["webhook_url in overview response"]
 ```
 
 **Diagram sources**
 - [main.jsx:1-26](file://biryanibox-frontend/src/main.jsx#L1-L26)
 - [App.jsx:1-112](file://biryanibox-frontend/src/App.jsx#L1-L112)
-- [WhatsAppAutomation.jsx:1-629](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L1-L629)
+- [WhatsAppAutomation.jsx:1-631](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L1-L631)
 
 **Section sources**
 - [package.json:1-27](file://biryanibox-frontend/package.json#L1-L27)
@@ -364,15 +394,15 @@ API --> Backend["Backend API"]
 - useAction centralizes busy state and banner feedback, reducing redundant UI logic.
 - Inline styles and Tailwind classes avoid large custom CSS bundles.
 - Mobile-first responsive layouts prevent unnecessary reflows on small screens.
-
-[No sources needed since this section provides general guidance]
+- Server-provided webhook URLs eliminate the need for client-side URL construction calculations.
 
 ## Troubleshooting Guide
 Common issues and resolutions:
 - Webhook not receiving messages:
-  - Ensure the callback URL is saved in Meta’s app dashboard and subscribed to the messages field.
+  - Ensure the callback URL is saved in Meta's app dashboard and subscribed to the messages field.
   - Use HTTPS; localhost only works through a tunnel.
-  - Verify the token by pressing “Verify with Meta.”
+  - Verify the token by pressing "Verify with Meta."
+  - Check that the server-provided webhook URL matches your deployment's public domain.
 - Replies saved but not delivered:
   - Check whether the number is connected.
   - Inspect the failed reason shown in the conversation bubble or campaign result.
@@ -384,14 +414,19 @@ Common issues and resolutions:
 - Campaign partially failed:
   - Read the delivered and failed counts.
   - Investigate recipient validity and template approval status.
+- Webhook URL mismatch between Meta and UI:
+  - The server now provides the authoritative webhook URL in the overview response.
+  - If URLs still don't match, check the WHATSAPP_WEBHOOK_PUBLIC_URL environment variable on the server.
+  - The UI will automatically use the server-provided URL when available.
 
 **Section sources**
-- [WhatsAppAutomation.jsx:182-326](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L182-L326)
+- [WhatsAppAutomation.jsx:184-328](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx#L184-L328)
 - [panes-inbox.jsx:21-55](file://biryanibox-frontend/src/components/whatsapp/panes-inbox.jsx#L21-L55)
 - [panes-engagement.jsx:40-68](file://biryanibox-frontend/src/components/whatsapp/panes-engagement.jsx#L40-L68)
 - [panes-inbox.jsx:271-426](file://biryanibox-frontend/src/components/whatsapp/panes-inbox.jsx#L271-L426)
+- [whatsappAutomation.js:65-68](file://biryanibox-backend/routes/whatsappAutomation.js#L65-L68)
 
 ## Conclusion
 The WhatsApp frontend interface is a focused, modular dashboard tab that integrates cleanly with the restaurant ERP. It separates concerns into clear panes, uses shared UI primitives for consistency, and communicates with the backend through a single API surface. Operators can connect a number, manage conversations, automate replies, run campaigns, and measure performance—all within a familiar glass-themed interface.
 
-[No sources needed since this section summarizes without analyzing specific files]
+The recent enhancement to prioritize server-provided webhook URLs ensures that Meta's configuration and the UI display remain synchronized, eliminating deployment-related URL mismatches and providing a more reliable webhook setup experience.

@@ -5,7 +5,15 @@
 - [server.js](file://biryanibox-backend/server.js)
 - [whatsappAutomation.js](file://biryanibox-backend/routes/whatsappAutomation.js)
 - [whatsappService.js](file://biryanibox-backend/services/whatsappService.js)
+- [WhatsAppAutomation.jsx](file://biryanibox-frontend/src/components/whatsapp/WhatsAppAutomation.jsx)
 </cite>
+
+## Update Summary
+**Changes Made**
+- Updated webhook configuration section to reflect enhanced public URL handling
+- Added documentation for improved token validation supporting multiple environment variable names
+- Updated API response documentation to include server-calculated webhook URLs
+- Enhanced troubleshooting guide with new webhook URL configuration details
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -20,7 +28,7 @@
 
 ## Introduction
 This document describes the WhatsApp automation endpoints exposed by the Biryani Box backend. The module provides:
-- A public Meta webhook for inbound messages and delivery receipts.
+- A public Meta webhook for inbound messages and delivery receipts with enhanced configuration support.
 - Admin endpoints for account connection, business profile, assistant settings, templates, campaigns, bots, contacts, inbox, analytics, and team permissions.
 - Outbound messaging through the Meta Graph API.
 - An optional AI assistant that can reply automatically or on demand using OpenAI or OpenRouter, with a deterministic keyword-bot layer and a knowledge-base fallback.
@@ -56,7 +64,7 @@ Service --> DB
 - [whatsappService.js:1-13](file://biryanibox-backend/services/whatsappService.js#L1-L13)
 
 ## Core Components
-- Public webhook handler: verifies Meta’s HMAC signature when configured, records inbound messages, updates conversations, and triggers auto-reply logic.
+- Public webhook handler: verifies Meta's HMAC signature when configured, records inbound messages, updates conversations, and triggers auto-reply logic.
 - Admin REST endpoints: overview, account, profile, settings, AI test, templates, campaigns, bots, contacts, inbox, analytics, and team.
 - Meta Graph client: authenticated requests to verify accounts, send text and templates, and update the business profile.
 - AI assistant: supports OpenAI and OpenRouter providers, conversation history, tone, business hours, and knowledge base fallback.
@@ -107,6 +115,33 @@ Router-->>Meta : "200 {success}"
 
 ## Detailed Component Analysis
 
+### Webhook Configuration and Public URL Handling
+
+**Updated** Enhanced webhook configuration now supports proper public URL handling and improved token validation.
+
+The webhook endpoint has been significantly improved with better configuration management:
+
+- **Public URL Resolution**: The `publicWebhookUrl()` function now prioritizes the `WHATSAPP_WEBHOOK_PUBLIC_URL` environment variable, falling back to constructing URLs from `VITE_API_URL` for development environments.
+- **Token Validation Enhancement**: Supports both `WHATSAPP_VERIFY_TOKEN` and `WHATSAPP_WEBHOOK_VERIFY_TOKEN` environment variables for backward compatibility.
+- **Server-Calculated URLs**: API responses now include `webhook_url` field containing the server-calculated webhook URL, eliminating frontend URL construction issues.
+
+```mermaid
+flowchart TD
+Start(["Webhook Configuration"]) --> CheckEnv{"WHATSAPP_WEBHOOK_PUBLIC_URL set?"}
+CheckEnv --> |Yes| UseConfig["Use configured public URL"]
+CheckEnv --> |No| Fallback["Fallback to VITE_API_URL construction"]
+Fallback --> Trim["Trim trailing slashes"]
+UseConfig --> Trim
+Trim --> Return["Return clean webhook URL"]
+```
+
+**Diagram sources**
+- [whatsappAutomation.js:65-68](file://biryanibox-backend/routes/whatsappAutomation.js#L65-L68)
+
+**Section sources**
+- [whatsappAutomation.js:65-68](file://biryanibox-backend/routes/whatsappAutomation.js#L65-L68)
+- [whatsappAutomation.js:87-90](file://biryanibox-backend/routes/whatsappAutomation.js#L87-L90)
+
 ### Webhook Endpoints
 - GET `/api/whatsapp-automation/webhook`: Meta subscription challenge handshake. Validates mode and verify token, marks the account verified, and returns the challenge.
 - POST `/api/whatsapp-automation/webhook`: Processes deliveries and inbound messages. Verifies HMAC signature when configured, upserts contacts and conversations, records messages, updates unread counters, and triggers auto-reply. Always responds 200 for understood payloads to avoid unnecessary retries.
@@ -143,7 +178,7 @@ SendAi --> Done
 - [whatsappAutomation.js:207-261](file://biryanibox-backend/routes/whatsappAutomation.js#L207-L261)
 
 ### Account and Connection
-- GET `/api/whatsapp-automation/account`: Returns sanitized account view without exposing tokens.
+- GET `/api/whatsapp-automation/account`: Returns sanitized account view without exposing tokens, **now includes `webhook_url` field** with the server-calculated webhook URL.
 - PUT `/api/whatsapp-automation/account`: Updates phone number ID, WABA ID, business name, access token, and verify token. Sets status based on presence of credentials.
 - POST `/api/whatsapp-automation/account/verify`: Calls Meta to verify credentials and updates display phone number, verified name, quality rating, and platform type. Records failures on the account row.
 - POST `/api/whatsapp-automation/account/disconnect`: Clears tokens and resets status.
@@ -163,7 +198,7 @@ Service->>Meta : "GET phone_number_id?fields=..."
 Meta-->>Service : "display_phone_number, verified_name, quality_rating"
 Service-->>Router : "facts"
 Router->>DB : "Set status=connected, timestamps, facts"
-Router-->>Admin : "Sanitized account view"
+Router-->>Admin : "Sanitized account view + webhook_url"
 ```
 
 **Diagram sources**
@@ -206,7 +241,7 @@ Router-->>Admin : "Sanitized account view"
 - POST `/api/whatsapp-automation/campaigns`: Creates a campaign with name, template, audience tag, schedule, and status.
 - PUT `/api/whatsapp-automation/campaigns/:id`: Updates a campaign.
 - DELETE `/api/whatsapp-automation/campaigns/:id`: Deletes a campaign.
-- POST `/api/whatsapp-automation/campaigns/:id/send`: Sends the campaign’s template to its audience now. Validates connection, builds parameters from template variables and contact fields, limits audience to 500, and reports delivered/failed counts.
+- POST `/api/whatsapp-automation/campaigns/:id/send`: Sends the campaign's template to its audience now. Validates connection, builds parameters from template variables and contact fields, limits audience to 500, and reports delivered/failed counts.
 
 ```mermaid
 flowchart TD
@@ -225,7 +260,7 @@ Update --> Result(["Return summary with error if any"])
 ```
 
 **Diagram sources**
-- [whatsappAutomation.js:617-688](file://biryanibox-backend/routes/whatsappAutomation.js#L617-L688)
+- [whatsappAutomation.js:617-688](file://biryanibox-backend/routes/whatsappAutomation.js#L617-688)
 - [whatsappService.js:137-166](file://biryanibox-backend/services/whatsappService.js#L137-L166)
 
 **Section sources**
@@ -295,7 +330,7 @@ Router-->>Admin : "Message + delivered + error"
 - GET `/api/whatsapp-automation/team`: Lists team members with ERP role and active status.
 - GET `/api/whatsapp-automation/team/candidates`: Lists active staff not yet added.
 - POST `/api/whatsapp-automation/team`: Adds a member with role validation and duplicate detection.
-- PUT `/api/whatsapp-automation/team/:id`: Updates a member’s role.
+- PUT `/api/whatsapp-automation/team/:id`: Updates a member's role.
 - DELETE `/api/whatsapp-automation/team/:id`: Removes a member.
 
 **Section sources**
@@ -339,6 +374,8 @@ Router --> Auth["middleware/auth.js"]
 ## Troubleshooting Guide
 Common issues and their indicators:
 - Signature mismatch on webhook: Ensure `META_APP_SECRET` is set and the endpoint receives raw body. The handler rejects mismatches with 403.
+- **Webhook URL configuration**: Set `WHATSAPP_WEBHOOK_PUBLIC_URL` environment variable for production deployments. The server will prioritize this over constructed URLs. For development, ensure `VITE_API_URL` points to the correct backend.
+- **Token validation issues**: The system now supports both `WHATSAPP_VERIFY_TOKEN` and `WHATSAPP_WEBHOOK_VERIFY_TOKEN` environment variables. Use either one for backward compatibility.
 - Not connected: Account requires both `phone_number_id` and `access_token`. Sending campaigns or messages will fail until verified.
 - Template variable mismatch: Variables must match placeholder count; otherwise Meta rejects the send.
 - AI provider unreachable: Requests time out or return non-OK responses; the assistant falls back to knowledge base and reports degradation.
@@ -348,6 +385,7 @@ Operational tips:
 - Use the AI test endpoint to validate provider configuration without sending messages.
 - Check analytics for delivery rates and status breakdowns.
 - Inspect account status and last error after verification attempts.
+- **Verify webhook URL**: The overview and account endpoints now return `webhook_url` field. Use this value directly in Meta's app dashboard instead of constructing URLs manually.
 
 **Section sources**
 - [whatsappAutomation.js:207-261](file://biryanibox-backend/routes/whatsappAutomation.js#L207-L261)
@@ -356,6 +394,6 @@ Operational tips:
 - [whatsappService.js:252-331](file://biryanibox-backend/services/whatsappService.js#L252-L331)
 
 ## Conclusion
-The WhatsApp automation module provides a focused, secure, and resilient integration for inbound messaging, outbound messaging, templates, campaigns, bots, and an optional AI assistant. Admin endpoints cover full lifecycle management while the public webhook handles Meta events reliably. The design emphasizes clear error signaling, graceful degradation, and operational visibility through analytics and account status.
+The WhatsApp automation module provides a focused, secure, and resilient integration for inbound messaging, outbound messaging, templates, campaigns, bots, and an optional AI assistant. Admin endpoints cover full lifecycle management while the public webhook handles Meta events reliably. The design emphasizes clear error signaling, graceful degradation, and operational visibility through analytics and account status. Recent enhancements improve webhook configuration reliability with proper public URL handling, flexible token validation, and server-calculated webhook URLs that eliminate frontend URL construction issues.
 
 [No sources needed since this section summarizes without analyzing specific files]

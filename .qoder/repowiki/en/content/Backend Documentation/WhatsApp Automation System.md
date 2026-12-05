@@ -10,6 +10,14 @@
 - [schema.prisma](file://biryanibox-backend/prisma/schema.prisma)
 </cite>
 
+## Update Summary
+**Changes Made**
+- Updated webhook URL handling section to document the new `publicWebhookUrl()` function and its environment variable support
+- Enhanced verification token documentation to reflect improved environment variable fallback chain
+- Updated /overview and /account endpoints documentation to include webhook_url field responses
+- Added troubleshooting guidance for deployment-specific webhook URL configuration
+- Updated architecture diagrams to show the new public webhook URL generation flow
+
 ## Table of Contents
 1. [Introduction](#introduction)
 2. [Project Structure](#project-structure)
@@ -22,14 +30,14 @@
 9. [Conclusion](#conclusion)
 
 ## Introduction
-This document explains the WhatsApp Automation System embedded in the Biryani Box restaurant platform. It covers how the Express backend connects to Meta’s Cloud API, records inbound and outbound messages, supports keyword bots and an AI assistant, manages templates, campaigns, contacts, team permissions, and exposes a React admin interface for day-to-day operations. The system is designed around a single restaurant workspace: account-level settings are singletons, while contacts, conversations, templates, campaigns, bots, and team members are ordinary CRUD resources.
+This document explains the WhatsApp Automation System embedded in the Biryani Box restaurant platform. It covers how the Express backend connects to Meta's Cloud API, records inbound and outbound messages, supports keyword bots and an AI assistant, manages templates, campaigns, contacts, team permissions, and exposes a React admin interface for day-to-day operations. The system is designed around a single restaurant workspace: account-level settings are singletons, while contacts, conversations, templates, campaigns, bots, and team members are ordinary CRUD resources.
 
 ## Project Structure
 The automation feature spans four main layers:
 
 - Express server entry point registers routes and raw webhook parsers.
 - Route handlers implement REST endpoints and orchestrate Prisma queries.
-- A service layer calls Meta’s Graph API and optional AI providers.
+- A service layer calls Meta's Graph API and optional AI providers.
 - A React component renders the admin module and calls shared API helpers.
 
 ```mermaid
@@ -93,7 +101,7 @@ The system follows a layered request flow:
 2. The React component calls `whatsappAutomationAPI` methods.
 3. The shared client attaches the bearer token and sends JSON to `/api/whatsapp-automation`.
 4. Express middleware validates ownership; route handlers call Prisma and the WhatsApp service.
-5. The service talks to Meta’s Graph API and optionally an AI provider.
+5. The service talks to Meta's Graph API and optionally an AI provider.
 6. Inbound messages arrive at the public webhook, are verified, recorded, and may trigger auto-replies.
 
 ```mermaid
@@ -175,6 +183,8 @@ The route module implements:
 - Deterministic keyword-bot matching before AI replies.
 - Robust error mapping for Prisma not-found and duplicate errors.
 
+**Updated** Enhanced webhook URL handling now includes a dedicated `publicWebhookUrl()` function that reads from the `WHATSAPP_WEBHOOK_PUBLIC_URL` environment variable, providing reliable deployment-specific webhook URLs instead of relying on build-time values.
+
 Webhook processing:
 - Verifies optional HMAC signature using `META_APP_SECRET`.
 - Records inbound messages, upserts contacts and conversations, bumps unread counters, and triggers auto-reply.
@@ -214,6 +224,65 @@ PersistOut --> Done
 - [whatsappAutomation.js:94-139](file://biryanibox-backend/routes/whatsappAutomation.js#L94-L139)
 - [whatsappAutomation.js:141-202](file://biryanibox-backend/routes/whatsappAutomation.js#L141-L202)
 - [whatsappAutomation.js:204-261](file://biryanibox-backend/routes/whatsappAutomation.js#L204-L261)
+
+### Enhanced Webhook URL Management
+**New** The system now includes enhanced webhook URL handling through the `publicWebhookUrl()` function, which provides deployment-specific webhook URLs for better reliability across different environments.
+
+Key improvements:
+- Environment variable support via `WHATSAPP_WEBHOOK_PUBLIC_URL` for explicit webhook URL configuration.
+- Automatic URL sanitization to remove trailing slashes.
+- Fallback to null when no public URL is configured, preventing stale localhost URLs.
+- Integration with both `/overview` and `/account` endpoints to provide consistent webhook URL information.
+
+```mermaid
+flowchart TD
+EnvCheck["Check WHATSAPP_WEBHOOK_PUBLIC_URL"] --> HasValue{"Has configured value?"}
+HasValue --> |Yes| Sanitize["Sanitize URL (remove trailing slashes)"]
+HasValue --> |No| ReturnNull["Return null"]
+Sanitize --> ReturnUrl["Return sanitized URL"]
+ReturnUrl --> Endpoint["Include in /overview and /account responses"]
+ReturnNull --> Endpoint
+```
+
+**Diagram sources**
+- [whatsappAutomation.js:65-68](file://biryanibox-backend/routes/whatsappAutomation.js#L65-L68)
+- [whatsappAutomation.js:306-332](file://biryanibox-backend/routes/whatsappAutomation.js#L306-L332)
+- [whatsappAutomation.js:338-342](file://biryanibox-backend/routes/whatsappAutomation.js#L338-L342)
+
+**Section sources**
+- [whatsappAutomation.js:65-68](file://biryanibox-backend/routes/whatsappAutomation.js#L65-L68)
+- [whatsappAutomation.js:306-332](file://biryanibox-backend/routes/whatsappAutomation.js#L306-L332)
+- [whatsappAutomation.js:338-342](file://biryanibox-backend/routes/whatsappAutomation.js#L338-L342)
+
+### Improved Verification Token Support
+**Updated** The webhook handshake now supports multiple environment variable names for verification tokens, improving compatibility with different deployment configurations.
+
+Enhanced token resolution:
+- Database `verify_token` takes precedence if present in the account row.
+- Falls back to `WHATSAPP_WEBHOOK_VERIFY_TOKEN` environment variable.
+- Further falls back to `WHATSAPP_VERIFY_TOKEN` for legacy compatibility.
+- Empty string default prevents accidental authentication bypass.
+
+```mermaid
+flowchart TD
+TokenCheck["Get verify token"] --> DbCheck{"Account has verify_token?"}
+DbCheck --> |Yes| UseDb["Use database token"]
+DbCheck --> |No| EnvCheck{"WHATSAPP_WEBHOOK_VERIFY_TOKEN set?"}
+EnvCheck --> |Yes| UseEnv1["Use WHATSAPP_WEBHOOK_VERIFY_TOKEN"]
+EnvCheck --> |No| LegacyCheck{"WHATSAPP_VERIFY_TOKEN set?"}
+LegacyCheck --> |Yes| UseEnv2["Use WHATSAPP_VERIFY_TOKEN"]
+LegacyCheck --> |No| UseEmpty["Use empty string"]
+UseDb --> Compare["Compare with Meta token"]
+UseEnv1 --> Compare
+UseEnv2 --> Compare
+UseEmpty --> Compare
+```
+
+**Diagram sources**
+- [whatsappAutomation.js:80-106](file://biryanibox-backend/routes/whatsappAutomation.js#L80-L106)
+
+**Section sources**
+- [whatsappAutomation.js:80-106](file://biryanibox-backend/routes/whatsappAutomation.js#L80-L106)
 
 ### WhatsApp Service: Meta Calls and AI Assistant
 The service layer centralizes:
@@ -307,6 +376,8 @@ The React component organizes ten sub-sections behind one dashboard tab:
 - The connection pane shows the webhook URL, copy-to-clipboard support, and step-by-step instructions.
 - The team pane lists members, candidates, roles, and removal actions.
 - The profile pane saves local values and reports whether Meta accepted the push.
+
+**Updated** The frontend now receives the authoritative webhook URL from the server via the `webhookUrl` prop, ensuring consistency between what's displayed and what Meta should receive.
 
 ```mermaid
 flowchart TD
@@ -540,28 +611,28 @@ APIClient --> Server
 - Campaign sends iterate contacts with partial success reporting rather than failing the whole batch.
 - Overview and analytics aggregate counts and series in parallel where possible.
 - Frontend loads overview and templates once per module session to reduce repeated calls.
-
-[No sources needed since this section provides general guidance]
+- Webhook URL generation is cached per request and avoids unnecessary environment variable lookups.
 
 ## Troubleshooting Guide
 Common issues and remedies:
 
 - **Signature mismatch on webhook**: Ensure `META_APP_SECRET` is set and the callback URL is registered in Meta. The handler verifies the HMAC over the raw body.
-- **Handshake rejected**: Confirm the verify token matches what Meta echoes during subscription. The GET handshake compares it safely.
+- **Handshake rejected**: Confirm the verify token matches what Meta echoes during subscription. The GET handshake compares it safely using the enhanced token resolution chain.
 - **Not connected**: The service requires both `phone_number_id` and `access_token`. Use the connection pane to save credentials and verify with Meta.
 - **Empty message or template required**: Sending text requires non-empty content; sending a template requires a valid template name and language.
 - **AI degraded**: When the provider times out or returns an error, the assistant falls back to stored knowledge or a polite default. Check provider keys and model availability.
 - **Duplicate phone number**: Contacts enforce uniqueness on normalized phone numbers; update instead of creating duplicates.
 - **Campaign audience empty**: The campaign must target contacts either untagged or tagged with the specified tag.
+- **Wrong webhook URL in Meta dashboard**: Set `WHATSAPP_WEBHOOK_PUBLIC_URL` environment variable to the correct public URL. The server now provides this value directly in `/overview` and `/account` responses instead of inferring it from build-time values.
+- **Verification token not working**: Check the token resolution order: database `verify_token` → `WHATSAPP_WEBHOOK_VERIFY_TOKEN` → `WHATSAPP_VERIFY_TOKEN`. Ensure the token is saved in the account settings or environment variables.
 
 **Section sources**
 - [whatsappAutomation.js:57-87](file://biryanibox-backend/routes/whatsappAutomation.js#L57-L87)
+- [whatsappAutomation.js:80-106](file://biryanibox-backend/routes/whatsappAutomation.js#L80-L106)
 - [whatsappAutomation.js:204-261](file://biryanibox-backend/routes/whatsappAutomation.js#L204-L261)
 - [whatsappService.js:84-114](file://biryanibox-backend/services/whatsappService.js#L84-L114)
 - [whatsappService.js:116-166](file://biryanibox-backend/services/whatsappService.js#L116-L166)
 - [whatsappService.js:252-331](file://biryanibox-backend/services/whatsappService.js#L252-L331)
 
 ## Conclusion
-The WhatsApp Automation System integrates Meta Cloud API messaging, deterministic keyword bots, and an optional AI assistant into a single restaurant workspace. The Express backend secures admin endpoints, handles public webhooks reliably, and persists all activity in Postgres. The React admin UI guides operators through connection, messaging, templates, campaigns, and analytics. With timeouts, graceful degradation, and clear error codes, the system balances responsiveness with resilience.
-
-[No sources needed since this section summarizes without analyzing specific files]
+The WhatsApp Automation System integrates Meta Cloud API messaging, deterministic keyword bots, and an optional AI assistant into a single restaurant workspace. The Express backend secures admin endpoints, handles public webhooks reliably, and persists all activity in Postgres. The React admin UI guides operators through connection, messaging, templates, campaigns, and analytics. With timeouts, graceful degradation, clear error codes, and enhanced webhook URL management, the system balances responsiveness with resilience while providing deployment-specific configuration for better reliability across different environments.
