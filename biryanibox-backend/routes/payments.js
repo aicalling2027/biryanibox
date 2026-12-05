@@ -54,6 +54,13 @@ router.post('/create', optionalProtect, async (req, res, next) => {
     if (!(amount > 0)) {
       return res.status(400).json({ success: false, message: 'This order has nothing to pay.' });
     }
+    if (amount < razorpay.MIN_AMOUNT_PAISE) {
+      return res.status(400).json({
+        success: false,
+        code: 'AMOUNT_TOO_SMALL',
+        message: `Razorpay's minimum charge is ₹1.00 and this order is ₹${Number(order.total || 0).toFixed(2)}.`,
+      });
+    }
 
     const existing = await prisma.payment.findUnique({ where: { order_id: order.id } });
 
@@ -67,6 +74,7 @@ router.post('/create', optionalProtect, async (req, res, next) => {
           razorpay_order_id: existing.provider_order_id,
           amount: existing.amount,
           currency: existing.currency,
+          mode: razorpay.mode(),
           order: { id: order.id, number: order.order_number, total: order.total },
         },
       });
@@ -105,6 +113,7 @@ router.post('/create', optionalProtect, async (req, res, next) => {
         razorpay_order_id: payment.provider_order_id,
         amount: payment.amount,
         currency: payment.currency,
+        mode: razorpay.mode(),
         order: { id: order.id, number: order.order_number, total: order.total },
       },
     });
@@ -197,6 +206,23 @@ router.post('/verify', optionalProtect, async (req, res, next) => {
       },
     });
   } catch (err) { next(err); }
+});
+
+// ── GET /api/payments/config ─────────────────────────────────────────────────
+// Public, secret-free view of the payment setup so staff screens and the cart
+// can badge "test mode" instead of discovering it from a charge. Never returns
+// the key itself or any secret.
+router.get('/config', (req, res) => {
+  res.json({
+    success: true,
+    data: {
+      configured: razorpay.isConfigured(),
+      webhook_configured: razorpay.isWebhookConfigured(),
+      mode: razorpay.mode(),
+      currency: 'INR',
+      min_amount_paise: razorpay.MIN_AMOUNT_PAISE,
+    },
+  });
 });
 
 // ── GET /api/payments/order/:orderId ─────────────────────────────────────────

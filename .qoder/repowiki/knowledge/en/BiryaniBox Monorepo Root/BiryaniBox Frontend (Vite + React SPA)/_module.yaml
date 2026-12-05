@@ -6,9 +6,4 @@ scope:
 source_files: []
 depends_on: []
 related_to:
-    - path: biryani_box_backend/auth_users
-    - path: biryani_box_backend/catering_giftcards_loyalty
-    - path: biryani_box_backend/deliveries_pricing
-    - path: biryani_box_backend/kitchen_chefs_shifts
-    - path: biryani_box_backend/menu_recipes_ingredients
-    - path: biryani_box_backend/orders_cart_checkout
+    - path: biryani_box_backend

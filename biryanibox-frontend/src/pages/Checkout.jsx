@@ -111,12 +111,14 @@ const Checkout = () => {
   const payForOrder = async ({ orderId: id, orderNumber: num }) => {
     if (!id) return;
     let chargeAmount = null; // rupees — the server decides the amount
+    let payMode = null;      // 'test' | 'live' — surfaced so a test charge is never a surprise
     setPaying(true);
     setPayment({ status: 'pending', method: paymentMethod, amount: null, message: '' });
     try {
       const { data: session } = await paymentsAPI.create(id);
       chargeAmount = (session.amount || 0) / 100;
-      setPayment({ status: 'pending', method: paymentMethod, amount: chargeAmount, message: '' });
+      payMode = session.mode || null;
+      setPayment({ status: 'pending', method: paymentMethod, amount: chargeAmount, message: '', mode: payMode });
       const gateway = await openRazorpayCheckout({
         session,
         customer: { name: user?.name, email: user?.email, phone: user?.phone },
@@ -128,6 +130,7 @@ const Checkout = () => {
           status: 'pending',
           method: paymentMethod,
           amount: chargeAmount,
+          mode: payMode,
           message: 'Payment was not completed. You can pay now, or settle at the counter.',
         });
         return;
@@ -144,12 +147,14 @@ const Checkout = () => {
         status: 'paid',
         method: verified?.method || paymentMethod,
         amount: Number(verified?.amount ?? session.amount ?? 0) / 100,
+        mode: payMode,
       });
     } catch (err) {
       setPayment({
         status: 'failed',
         method: paymentMethod,
         amount: chargeAmount,
+        mode: payMode,
         message: err?.message || 'Payment could not be completed. Please try again.',
       });
     } finally {
@@ -508,6 +513,9 @@ const Checkout = () => {
                   <div className="w-full max-w-sm rounded-2xl border border-yellow-500/30 bg-yellow-500/10 p-4 text-left space-y-2.5">
                     <p className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-yellow-400">
                       <CreditCard size={14} /> Payment pending{payment.amount ? ` · ₹${Number(payment.amount).toFixed(2)}` : ''}
+                      {payment.mode === 'test' && (
+                        <span className="ml-auto shrink-0 whitespace-nowrap rounded-full border border-yellow-500/30 bg-yellow-500/10 px-2 py-0.5 text-[9px] tracking-widest">Test mode</span>
+                      )}
                     </p>
                     <p className="text-[11px] font-medium text-white/60 leading-relaxed">
                       {payment.message || 'Complete the payment to settle this order, or pay at the counter.'}

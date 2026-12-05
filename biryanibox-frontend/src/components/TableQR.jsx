@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import QRCode from 'qrcode';
-import { Download, Copy, Printer, X, QrCode as QrIcon, Check, Loader, ExternalLink } from 'lucide-react';
+import { Download, Copy, Printer, X, QrCode as QrIcon, Check, Loader, ExternalLink, RefreshCw, ShieldCheck } from 'lucide-react';
+import { tablesAPI } from '../services/api';
 
 // Where a scanned table QR should land.
 // Set VITE_PUBLIC_URL in a deployed environment so QRs generated from a local
@@ -12,9 +13,41 @@ const storefrontOrigin = () => {
   return window.location.origin;
 };
 
-export const tableMenuUrl = (table) => {
+// ── Table tokens ───────────────────────────────────────────────────────────
+// One request feeds every card on the tables screen. A token turns the printed
+// link into /?table=N&qr=<token>; the server refuses a card once it expires.
+let tokenCache = null;
+let tokenRequest = null;
+
+const loadTokens = (force = false) => {
+  if (!force && tokenCache) return Promise.resolve(tokenCache);
+  if (!force && tokenRequest) return tokenRequest;
+  tokenRequest = tablesAPI.qrTokens()
+    .then((res) => {
+      tokenCache = new Map((res?.data || []).map((row) => [String(row.table_id), row]));
+      tokenRequest = null;
+      return tokenCache;
+    })
+    .catch(() => {
+      // A chef or an expired session simply gets the token-less link.
+      tokenCache = new Map();
+      tokenRequest = null;
+      return tokenCache;
+    });
+  return tokenRequest;
+};
+
+const tableKeyOf = (table) => String(table?.id || table?._id || table?.table_number || '');
+
+const expiryLabel = (iso) => {
+  if (!iso) return '';
+  return new Date(iso).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+};
+
+export const tableMenuUrl = (table, token) => {
   const ref = table?.table_number ?? table?.label ?? '';
-  return `${storefrontOrigin()}/?table=${encodeURIComponent(ref)}`;
+  const base = `${storefrontOrigin()}/?table=${encodeURIComponent(ref)}`;
+  return token ? `${base}&qr=${encodeURIComponent(token)}` : base;
 };
 
 export const tableDisplayName = (table) => {
@@ -27,7 +60,18 @@ export const tableDisplayName = (table) => {
 // Crisp white QR preview button shown on each table card in the dashboard.
 export const TableQRThumb = ({ table, onOpen }) => {
   const [src, setSrc] = useState('');
-  const url = table ? tableMenuUrl(table) : '';
+  const [token, setToken] = useState('');
+  const url = table ? tableMenuUrl(table, token) : '';
+
+  useEffect(() => {
+    let cancelled = false;
+    loadTokens().then((map) => {
+      if (cancelled) return;
+      const row = map.get(tableKeyOf(table));
+      setToken(row && !row.expired ? row.qr_token : '');
+    });
+    return () => { cancelled = true; };
+  }, [table]);
 
   useEffect(() => {
     if (!url) return;
@@ -59,9 +103,49 @@ const TableQRModal = ({ table, onClose }) => {
   const [dataUrl, setDataUrl] = useState('');
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
+  const [tokenRow, setTokenRow] = useState(null);
+  const [rotating, setRotating] = useState(false);
 
-  const url = table ? tableMenuUrl(table) : '';
+  const liveToken = tokenRow && !tokenRow.expired ? tokenRow.qr_token : '';
+  const url = table ? tableMenuUrl(table, liveToken) : '';
   const name = tableDisplayName(table);
+
+  // Opening the sheet is the staff intent to print a code, so a table with no
+  // token (or an expired one) gets a fresh token right away.
+  useEffect(() => {
+    if (!table) return undefined;
+    let cancelled = false;
+    (async () => {
+      const map = await loadTokens();
+      let row = map.get(tableKeyOf(table)) || null;
+      if (!row || !row.qr_token || row.expired) {
+        try {
+          const res = await tablesAPI.mintQrToken(tableKeyOf(table));
+          row = res?.data || row;
+          tokenCache = null;
+        } catch (err) {
+          if (!cancelled) setError(err?.message || 'Could not create a table token — the link will still open the menu.');
+        }
+      }
+      if (!cancelled) setTokenRow(row);
+    })();
+    return () => { cancelled = true; };
+  }, [table]);
+
+  const rotate = useCallback(async () => {
+    if (!table || rotating) return;
+    setRotating(true);
+    setError('');
+    try {
+      const res = await tablesAPI.mintQrToken(tableKeyOf(table));
+      tokenCache = null;
+      setTokenRow(res?.data || null);
+    } catch (err) {
+      setError(err?.message || 'Could not generate a new code.');
+    } finally {
+      setRotating(false);
+    }
+  }, [table, rotating]);
 
   useEffect(() => {
     if (!table) return;
@@ -184,6 +268,33 @@ const TableQRModal = ({ table, onClose }) => {
             ) : (
               <Loader size={26} className="animate-spin text-amber-500" />
             )}
+          </div>
+
+          {/* Token status — a printed code stops working at this timestamp */}
+          <div className="rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-3">
+              <span className="flex min-w-0 items-center gap-2 text-[11px] font-bold text-slate-600">
+                <ShieldCheck size={14} className={liveToken ? 'text-emerald-600 shrink-0' : 'text-slate-400 shrink-0'} />
+                <span className="min-w-0 truncate">
+                  {tokenRow === null
+                    ? 'Checking table code…'
+                    : liveToken
+                      ? `Code valid till ${expiryLabel(tokenRow.qr_token_expires_at)}`
+                      : 'No active code — using the plain table link'}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={rotate}
+                disabled={rotating}
+                className="shrink-0 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-[10px] font-black uppercase tracking-wider text-slate-600 hover:border-amber-400 hover:text-amber-700 disabled:opacity-50 transition-all"
+              >
+                {rotating ? <Loader size={12} className="animate-spin" /> : <RefreshCw size={12} />} New code
+              </button>
+            </div>
+            <p className="text-[10px] leading-snug text-slate-400">
+              Any previously printed copy stops working once its code expires.
+            </p>
           </div>
 
           <div className="text-center bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5">

@@ -152,6 +152,8 @@ export default function MenuSection() {
           <div className="bb-menu-search">
             <Search size={15} className="bb-menu-search-icon" aria-hidden="true" />
             <input
+              id="menu-search"
+              name="menu_search"
               type="text"
               placeholder="Search biryani, curries, starters..."
               value={searchQuery}

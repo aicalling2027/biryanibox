@@ -8,4 +8,4 @@ scope:
 source_files: []
 depends_on: []
 related_to:
-    - path: biryani_box_frontend
+    - path: biryani_box_backend/orders_cart_checkout

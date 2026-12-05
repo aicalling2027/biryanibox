@@ -10,6 +10,7 @@ import MenuSection from '../components/landing/MenuSection';
 import QrAccessSection from '../components/landing/QrAccessSection';
 import ContactSection from '../components/landing/ContactSection';
 import LandingFooter from '../components/landing/LandingFooter';
+import { tablesAPI } from '../services/api';
 import '../styles/landing.css';
 
 function useLandingBodyClass() {
@@ -64,9 +65,11 @@ function PreviousOrderPopup({ lastOrder, secondsLeft, onAccept, onDismiss }) {
   );
 }
 
-function TableMenuView({ tableParam }) {
-  const { cart, tableNumber, setTableNumber, total } = useCart();
+function TableMenuView({ tableParam, qrToken }) {
+  const { cart, tableNumber, setTableNumber, setTableToken, total } = useCart();
   const navigate = useNavigate();
+  // 'none' = plain ?table=N card, 'checking' | 'verified' | 'invalid' for a token
+  const [qrState, setQrState] = useState({ status: qrToken ? 'checking' : 'none', message: '', expiresAt: null });
 
   useEffect(() => {
     if (tableParam && tableParam !== tableNumber) {
@@ -75,13 +78,42 @@ function TableMenuView({ tableParam }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tableParam]);
 
+  // A scanned token is checked once on arrival. On failure the token is kept so
+  // the order request is refused by the server with the same message, rather
+  // than silently falling back to an unverified table number.
+  useEffect(() => {
+    let cancelled = false;
+    if (!qrToken) {
+      setTableToken('');
+      setQrState({ status: 'none', message: '', expiresAt: null });
+      return undefined;
+    }
+    setTableToken(qrToken);
+    setQrState({ status: 'checking', message: '', expiresAt: null });
+    tablesAPI.validateQrToken(qrToken)
+      .then((res) => {
+        if (cancelled) return;
+        const table = res?.data || {};
+        if (table.table_number != null) setTableNumber(String(table.table_number));
+        setQrState({ status: 'verified', message: '', expiresAt: table.qr_token_expires_at || null });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setQrState({ status: 'invalid', message: err?.message || 'This table QR code could not be verified.', expiresAt: null });
+      });
+    return () => { cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qrToken]);
+
   useEffect(() => {
     window.scrollTo({ top: 0 });
   }, []);
 
   const itemCount = cart.reduce((sum, item) => sum + (item.quantity || 1), 0);
   const tableLabel = (() => {
-    const v = String(tableParam || '').trim();
+    // A token-only QR still has to name the table, so fall back to the number
+    // the validated token resolved to.
+    const v = String(tableParam || tableNumber || '').trim();
     const n = parseInt(v, 10);
     return !Number.isNaN(n) && String(n) === v ? `Table ${n}` : v || 'Table';
   })();
@@ -101,17 +133,30 @@ function TableMenuView({ tableParam }) {
       <div className="bb-table-banner">
         <div className="bb-table-banner-inner">
           <div className="bb-table-status">
-            <span className="bb-table-dot" />
+            <span className={`bb-table-dot${qrState.status === 'invalid' ? ' is-bad' : ''}`} />
             <span>{tableLabel}</span>
             <span className="bb-table-sub">Dine-in · Scan &amp; Order</span>
           </div>
-          <button
-            type="button"
-            className="bb-bag-pill"
-            onClick={() => navigate('/')}
-          >
-            Full Landing Page
-          </button>
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            {qrState.status === 'checking' && (
+              <span className="bb-table-qr-note is-checking">Checking table code…</span>
+            )}
+            {qrState.status === 'verified' && (
+              <span className="bb-table-qr-note">
+                QR verified{qrState.expiresAt ? ` · valid till ${new Date(qrState.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+              </span>
+            )}
+            {qrState.status === 'invalid' && (
+              <span className="bb-table-qr-note is-bad" role="alert">{qrState.message}</span>
+            )}
+            <button
+              type="button"
+              className="bb-bag-pill"
+              onClick={() => navigate('/')}
+            >
+              Full Landing Page
+            </button>
+          </div>
         </div>
       </div>
 
@@ -147,6 +192,7 @@ export default function Home() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const scannedTable = searchParams.get('table');
+  const scannedQr    = searchParams.get('qr');
 
   const [showPrevOrderPopup, setShowPrevOrderPopup] = useState(false);
   const [prevOrder, setPrevOrder] = useState(null);
@@ -259,8 +305,8 @@ export default function Home() {
     scrollToSection('menu');
   };
 
-  if (scannedTable) {
-    return <TableMenuView tableParam={scannedTable} />;
+  if (scannedTable || scannedQr) {
+    return <TableMenuView tableParam={scannedTable} qrToken={scannedQr} />;
   }
 
   return (

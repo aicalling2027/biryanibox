@@ -128,6 +128,9 @@ export const ordersAPI = {
   createGuest:   (body)              => request('/orders/guest',         { method: 'POST',  body: JSON.stringify(body) }),
   // Public tracker used by guest orders (no token required)
   track:         (id)                => request(`/orders/track/${id}`),
+  // Customer self-service: cancels inside the 2-minute window. The response
+  // carries restore_items so the UI can put the lines back in the cart.
+  cancel:        (id, body = {})     => request(`/orders/${id}/cancel`,  { method: 'POST',  body: JSON.stringify(body) }),
   updateStatus:  (id, status)        => request(`/orders/${id}/status`,  { method: 'PATCH', body: JSON.stringify({ status }) }),
   // Chef prep-time nudge while cooking — body: { delta: -10|10 } or { minutes }
   setEstimate:   (id, body)          => request(`/orders/${id}/estimate`, { method: 'PATCH', body: JSON.stringify(body) }),
@@ -213,6 +216,11 @@ export const tablesAPI = {
   assignWaiter:       (id, waiter_id)         => request(`/tables/${id}/assign-waiter`,   { method: 'PATCH', body: JSON.stringify({ waiter_id }) }),
   assignBulk:          (assignments)            => request('/tables/assign-waiters-bulk',   { method: 'POST',  body: JSON.stringify({ assignments }) }),
   assignWaiterTables: (table_ids, waiter_id)  => request('/tables/assign-waiter-tables',  { method: 'PATCH', body: JSON.stringify({ table_ids, waiter_id }) }),
+  // Table QR tokens — minted by staff, checked publicly by a scanning guest
+  qrTokens:            ()                      => request('/tables/qr-tokens'),
+  validateQrToken:     (token)                 => request(`/tables/qr/${encodeURIComponent(token)}`),
+  mintQrToken:         (id, body = {})         => request(`/tables/${id}/qr-token`,           { method: 'POST',   body: JSON.stringify(body) }),
+  revokeQrToken:       (id)                    => request(`/tables/${id}/qr-token`,           { method: 'DELETE' }),
   delete:              (id)                     => request(`/tables/${id}`,                  { method: 'DELETE' }),
 };
 

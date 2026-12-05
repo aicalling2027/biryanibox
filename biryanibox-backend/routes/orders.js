@@ -35,13 +35,36 @@ const setTableStatus = (table_number, status) =>
     .update({ where: { table_number }, data: { status } })
     .catch(err => { if (err?.code !== 'P2025') throw err; return null; });
 
-// ── Helper: notify users by role ───────────────────────────────────────────
-const notifyRoles = async (roles, { type, title, message }) => {
-  const users = await prisma.user.findMany({
-    where: { role: { in: roles }, is_active: true },
-    select: { id: true },
-  });
-  await notifyMany(users.map(u => ({ user_id: u.id, type, title, message })));
+// ── Customer self-service window ───────────────────────────────────────────
+// A customer may cancel (or change) an order for two minutes after placing it —
+// the kitchen has not started cooking yet, so nothing is wasted. The window is
+// computed from created_at on every read, so no scheduler is needed.
+const CANCEL_WINDOW_SECONDS = 120;
+// 'pending' is the only status createOrder writes; the second entry keeps the
+// window working if a checkout flow ever parks an order for confirmation.
+const CANCELLABLE_STATUSES = ['pending', 'pending_confirmation'];
+
+const cancelMetaFor = (order) => {
+  const createdMs  = new Date(order.created_at).getTime();
+  const deadlineMs = Number.isFinite(createdMs) ? createdMs + CANCEL_WINDOW_SECONDS * 1000 : 0;
+  const secondsLeft = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
+  return {
+    // A prepaid order cannot be self-cancelled — the money would be stranded
+    // without a refund flow, so it has to go through staff.
+    can_cancel: secondsLeft > 0
+      && !['paid', 'refunded'].includes(order.payment_status)
+      && CANCELLABLE_STATUSES.includes(order.status),
+    cancel_deadline:       deadlineMs ? new Date(deadlineMs).toISOString() : null,
+    cancel_seconds_left:   secondsLeft,
+    cancel_window_seconds: CANCEL_WINDOW_SECONDS,
+  };
+};
+
+// `table_number` is a VarChar(10) holding "1", "Table 1" or "Takeaway".
+const tableNumberToInt = (value) => {
+  if (!value || value === 'Takeaway') return null;
+  const n = parseInt(String(value).match(/\d+/)?.[0] ?? '', 10);
+  return Number.isNaN(n) ? null : n;
 };
 
 // ── Helper: get waiter for a table number ────────────────────────────────
@@ -487,6 +510,8 @@ router.get('/track/:id', optionalProtect, async (req, res, next) => {
         served_at:    order.served_at,
         distance_km:  order.distance_km,
         items,
+        // Drives the 2-minute cancel / change countdown on the customer side.
+        ...cancelMetaFor(order),
       },
     });
   } catch (err) { next(err); }
@@ -524,7 +549,7 @@ router.get('/:id', protect, async (req, res, next) => {
       });
       if (delivery) delivery = withId(delivery);
     }
-    res.json({ success: true, data: { ...foldRelations(order, { customer_id: 'customer', ...ORDER_STAFF_RELATIONS }), items, delivery } });
+    res.json({ success: true, data: { ...foldRelations(order, { customer_id: 'customer', ...ORDER_STAFF_RELATIONS }), items, delivery, ...cancelMetaFor(order) } });
   } catch (err) { next(err); }
 });
 
@@ -533,7 +558,7 @@ router.get('/:id', protect, async (req, res, next) => {
 // /guest route used by table-QR ordering.
 const createOrder = async (req, res, next) => {
   try {
-    const { items, table_number, order_type, payment_method, spiceness,
+    const { items, table_number: rawTableNumber, table_token, order_type, payment_method, spiceness,
             delivery_address, delivery_notes, distance_km, knock_bell, pickup_extra_items,
             // Customer-typed request ("no onions", "pack separately") shown to the kitchen
             special_instructions,
@@ -544,6 +569,10 @@ const createOrder = async (req, res, next) => {
             gift_card_discount: rawGiftDiscount,
             coupon_code,
           } = req.body;
+
+    // A QR token is authoritative and may stand in for the ?table=N parameter,
+    // so the table number stays mutable for the guest validation below.
+    let table_number = rawTableNumber;
 
     // Guests (no token) can order from a table QR without signing in.
     // Every other role keeps the existing behaviour.
@@ -583,7 +612,7 @@ const createOrder = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Delivery address is required for home delivery orders.' });
 
     // Guests may only order dine-in from a table QR code.
-    if (isGuest && (isDelivery || isTakeaway || !table_number))
+    if (isGuest && (isDelivery || isTakeaway || (!table_number && !table_token)))
       return res.status(403).json({
         success: false,
         message: 'Please scan the QR code on your table to place an order, or sign in to order online.',
@@ -671,23 +700,67 @@ const createOrder = async (req, res, next) => {
       }
     }
 
-    // A guest's QR must point at a real table.
+    // A guest's QR must point at a real table. A token, when the card carries
+    // one, is authoritative: it fixes the table number and must not be expired.
+    // Cards printed before tokens existed still work through ?table=N alone.
+    // Either way the row carries the waiter, so no second lookup is needed.
+    let tableWaiterId = null;
     if (isGuest) {
-      const tableExists = resolvedTableNum
-        ? await prisma.restaurantTable.findFirst({ where: { table_number: resolvedTableNum }, select: { id: true } })
-        : null;
-      if (!tableExists)
-        return res.status(400).json({ success: false, message: 'Unknown table — please rescan the QR code on your table.' });
+      const token = String(table_token || '').trim();
+      if (token) {
+        const tokenTable = await prisma.restaurantTable.findFirst({
+          where: { qr_token: token, is_active: true },
+          select: { table_number: true, qr_token_expires_at: true, waiter_id: true },
+        });
+        if (!tokenTable) {
+          return res.status(403).json({
+            success: false,
+            code: 'TABLE_TOKEN_INVALID',
+            message: 'This table QR code is not recognised — please ask our staff for a fresh one.',
+          });
+        }
+        if (!tokenTable.qr_token_expires_at || new Date(tokenTable.qr_token_expires_at).getTime() <= Date.now()) {
+          return res.status(403).json({
+            success: false,
+            code: 'TABLE_TOKEN_EXPIRED',
+            message: 'This table QR code has expired — please ask our staff for a fresh one.',
+          });
+        }
+        if (resolvedTableNum && resolvedTableNum !== tokenTable.table_number) {
+          return res.status(403).json({
+            success: false,
+            code: 'TABLE_TOKEN_MISMATCH',
+            message: 'That QR code belongs to another table — please rescan the code on your table.',
+          });
+        }
+        // The token wins over whatever the URL claimed.
+        resolvedTableNum = tokenTable.table_number;
+        table_number = String(tokenTable.table_number);
+        tableWaiterId = tokenTable.waiter_id || null;
+      } else {
+        // Legacy ?table=N link — same single lookup proves the table and its waiter.
+        const tableRow = resolvedTableNum
+          ? await prisma.restaurantTable.findFirst({
+              where: { table_number: resolvedTableNum },
+              select: { id: true, waiter_id: true },
+            })
+          : null;
+        if (!tableRow)
+          return res.status(400).json({ success: false, message: 'Unknown table — please rescan the QR code on your table.' });
+        tableWaiterId = tableRow.waiter_id || null;
+      }
     }
 
     // Auto-assign waiter based on table
     let assignedWaiterId = waiter_id;
     if (!assignedWaiterId && resolvedTableNum) {
-      const tableRec = await prisma.restaurantTable.findFirst({
-        where: { table_number: resolvedTableNum },
-        select: { waiter_id: true },
-      });
-      if (tableRec?.waiter_id) assignedWaiterId = String(tableRec.waiter_id);
+      const waiterFromTable = tableWaiterId !== null
+        ? tableWaiterId
+        : (await prisma.restaurantTable.findFirst({
+            where: { table_number: resolvedTableNum },
+            select: { waiter_id: true },
+          }))?.waiter_id;
+      if (waiterFromTable) assignedWaiterId = String(waiterFromTable);
     }
     // If still no waiter and the staff member placing the order IS a waiter, assign them
     if (!assignedWaiterId && actor?.role === 'waiter') {
@@ -740,30 +813,27 @@ const createOrder = async (req, res, next) => {
       },
     });
 
-    // createMany does not return rows, so re-read them for the response.
-    await prisma.orderItem.createMany({
+    // createManyAndReturn hands the rows back in the same round-trip, so the
+    // customer is not billed an extra ~700 ms for the ids we echo in the response.
+    const createdItems = await prisma.orderItem.createManyAndReturn({
       data: orderItems.map(i => ({ ...i, order_id: order.id })),
     });
-    const createdItems = await prisma.orderItem.findMany({ where: { order_id: order.id } });
 
-    // Deduct ingredients
-    // Was a separate Mongoose $inc per ingredient; Prisma models let these run
-    // against the same tables checkout.js now writes to.
-    for (const item of items) {
-      const recipes = await prisma.menuRecipe.findMany({ where: { menu_item_id: item.menu_item_id } });
-      for (const r of recipes) {
-        await prisma.ingredient.update({
-          where: { id: r.ingredient_id },
-          data: { stock: { decrement: r.qty_per_serving * item.quantity } },
-        });
-      }
-    }
-
-    if (customer_id) {
-      await prisma.user.update({
-        where: { id: customer_id },
-        data: { order_count: { increment: 1 } },
-      });
+    // Deduct ingredients — one recipe lookup for the whole order and the stock
+    // writes in parallel, instead of one round-trip per recipe row.
+    const recipeRows = await prisma.menuRecipe.findMany({
+      where: { menu_item_id: { in: orderItems.map(i => i.menu_item_id) } },
+    });
+    if (recipeRows.length) {
+      const qtyByItem = new Map(orderItems.map(i => [i.menu_item_id, i.quantity || 1]));
+      await Promise.all(recipeRows.map(r =>
+        prisma.ingredient
+          .update({
+            where: { id: r.ingredient_id },
+            data: { stock: { decrement: r.qty_per_serving * (qtyByItem.get(r.menu_item_id) || 1) } },
+          })
+          .catch(() => {}) // a deleted ingredient must not block the order
+      ));
     }
 
     // ── Kitchen first: the chef is notified the moment the order is placed ───
@@ -773,27 +843,41 @@ const createOrder = async (req, res, next) => {
       if (!isNaN(n) && String(n) === raw) return `Table ${n}`;
       return raw;
     })();
-    const chefs = await prisma.user.findMany({ where: { role: 'chef', is_active: true }, select: { id: true } });
-    if (chefs.length) {
-      await notifyMany(chefs.map(u => ({
-        user_id: u.id, type: 'new_order', title: '👨‍🍳 New Order in Kitchen',
-        message: `Order #${order.order_number}${isDineIn && tableLabel ? ` — ${tableLabel}` : ` — ${finalOrderType}`}. ${orderItems.map(i => `${i.name} ×${i.quantity}`).join(', ')}`,
-      })));
-    }
+    const itemsSummary = orderItems.map(i => `${i.name} ×${i.quantity}`).join(', ');
+    const whereLabel = isDineIn && tableLabel ? tableLabel : finalOrderType;
 
-    // ── Owner / manager: informational copy only (no approval step) ──────────
-    const managersAndOwners = await prisma.user.findMany({ where: { role: { in: ['owner', 'manager'] }, is_active: true }, select: { id: true } });
-    if (managersAndOwners.length) {
-      await notifyMany(managersAndOwners.map(u => ({
-        user_id: u.id, type: 'new_order', title: '🛒 New Order Placed',
-        message: `Order #${order.order_number} — ${isDineIn && tableLabel ? tableLabel : finalOrderType}. Total: ₹${order.total}`,
-      })));
-    }
+    // Customer counter, staff notifications and the table flip are independent:
+    // one staff lookup, one insert, the rest in parallel.
+    const bumpCustomer = customer_id
+      ? prisma.user.update({
+          where: { id: customer_id },
+          data: { order_count: { increment: 1 } },
+        })
+      : Promise.resolve();
+
+    const notifyStaff = (async () => {
+      const staff = await prisma.user.findMany({
+        where: { role: { in: ['chef', 'owner', 'manager'] }, is_active: true },
+        select: { id: true, role: true },
+      });
+      if (!staff.length) return;
+      await notifyMany(staff.map(u => (u.role === 'chef'
+        ? {
+            user_id: u.id, type: 'new_order', title: '👨‍🍳 New Order in Kitchen',
+            message: `Order #${order.order_number} — ${whereLabel}. ${itemsSummary}`,
+          }
+        : {
+            user_id: u.id, type: 'new_order', title: '🛒 New Order Placed',
+            message: `Order #${order.order_number} — ${whereLabel}. Total: ₹${order.total}`,
+          })));
+    })();
 
     // Dine-in: the table is taken as soon as the order is placed
-    if (isDineIn && resolvedTableNum) {
-      await setTableStatus(resolvedTableNum, 'occupied');
-    }
+    const occupyTable = (isDineIn && resolvedTableNum)
+      ? setTableStatus(resolvedTableNum, 'occupied')
+      : Promise.resolve();
+
+    await Promise.all([bumpCustomer, notifyStaff, occupyTable]);
 
     // ── For delivery/pickup: notify ONLY waiter4 (no-table waiter) ─────────
     if (finalOrderType === 'delivery' || isTakeaway) {
@@ -821,7 +905,7 @@ const createOrder = async (req, res, next) => {
       }
     }
 
-    res.status(201).json({ success: true, data: { ...withId(order), items: withIds(createdItems) } });
+    res.status(201).json({ success: true, data: { ...withId(order), items: withIds(createdItems), ...cancelMetaFor(order) } });
   } catch (err) { next(err); }
 };
 
@@ -829,6 +913,161 @@ const createOrder = async (req, res, next) => {
 router.post('/', protect, requireCheckIn, createOrder);
 // POST /api/orders/guest — table-QR ordering without an account
 router.post('/guest', optionalProtect, createOrder);
+
+// ── POST /api/orders/:id/cancel — customer cancels inside the 2-minute window ──
+// Guests have no token, so their order id (a random 24-hex string) is the secret
+// — the same trust model as GET /track/:id. Staff may cancel any order here too;
+// the kitchen lifecycle routes keep their own permission rules.
+router.post('/:id/cancel', optionalProtect, async (req, res, next) => {
+  try {
+    const order = await prisma.order.findUnique({
+      where: { id: req.params.id },
+      include: { items: true },
+    });
+    if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+
+    const actor = req.user || null;
+    const isOwnOrder = !!actor && order.customer_id && String(order.customer_id) === String(actor.id);
+    const isStaff    = !!actor && ['owner', 'manager', 'waiter'].includes(actor.role);
+    // A guest order has no customer_id: whoever holds the order id placed it.
+    const isGuestOrder = !order.customer_id && !actor;
+    if (!isOwnOrder && !isStaff && !isGuestOrder) {
+      return res.status(403).json({ success: false, message: 'You can only cancel your own order' });
+    }
+
+    if (order.status === 'cancelled') {
+      return res.json({
+        success: true,
+        message: 'This order is already cancelled',
+        data: { ...withId(order), ...cancelMetaFor(order) },
+      });
+    }
+
+    const meta = cancelMetaFor(order);
+    if (!meta.can_cancel) {
+      const alreadyPaid = ['paid', 'refunded'].includes(order.payment_status);
+      return res.status(409).json({
+        success: false,
+        code: alreadyPaid ? 'CANCEL_PAID_ORDER' : 'CANCEL_WINDOW_CLOSED',
+        message: alreadyPaid
+          ? 'This order is already paid — please talk to our staff to cancel it.'
+          : 'The 2-minute change window has closed — please talk to our staff.',
+        data: meta,
+      });
+    }
+
+    // Guard the write on the status we just read so two taps cannot both win.
+    const { count } = await prisma.order.updateMany({
+      where: { id: order.id, status: { in: CANCELLABLE_STATUSES } },
+      data: { status: 'cancelled' },
+    });
+    if (!count) {
+      return res.status(409).json({
+        success: false,
+        code: 'CANCEL_WINDOW_CLOSED',
+        message: 'The kitchen has already started this order — please talk to our staff.',
+        data: cancelMetaFor({ ...order, status: 'start_cooking' }),
+      });
+    }
+
+    // The cancel is committed. Everything below is bookkeeping, so it runs in
+    // parallel and the customer is not kept waiting behind ~700 ms round-trips
+    // per step (a sequential loop here took the cancel call to ~8 s).
+    const menuIds = [...new Set(order.items.map(i => i.menu_item_id).filter(Boolean))];
+
+    // The kitchen never touched the ingredients — put them back.
+    const restock = (async () => {
+      if (!menuIds.length) return;
+      const recipes = await prisma.menuRecipe.findMany({ where: { menu_item_id: { in: menuIds } } });
+      if (!recipes.length) return;
+      const qtyByItem = new Map(order.items.map(i => [i.menu_item_id, i.quantity || 1]));
+      await Promise.all(recipes.map(r =>
+        prisma.ingredient
+          .update({
+            where: { id: r.ingredient_id },
+            data: { stock: { increment: r.qty_per_serving * (qtyByItem.get(r.menu_item_id) || 1) } },
+          })
+          .catch(() => {}) // a deleted ingredient must not block the cancel
+      ));
+    })();
+
+    // Free the table, but only when nothing else is still open on it.
+    const releaseTable = (async () => {
+      const cancelledTableNum = tableNumberToInt(order.table_number);
+      if (!cancelledTableNum || order.order_type !== 'dine-in') return;
+      const stillOpen = await prisma.order.count({
+        where: {
+          id: { not: order.id },
+          status: { notIn: ['paid', 'cancelled'] },
+          OR: [
+            { table_number: String(cancelledTableNum) },
+            { table_number: `Table ${cancelledTableNum}` },
+          ],
+        },
+      });
+      if (!stillOpen) await setTableStatus(cancelledTableNum, 'available');
+    })();
+
+    const decrementCustomer = order.customer_id
+      ? prisma.user
+          .update({ where: { id: order.customer_id }, data: { order_count: { decrement: 1 } } })
+          .catch(() => {})
+      : Promise.resolve();
+
+    const alertStaff = (async () => {
+      const summary = `Order #${order.order_number} was cancelled by the customer inside the 2-minute window.`;
+      // One lookup for everyone who needs to hear about it, one insert for them all.
+      const staff = await prisma.user.findMany({
+        where: { role: { in: ['chef', 'owner', 'manager'] }, is_active: true },
+        select: { id: true },
+      });
+      await notifyMany(staff.map(u => ({
+        user_id: u.id, type: 'order_cancelled', title: '❌ Order Cancelled', message: summary,
+      })));
+    })();
+
+    // allSettled never rejects, and attaching it now means a failure can never
+    // surface as an unhandled rejection if the response wins the race.
+    const cleanup = Promise.allSettled([restock, releaseTable, decrementCustomer, alertStaff]);
+
+    // Enough data for the customer to rebuild the cart and edit the order.
+    const menuRows = menuIds.length
+      ? await prisma.menuItem.findMany({
+          where: { id: { in: menuIds } },
+          select: { id: true, name: true, price: true, image_url: true, category: true, is_available: true },
+        })
+      : [];
+    const menuById = new Map(menuRows.map(m => [m.id, m]));
+    const restore_items = order.items.map(i => {
+      const m = i.menu_item_id ? menuById.get(i.menu_item_id) : null;
+      return {
+        menu_item_id: i.menu_item_id,
+        name:         m?.name || i.name || 'Item',
+        price:        m?.price ?? i.unit_price,
+        image_url:    m?.image_url || '',
+        category:     m?.category || '',
+        quantity:     i.quantity,
+        available:    !!m && m.is_available !== false,
+      };
+    });
+
+    res.json({
+      success: true,
+      message: 'Order cancelled — your items were not cooked, nothing was charged.',
+      data: {
+        ...withId(order),
+        status: 'cancelled',
+        items: withIds(order.items),
+        restore_items,
+        ...cancelMetaFor({ ...order, status: 'cancelled' }),
+      },
+    });
+
+    cleanup.then(results => results
+      .filter(r => r.status === 'rejected')
+      .forEach(r => console.error('[orders] cancel cleanup failed:', r.reason?.message)));
+  } catch (err) { next(err); }
+});
 
 // ── PATCH /api/orders/:id/confirm — Accept or Reject a dine-in order ──────
 router.patch('/:id/confirm', protect, requireCheckIn, authorize('owner', 'manager', 'waiter'), async (req, res, next) => {

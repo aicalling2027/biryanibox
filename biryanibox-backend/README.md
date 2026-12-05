@@ -45,6 +45,68 @@ Server runs on http://localhost:5000
 
 ---
 
+## Payments — switching from test to live
+
+The mode is derived from the key itself, so there is no separate flag to flip.
+`GET /api/payments/config` reports it without exposing any secret:
+
+```json
+{ "configured": true, "webhook_configured": false, "mode": "test", "currency": "INR", "min_amount_paise": 100 }
+```
+
+To go live:
+
+1. Razorpay Dashboard → **Account & Settings → API Keys → Generate Live Key**, then replace
+   `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` in `.env` with the `rzp_live_…` pair. The form
+   also asks for **Server IP addresses** — see the IP allowlist note below before filling it.
+2. Razorpay Dashboard → **Webhooks** → add `<public backend URL>/api/payments/webhook`
+   with the events `payment.captured`, `order.paid`, `payment.failed`, `refund.processed`,
+   and put the signing secret in `RAZORPAY_WEBHOOK_SECRET`. Without it the webhook answers
+   `503` and a charge captured after the browser dies is not reconciled automatically.
+3. Restart the API. Startup logs `[Payments] Razorpay mode: live`; if `NODE_ENV=production`
+   still holds a `rzp_test_` key it warns loudly instead of failing silently.
+4. Set `NODE_ENV=production` and serve the frontend over HTTPS. The browser never holds a
+   key of its own — `POST /api/payments/create` returns the key that matches the server.
+
+Razorpay refuses anything below ₹1.00, so `POST /api/payments/create` rejects smaller
+orders with `400 AMOUNT_TOO_SMALL` instead of passing the provider's opaque error through.
+The cart shows a **Test mode** badge whenever the session came back as `mode: "test"`.
+
+### IP allowlist on the live key
+
+The `Server IP addresses` field on the live-key form restricts which machines may call the
+Razorpay **REST API with the secret** — that is this Express server's outbound (NAT) IPv4, and
+nothing else. The customer's browser in `Checkout.jsx` only ever receives `key_id`, and the
+webhook is inbound (Razorpay → us), so neither is affected by this list.
+
+- Leave the field **empty** while the API runs on a laptop or any host with a dynamic IP; the
+  restriction only applies once the list has entries.
+- Once the API is on a server with a fixed public IP (droplet, Elastic IP, static-egress
+  add-on, NAT gateway), add that egress IP. Multiple servers or regions → one entry each, up
+  to 15. A local egress IP is not necessarily the host's public IP, so read it from the server
+  itself: `curl -4 https://api.ipify.org`.
+- Serverless frontends (Vercel) and serverless backends share an egress pool that changes per
+  invocation; an allowlist cannot be satisfied there without a static-egress product.
+- A blocked IP surfaces as a 401 from the provider. `services/razorpayService.js` rewrites that
+  as `PAYMENT_PROVIDER_UNAUTHORIZED` with a message naming both the key and the allowlist, and
+  the order stays unpaid — no money moves. Fix the list in the dashboard (or regenerate the
+  key) rather than changing code.
+
+### ₹1 prices for a live smoke test
+
+`scripts/menu-prices.js` snapshots the menu, sets every item to ₹1.00, and can restore it:
+
+```bash
+node scripts/menu-prices.js test      # snapshot (first run only) + set every item to ₹1.00
+node scripts/menu-prices.js restore   # put the snapshot back, item by item
+node scripts/menu-prices.js show      # current price spread
+```
+
+The snapshot is written to `.price-backup.json` (gitignored) and is never overwritten, so
+running `test` twice cannot destroy the real prices. Restore before going to real customers.
+
+---
+
 ## Login Credentials (after seed)
 
 | Role     | Email                        | Password     |

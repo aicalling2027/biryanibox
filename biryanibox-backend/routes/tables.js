@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto  = require('crypto');
 const router  = express.Router();
 const prisma = require('../config/prisma');
 const { withIds, foldRelations } = require('../utils/serialize');
@@ -11,6 +12,31 @@ const WAITER_FIELDS = { select: { id: true, name: true, email: true, phone: true
 
 // Prisma throws P2025 where findByIdAndUpdate answered null.
 const isNotFound = (err) => err && err.code === 'P2025';
+
+// ── Table QR tokens ────────────────────────────────────────────────────────
+// A printed card points at /?table=N&qr=<token>. Staff mint the token from the
+// dashboard; a scanned token that is unknown or past its expiry cannot place a
+// guest order. Tables without a minted token keep working through the legacy
+// ?table=N link, so cards already on the tables do not stop working overnight.
+const QR_TOKEN_TTL_HOURS     = 12;
+const QR_TOKEN_MAX_TTL_HOURS = 24 * 30;
+
+const mintQrToken  = () => crypto.randomBytes(18).toString('base64url');
+const qrExpiryFor  = (hours) => new Date(Date.now() + hours * 3600 * 1000);
+const isQrExpired  = (table) =>
+  !table?.qr_token_expires_at || new Date(table.qr_token_expires_at).getTime() <= Date.now();
+
+// Tokens are staff-only — never ship them inside a normal table payload.
+const withoutQrToken = ({ qr_token, qr_token_expires_at, ...rest }) => rest;
+
+const withQrMeta = (table) => ({
+  table_id:            table.id,
+  table_number:        table.table_number,
+  label:               table.label,
+  qr_token:            table.qr_token || null,
+  qr_token_expires_at: table.qr_token_expires_at || null,
+  expired:             table.qr_token ? isQrExpired(table) : null,
+});
 
 // ── Seed 9 tables on startup ───────────────────────────────────────────────
 // Zone map:
@@ -55,9 +81,98 @@ router.get('/', async (req, res, next) => {
       include: { waiter: WAITER_FIELDS },
       orderBy: { table_number: 'asc' },
     });
-    const data = foldRelations(tables, WAITER_RELATION);
+    const data = foldRelations(tables, WAITER_RELATION).map(withoutQrToken);
     res.json({ success: true, count: data.length, data });
   } catch (err) { next(err); }
+});
+
+// ── GET /api/tables/qr-tokens — staff view of every table token ────────────
+router.get('/qr-tokens', protect, authorize('owner', 'manager', 'waiter'), async (req, res, next) => {
+  try {
+    const tables = await prisma.restaurantTable.findMany({
+      where: { is_active: true },
+      select: { id: true, table_number: true, label: true, qr_token: true, qr_token_expires_at: true },
+      orderBy: { table_number: 'asc' },
+    });
+    res.json({ success: true, count: tables.length, data: tables.map(withQrMeta) });
+  } catch (err) { next(err); }
+});
+
+// ── GET /api/tables/qr/:token — public check of a scanned QR token ─────────
+router.get('/qr/:token', async (req, res, next) => {
+  try {
+    const token = String(req.params.token || '').trim();
+    if (!token) return res.status(400).json({ success: false, message: 'A table token is required' });
+
+    const table = await prisma.restaurantTable.findFirst({
+      where: { qr_token: token, is_active: true },
+      select: {
+        table_number: true, label: true, capacity: true, type: true, status: true,
+        qr_token_expires_at: true,
+      },
+    });
+    if (!table) {
+      return res.status(404).json({
+        success: false,
+        code: 'TABLE_TOKEN_INVALID',
+        message: 'This table QR code is not recognised — please ask our staff for a fresh one.',
+      });
+    }
+    if (isQrExpired(table)) {
+      return res.status(410).json({
+        success: false,
+        code: 'TABLE_TOKEN_EXPIRED',
+        message: 'This table QR code has expired — please ask our staff for a fresh one.',
+        data: { table_number: table.table_number, qr_token_expires_at: table.qr_token_expires_at },
+      });
+    }
+    res.json({
+      success: true,
+      data: {
+        table_number: table.table_number,
+        label:        table.label,
+        capacity:     table.capacity,
+        type:         table.type,
+        status:       table.status,
+        qr_token_expires_at: table.qr_token_expires_at,
+        expires_in_seconds: Math.max(0, Math.round((new Date(table.qr_token_expires_at).getTime() - Date.now()) / 1000)),
+      },
+    });
+  } catch (err) { next(err); }
+});
+
+// ── POST /api/tables/:id/qr-token — mint (or rotate) a table token ─────────
+router.post('/:id/qr-token', protect, authorize('owner', 'manager'), async (req, res, next) => {
+  try {
+    const requested = Number(req.body?.ttl_hours);
+    const hours = Number.isFinite(requested) && requested > 0
+      ? Math.min(QR_TOKEN_MAX_TTL_HOURS, Math.round(requested))
+      : QR_TOKEN_TTL_HOURS;
+
+    const table = await prisma.restaurantTable.update({
+      where: { id: req.params.id },
+      data: { qr_token: mintQrToken(), qr_token_expires_at: qrExpiryFor(hours) },
+      select: { id: true, table_number: true, label: true, qr_token: true, qr_token_expires_at: true },
+    });
+    res.json({ success: true, data: { ...withQrMeta(table), ttl_hours: hours } });
+  } catch (err) {
+    if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Table not found' });
+    next(err);
+  }
+});
+
+// ── DELETE /api/tables/:id/qr-token — revoke a table token ─────────────────
+router.delete('/:id/qr-token', protect, authorize('owner', 'manager'), async (req, res, next) => {
+  try {
+    await prisma.restaurantTable.update({
+      where: { id: req.params.id },
+      data: { qr_token: null, qr_token_expires_at: null },
+    });
+    res.json({ success: true, message: 'Table QR token revoked' });
+  } catch (err) {
+    if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Table not found' });
+    next(err);
+  }
 });
 
 // ── GET /api/tables/available ──────────────────────────────────────────────
@@ -68,7 +183,7 @@ router.get('/available', async (req, res, next) => {
       include: { waiter: { select: { id: true, name: true } } },
       orderBy: { table_number: 'asc' },
     });
-    const data = foldRelations(tables, WAITER_RELATION);
+    const data = foldRelations(tables, WAITER_RELATION).map(withoutQrToken);
     res.json({ success: true, count: data.length, data });
   } catch (err) { next(err); }
 });
@@ -80,7 +195,7 @@ router.get('/my-tables', protect, authorize('waiter'), async (req, res, next) =>
       where: { waiter_id: req.user.id, is_active: true },
       orderBy: { table_number: 'asc' },
     });
-    res.json({ success: true, data: withIds(tables) });
+    res.json({ success: true, data: withIds(tables).map(withoutQrToken) });
   } catch (err) { next(err); }
 });
 
@@ -91,7 +206,7 @@ router.get('/waiter-zone/:waiterId', protect, async (req, res, next) => {
       where: { waiter_id: req.params.waiterId, is_active: true },
       orderBy: { table_number: 'asc' },
     });
-    const data = withIds(tables);
+    const data = withIds(tables).map(withoutQrToken);
     const isDeliveryWaiter = data.length === 0;
     res.json({
       success: true,
@@ -148,7 +263,7 @@ router.post('/', protect, authorize('owner', 'manager'), async (req, res, next) 
       where: { id: table.id },
       include: { waiter: { select: { id: true, name: true, email: true } } },
     });
-    res.status(201).json({ success: true, data: foldRelations(populated, WAITER_RELATION) });
+    res.status(201).json({ success: true, data: withoutQrToken(foldRelations(populated, WAITER_RELATION)) });
   } catch (err) { next(err); }
 });
 
@@ -169,7 +284,7 @@ router.patch('/:id/status', protect, async (req, res, next) => {
       where: { id: req.params.id },
       data: { status: req.body.status },
     });
-    res.json({ success: true, data: withIds(updated) });
+    res.json({ success: true, data: withoutQrToken(withIds(updated)) });
   } catch (err) {
     if (isNotFound(err)) return res.status(404).json({ success: false, message: 'Table not found' });
     next(err);

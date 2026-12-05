@@ -254,12 +254,14 @@ const Auth = () => {
             </div>
 
             <div>
-              <label className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1.5 block">
+              <label htmlFor="auth-email" className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1.5 block">
                 Email
               </label>
               <div className="relative">
                 <Mail size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" />
                 <input
+                  id="auth-email"
+                  name="email"
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -271,12 +273,14 @@ const Auth = () => {
             </div>
 
             <div>
-              <label className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1.5 block">
+              <label htmlFor="auth-password" className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1.5 block">
                 Password
               </label>
               <div className="relative">
                 <Lock size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" />
                 <input
+                  id="auth-password"
+                  name="password"
                   type={showPass ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -287,6 +291,8 @@ const Auth = () => {
                 <button
                   type="button"
                   onClick={() => setShowPass((p) => !p)}
+                  aria-label={showPass ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPass}
                   className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700"
                 >
                   {showPass ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -326,6 +332,7 @@ const Auth = () => {
                 <button
                   type="button"
                   onClick={() => setShowFP(false)}
+                  aria-label="Close reset password"
                   className="text-gray-400 hover:text-gray-700 text-xs"
                 >
                   ✕
@@ -335,10 +342,13 @@ const Auth = () => {
               {fpStep === 'email' ? (
                 <div className="space-y-3">
                   <input
+                    id="fp-email"
+                    name="email"
                     type="email"
                     value={fpEmail}
                     onChange={(e) => setFpEmail(e.target.value)}
                     placeholder="Enter your registered email"
+                    aria-label="Registered email"
                     className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 text-sm text-gray-900 focus:outline-none focus:border-amber-500"
                   />
                   <button
@@ -354,26 +364,35 @@ const Auth = () => {
               ) : (
                 <form onSubmit={handleResetFpPass} className="space-y-3">
                   <input
+                    id="fp-otp"
+                    name="otp"
                     type="text"
                     inputMode="numeric"
                     maxLength={6}
                     value={fpOtp}
                     onChange={(e) => setFpOtp(e.target.value.replace(/\D/g, ''))}
                     placeholder="6-digit OTP"
+                    aria-label="6-digit OTP"
                     className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 text-sm text-center tracking-widest font-bold text-gray-900 focus:outline-none focus:border-amber-500"
                   />
                   <input
+                    id="fp-new"
+                    name="new_password"
                     type="password"
                     value={fpNew}
                     onChange={(e) => setFpNew(e.target.value)}
                     placeholder="New password (min 6 chars)"
+                    aria-label="New password"
                     className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 text-sm text-gray-900 focus:outline-none focus:border-amber-500"
                   />
                   <input
+                    id="fp-confirm"
+                    name="confirm_password"
                     type="password"
                     value={fpConfirm}
                     onChange={(e) => setFpConfirm(e.target.value)}
                     placeholder="Confirm new password"
+                    aria-label="Confirm new password"
                     className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 text-sm text-gray-900 focus:outline-none focus:border-amber-500"
                   />
                   <button

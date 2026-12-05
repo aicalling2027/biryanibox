@@ -12,6 +12,21 @@ const hookSecret = () => String(process.env.RAZORPAY_WEBHOOK_SECRET || '').trim(
 const isConfigured = () => Boolean(keyId() && keySecret());
 const isWebhookConfigured = () => Boolean(hookSecret());
 
+// Razorpay stamps the environment into the key itself (rzp_test_… / rzp_live_…),
+// so the mode is read from the key we are actually holding instead of a second
+// setting that could drift out of sync and make a live key look like a test one.
+const mode = () => {
+  const id = keyId();
+  if (!id) return 'unconfigured';
+  if (id.startsWith('rzp_live_')) return 'live';
+  if (id.startsWith('rzp_test_')) return 'test';
+  return 'unknown';
+};
+
+// Razorpay rejects anything below ₹1, and the error it returns for that is an
+// opaque provider message — so the floor is checked here where it can be named.
+const MIN_AMOUNT_PAISE = 100;
+
 /** Constant-time comparison that tolerates different lengths. */
 const safeEqualHex = (expected, received) => {
   const a = Buffer.from(String(expected), 'utf8');
@@ -56,12 +71,19 @@ const call = async (path, { method = 'GET', body } = {}) => {
   try { data = await res.json(); } catch { data = {}; }
 
   if (!res.ok) {
+    // A live key can also be refused because this server's outbound IP is not on
+    // the key's IP allowlist, and Razorpay's own description names neither the
+    // key nor the IP — so both possibilities are spelled out here.
+    const isAuth = res.status === 401 || res.status === 403;
+    const base = data?.error?.description
+      || (isAuth ? 'Razorpay refused the request' : `Razorpay returned ${res.status}`);
     const err = new Error(
-      data?.error?.description
-      || (res.status === 401 ? 'Razorpay rejected the API keys' : `Razorpay returned ${res.status}`),
+      isAuth
+        ? `${base.replace(/\.\s*$/, '')} — check that the API key is active and that this server's outbound (NAT) IP is on the key's allowlist, if one is set.`
+        : base,
     );
     err.statusCode = res.status >= 500 ? 502 : 400;
-    err.code = 'PAYMENT_PROVIDER_ERROR';
+    err.code = isAuth ? 'PAYMENT_PROVIDER_UNAUTHORIZED' : 'PAYMENT_PROVIDER_ERROR';
     err.provider = data?.error || null;
     throw err;
   }
@@ -106,6 +128,8 @@ module.exports = {
   isConfigured,
   isWebhookConfigured,
   keyId,
+  mode,
+  MIN_AMOUNT_PAISE,
   createOrder,
   fetchPayment,
   verifyCheckoutSignature,

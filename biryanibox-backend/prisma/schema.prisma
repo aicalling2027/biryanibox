@@ -621,6 +621,12 @@ model RestaurantTable {
   waiter_id String?
   is_active Boolean @default(true)
 
+  // Printed QR codes carry a token instead of a bare table number so a photo of
+  // an old card stops ordering at that table once the token expires. A table
+  // without a minted token still accepts the legacy ?table=N link.
+  qr_token            String?   @unique @db.VarChar(64)
+  qr_token_expires_at DateTime?
+
   // No timestamps in the old Mongoose RestaurantTable schema — do not add any.
   waiter User? @relation(fields: [waiter_id], references: [id], onDelete: SetNull)
 

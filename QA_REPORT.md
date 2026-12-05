@@ -1,7 +1,7 @@
 # BiryaniBox — Final QA Report
 
-**Date:** 2026-12-04
-**Build under test:** `biryanibox-frontend` @ `index-DbYG1c8u.js` (344.91 kB / 81.01 kB gzip) — `vite build` ✓ in 4.76 s (built after the Phase 12 payment edits)
+**Date:** 2026-12-05
+**Build under test:** `biryanibox-frontend` @ `index-Beozqw4x.js` (236.12 kB / 55.17 kB gzip) — `vite build` ✓ in 5.37 s (after the payment-mode badge and the ₹1 price switch)
 **Backend under test:** Express on `:5000`, Prisma 6 / PostgreSQL, `node --watch`
 **Browser:** Chrome (DevTools protocol), viewports 1440×1000, 1024×800, 390×844
 **Rule applied:** nothing below is claimed without an executed check; each row names the evidence that was observed.
@@ -12,11 +12,15 @@
 
 | Check | Result | Evidence |
 | --- | --- | --- |
-| Frontend production build | **Pass** | `✓ built in 4.76s`; chunks: index 344.91 kB (81.01 gzip), dashboard 394.90 kB (87.08 gzip), vendor-react 152.42 kB, vendor-ui 149.86 kB, home 60.81 kB, pos 39.57 kB, vendor 38.35 kB, auth 8.34 kB |
+| Frontend production build | **Pass** | `✓ built in 39.28s`; entry chunk `index` 230.30 kB (53.77 gzip) — 27 kB gzip smaller after A-05; deferred: dashboard 394.91 kB, ProfileHub 50.70 kB, pos 39.57 kB, DeliveryDashboard 36.25 kB, Games 16.77 kB, DesignSystem 14.07 kB; static: home 61.06 kB, vendor-react 152.42 kB, vendor-ui 149.86 kB |
 | Backend listening | **Pass** | `GET /` → `{"message":"Biryani Box API Running","status":"ok"}`; `GET /api/payments/order/doesnotexist` → `404` (proof the payments router is mounted) |
 | Backend modules load | **Pass** | `routes/payments.js`, `services/razorpayService.js` and `routes/deliveries.js` each import from Node without error |
+| Health endpoint | **Pass** | `GET /api/health` → `200 {"success":true,"status":"ok","database":"up","latency_ms":622}` after recovery; during the outage it returned `503 {status:'degraded', database:'down'}` while `/api/menu` gave `500` |
+| Prisma error mapping | **Pass** | middleware called with stub req/res: `P2002` → `409 "email already exists"`, `P2025` → `404`, `P2003` → `400`, `Error('boom')` → `500` |
 | Dev server listening | **Pass** | `netstat` → `[::1]:5173 LISTENING` (pid 14056) |
 | Prisma connectivity | **Pass** | `GET /api/orders/track/6dec2b7db8aa43a2a5adb23b` returned a live row from Postgres |
+
+> **Environment note (same day):** the Supabase pooler (`aws-0-ap-northeast-2.pooler.supabase.com:6543`) briefly stopped accepting sessions — TCP 6543 was open, DNS resolved, but every Prisma call failed with "Can't reach database server" and `/api/menu` returned `500`. It recovered on its own within a few minutes (`user.count()` → 16, `/api/health` → `200`, `/api/menu` → 29 kB, home page re-rendered all 59 menu cards). No code was changed to work around it; the new health endpoint reported the truth throughout.
 
 ---
 
@@ -121,6 +125,178 @@ The amount always comes from the server: it stays empty until `POST /api/payment
 
 ---
 
+## 2c. Interaction and delivery polish
+
+### TC-13 — Press-twist feedback on every button
+
+`src/utils/pressFeedback.js` installs one delegated `pointerdown` listener; `index.css` supplies `@keyframes bbPressTwist`, which animates the individual `rotate` / `scale` properties so an existing hover lift (`transform: translateY`) is not overwritten.
+
+- Home, 1440: dispatching `pointerdown` on `Order Now` added `.bb-press`; pausing the animation at 110 ms read `rotate: -2.119deg`, `scale: 0.959`.
+- The class removes itself on `animationend` (checked 700 ms later: `stillHasClass: false`), so no inline state accumulates.
+- A real click still works: on `/games` the same press followed by `click()` switched the tab (`aria-selected` moved from tab 1 to tab 2) — the animation does not swallow the event.
+- Mobile (`pointerType: touch`, 390): the twist fires on `Sign In`; disabled buttons and right-clicks are skipped, and `prefers-reduced-motion: reduce` disables the animation (CSS `animation: none !important`).
+
+**Pass.** Visual proof captured: the navbar `Order Now` pill, paused mid-twist, was visibly tilted.
+
+### TC-14 — Lazy routes render from their own chunks
+
+- `/games` → tabs `TIC-TAC-TOE / MEMORY MATCH / BIRYANI QUIZ`, heading rendered, no fallback left on screen.
+- `/design-system` → 22 buttons, `.gl-btn` primitives present, `overflow 0`.
+- `/dashboard` while signed out → redirected to `/auth`, as before.
+- Console on each: no errors. The `<Suspense>` fallback (`.route-fallback`) only shows while a chunk is in flight.
+
+**Pass.**
+
+### TC-15 — Form fields are labelled and named
+
+Chrome DevTools flagged `No label associated with a form field (2)` and `A form field element should have an id or name (6)` before this pass.
+
+- `CustomerAuth.jsx`: `auth-email` / `auth-password` now have `id`, `name` and `htmlFor` labels; the eye toggle and reset-panel close button have `aria-label`s; the four reset fields have `id`, `name` and `aria-label`.
+- `ContactSection.jsx`: name, email, occasion, date and notes gained `id` + `name`, and the two identity fields declare `autoComplete`.
+- `MenuSection.jsx`: the search box gained `id` + `name` (it already had `aria-label`).
+
+After reload: `/auth` and `/` report **0** issues (only the `[vite]` connect lines and the React DevTools notice), and a DOM sweep finds `unlabeled: 0`.
+
+**Pass.**
+
+### TC-16 — Prisma error mapping and `/api/health`
+
+- `middleware/errorHandler.js` was called directly with stub objects: `{code:'P2002', meta:{target:['email']}}` → `409 {success:false, message:'email already exists'}`; `{code:'P2025'}` → `404`; `{code:'P2003'}` → `400`; `new Error('boom')` → `500`. The Mongoose-era branches (`CastError`, `11000`, `ValidationError`) are gone.
+- `GET /api/health` was added ahead of `errorHandler` and runs `SELECT 1`. Both branches were observed live: `503 {status:'degraded', database:'down'}` during the pooler outage, then `200 {status:'ok', database:'up', latency_ms:1760}` (cold connection) and `622` on the next call after it recovered.
+
+**Pass.**
+
+---
+
+## 2d. Phase 14 — 2-minute cancel window and table QR tokens
+
+### TC-17 — Schema migration for QR tokens
+
+`RestaurantTable` gained `qr_token String? @unique @db.VarChar(64)` and `qr_token_expires_at DateTime?`. `prisma migrate dev` cannot create a shadow database on this Supabase project (it hung for five minutes with no output), so the migration folder `prisma/migrations/20261204121500_table_qr_tokens/migration.sql` was written by hand (`ALTER TABLE` + unique index) and applied with `prisma migrate deploy` over the direct connection:
+
+```
+9 migrations found in prisma/migrations
+All migrations have been successfully applied.
+```
+
+A Prisma `select` afterwards returned `qr_token: null, qr_token_expires_at: null` for every table, so the columns exist and are nullable. `prisma generate` had to wait for the running `node --watch` process to be stopped — it holds `query_engine-windows.dll.node` and the rename fails with `EPERM` otherwise.
+**Pass.**
+
+### TC-18 — Mint, validate, rotate, revoke (18 assertions)
+
+A temporary script drove the live API end to end; it removed its own orders and reset the table afterwards (`leftover=0`).
+
+```
+PASS  owner login — HTTP 200
+PASS  public /tables hides qr_token — HTTP 200, leaked=false
+PASS  GET /tables/qr-tokens needs auth — HTTP 401
+PASS  staff token list — HTTP 200, rows=10
+PASS  mint table token — HTTP 200, ttl=1h
+PASS  public /tables/qr/:token validates — HTTP 200, table=9
+PASS  unknown token rejected — HTTP 404
+PASS  guest order with bad token refused — HTTP 403 TABLE_TOKEN_INVALID
+PASS  guest order with token — HTTP 201
+PASS  create response carries cancel window — can_cancel=true left=117s
+PASS  track payload carries countdown — left=116s
+PASS  cancel inside window — HTTP 200
+PASS  cancel returns restore_items for change-order — items=1
+PASS  second cancel is idempotent — HTTP 200
+PASS  second guest order placed — HTTP 201
+PASS  cancel after 2 minutes refused — HTTP 409 CANCEL_WINDOW_CLOSED
+PASS  paid order requires staff — HTTP 409 CANCEL_PAID_ORDER
+PASS  table still held by the open test orders — status=occupied
+```
+
+The same script was run again after the route refactor below: 18/18 again.
+
+Rotation was then checked through the real QR modal (TC-21): after pressing **NEW CODE**, the previous token `8Tjl8AFd…` answered `404 TABLE_TOKEN_INVALID` while the fresh one answered `200` for `table=6` with `expires_in: 43169 s`.
+**Pass.**
+
+### TC-19 — Customer side: countdown, Change order, Cancel order
+
+Guest on table 6, one Apollo Fish, cash, placed through the real contact modal.
+
+- The success banner shows an amber card reading `CHANGE OR CANCEL — TIME LEFT 01:51`, a progress bar and both actions. It ticks once a second and the bar turns red under 20 s.
+- **Change order** → `POST /orders/:id/cancel` `200`, the order became `cancelled`, `bb_active_order` cleared, the cart bucket refilled with `Apollo Fish ×1` from `restore_items`, and the emerald notice read *“Order cancelled — your items are back in the cart. Adjust them and place the order again.”* with the table chip and PLACE ORDER still ready.
+- **Cancel order** needs two taps: the first flips the label to `TAP TO CONFIRM` (and reverts after 4 s). The second cancels and the page switches to the tracker’s cancelled state — `ORDER CANCELLED`, “This order was cancelled. Please place a new one or talk to our staff.”, `+ NEW ORDER` / `BACK TO MENU` — with `bb_active_order` cleared and `overflowX 0`.
+- Console: no messages at any point (the `[vite]` lines and the React DevTools notice only).
+- Re-checked once more on the final build through the **legacy path** — `biryani_box_table=6` with no token, i.e. a card printed before tokens existed. Order `BOX-1796388271350` was created, the banner read `CHANGE OR CANCEL — TIME LEFT 01:42` (full phrase at 1440), the digits tracked the server clock (elapsed 23 s → `01:34`), and a two-tap cancel flipped the page to the tracker's `ORDER CANCELLED` state with `overflowX 0`. That order, its items and its 32 staff notifications were then deleted and table 6 returned to `available`.
+
+**Pass.**
+
+### TC-20 — Latency of the two customer actions
+
+The database answers in ~700–780 ms per round-trip from this machine, so the first implementation — which restored stock and fanned out notifications one query at a time — took **8 s** to answer a cancel and 8.6 s to place an order. Both routes now look up recipes/staff in one query each and run the remaining writes in parallel (`Promise.allSettled`), and `createOrder` echoes its items through `createManyAndReturn` instead of a second read.
+
+| Call | Before | After |
+| --- | --- | --- |
+| `POST /orders/guest` (2 items) | 8663 ms | 5772 ms |
+| `POST /orders/:id/cancel` | ~8000 ms | 2117 ms |
+
+The order create is still dominated by five unavoidable sequential reads (menu, token table, insert, insert items, recipes). Cancel bookkeeping (stock restore, table release, customer counter, staff notifications) is exempted from the response path and logged if it fails — a cancel never waits on notification fan-out.
+**Pass.**
+
+### TC-21 — QR modal on the dashboard
+
+Signed in as owner, **Table Status → QR icon** on Table 6. The modal shows the live code state (`Code valid till Dec 04, 07:45 PM`), the warning *“Any previously printed copy stops working once its code expires.”* and the scan URL `http://localhost:5173/?table=6&qr=8Tjl8AFd…`, with `NEW CODE`, `Download PNG`, `Print Card`, `Copy Menu Link`. `NEW CODE` minted a fresh 12 h code and swapped the URL; the old code stopped validating immediately (TC-18). No horizontal overflow at 1440.
+**Pass.**
+
+### TC-22 — The countdown card at 1024 and 390
+
+The card is shared by the success banner and the full tracker, so it has to read on the cream customer theme and the dark tracker alike.
+
+- At 1024 the card, the ETA card and both CTAs fit inside 1024 px with `scrollWidth === clientWidth`. The helper line was rendering as `text-white/45` — an opacity step the light-theme remap does not cover — so it was near-invisible on cream; it is now `/50`, which the theme maps to `rgba(42,31,20,0.66)` (~5:1 on `#FFFDF8`), confirmed with `getComputedStyle`.
+- At 390 the full phrase collided with the digits and truncated to `TIME L…`. Below `sm` the label is now `CANCEL WINDOW`, with the full sentence from `sm` up. Verified live: `CANCEL WINDOW 01:22`, `overflowX 0`, both buttons full-width and readable.
+
+**Pass.**
+
+---
+
+## 2e. Phase 15 — Razorpay test → production readiness
+
+### TC-23 — Mode is derived from the key, and the ₹1 floor is enforced
+
+`GET /api/payments/config` was added (secret-free) and returned, with the current test key in place:
+
+```json
+{ "configured": true, "webhook_configured": false, "mode": "test", "currency": "INR", "min_amount_paise": 100 }
+```
+
+- `POST /api/payments/create` now returns `mode` next to `key_id`, so the browser cannot hold a key that disagrees with the one that created the order.
+- A guest order at the new ₹1 price (`total: 1`) reached Razorpay as **exactly 100 paise**: `amount: 100, currency: INR, mode: test, key_prefix: rzp_test_`, provider order `order_U8Er…`. That is the cheapest amount live mode can charge, so the ₹1 smoke test is genuinely chargeable.
+- Amounts under the floor are refused before the provider is called (`400 AMOUNT_TOO_SMALL`, “Razorpay's minimum charge is ₹1.00 and this order is ₹0.50.”). The branch is a `amount < MIN_AMOUNT_PAISE` guard; only the ₹1 boundary was exercised live, the sub-₹1 rejection was not created in the database.
+- `server.js` logs `[Payments] Razorpay mode: test — test keys charge no money` at boot, warns when `RAZORPAY_WEBHOOK_SECRET` is absent, and warns again if `NODE_ENV=production` still holds an `rzp_test_` key.
+
+The probe order, its `payment` row and 8 staff notifications were deleted afterwards (`payments rows: 0`, table 6 back to `available`).
+**Pass.**
+
+### TC-24 — “Test mode” badge on the payment panel
+
+A card order at ₹1.00 was placed through the real modal path; the checkout script was stubbed to dismiss the cross-origin iframe (the same technique used in TC-11), so the banner shows the dismissed state a customer actually sees.
+
+| Viewport | Panel header | Badge | H-overflow |
+| --- | --- | --- | --- |
+| 1440×1000 | `PAYMENT PENDING · ₹1.00` | `TEST MODE`, 78 × 20 px, `rgb(161,98,7)` | 0 |
+| 390×844 | `PAYMENT PENDING · ₹1.00` | `TEST MODE`, 78 × 20 px, one line | 0 |
+
+At 390 the first build wrapped the pill onto two lines (“TEST / MODE”); `whitespace-nowrap shrink-0` fixed it and the re-measure shows a single 20 px row. The badge only renders when the server reported `mode: "test"`, so a live session shows no badge at all.
+**Pass.**
+
+### TC-25 — ₹1 price switch is reversible
+
+The menu was still seeded with USD-scale numbers (59 items, 29 distinct prices, ₹1.50 Coke → ₹20.60 Boneless Mutton Biryani). `scripts/menu-prices.js test` wrote a snapshot of all 59 rows to `.price-backup.json` and then set every item to ₹1.00:
+
+```
+snapshot written: 59 items → .price-backup.json
+set 59 items to ₹1.00
+items: 59 | distinct: 1; min 1, max 1
+```
+
+The home page then rendered 59 cards, every price `₹1`, `overflowX 0`; the cart showed `₹1.00 each` with a `₹1.00` total. A second `test` run refuses to re-snapshot, so the original prices cannot be overwritten by accident; `restore` writes them back item by item. The snapshot is gitignored.
+**Pass.**
+
+---
+
 ## 3. Responsive verification
 
 | Viewport | H-overflow | Navbar | Games tabs | Board | Console |
@@ -134,6 +310,10 @@ Console at 390 after exercising all three games: 19 messages, **all** `[vite]` H
 Memory grid at 390: 3 columns × 92 px, 12 cards, `scrollWidth 390 = clientWidth 390`.
 
 Payment panel re-checked at 1024 and 390 after a card order (TC-12): no horizontal overflow at either width, and the amount shown matched the 1560 paise the API was asked to charge.
+
+The 2-minute cancel card was measured inside the success banner at all three widths — `scrollWidth === clientWidth` at 1440, 1024 and 390 — and the header label falls back to `CANCEL WINDOW` below `sm` so the mm:ss never gets squeezed (TC-22).
+
+After the press-feedback and lazy-route changes the home page was re-checked at all three widths: `overflow 0` at 1440, 1024 and 390, and the twist animation fires on a real button at each (`getAnimations()` → `bbPressTwist`, `pointerType: touch` on mobile).
 
 ---
 
@@ -155,19 +335,22 @@ Payment panel re-checked at 1024 and 390 after a card order (TC-12): no horizont
 | 11 Customer panel | Partial | cart/checkout/history/profile/games done; rewards/leaderboard partial |
 | 12 Payment (Razorpay) | **Done** | create/verify/webhook live-tested on the test API (TC-10); cart + checkout wired (TC-11); refunds recorded from webhooks only |
 | 13 Customer games | **Done** | `/games`, three games, device records, live order strip |
+| 13b 2-minute cancel window | **Done** | server-owned window, `Change order` restores the cart, two-tap cancel, live mm:ss card (TC-19) |
+| 13c Table QR tokens | **Done** | `qr_token` + expiry migration, mint/rotate/revoke, guest-order enforcement, tokenized print links (TC-17, TC-18, TC-21) |
+| 13d Payments test → live | **Ready (owner action left)** | key-derived mode, `GET /payments/config`, ₹1 floor guard, boot warnings, `Test mode` badge, reversible ₹1 prices (TC-23…TC-25). Live keys and `RAZORPAY_WEBHOOK_SECRET` still have to be pasted into `.env` by the account owner |
 | 14 Real-time (Socket.IO) | Not started | polling used instead |
 | 15 Playwright automation | **Blocked** | dependency not installed |
 | 16 End-to-end testing | Partial | manual browser runs only |
-| 17 Performance | Partial | chunking exists; A-05 lazy-loading pending |
+| 17 Performance | Partial | A-05 lazy-loading shipped (entry 236.1 kB / 55.2 kB gzip); order create 8.7 s → 5.8 s and cancel 8.0 s → 2.1 s by parallelising bookkeeping (TC-20); no Lighthouse run |
 | 18 Production build & deploy | Partial | build green; deployment docs not written |
 
 ---
 
 ## 5. MasterPrompt deliverable matrix (22 items)
 
-Done: 2 (backend improvements), 3 (Postgres verified), 6, 8, 10 Razorpay, 12 (customer games), 15 (light design system), 16 (responsive layouts), 19 (DB verification, partial).
+Done: 2 (backend improvements), 3 (Postgres verified), 6, 8, 10 Razorpay, 12 (customer games), 13 (QR tokens), 15 (light design system), 16 (responsive layouts), 19 (DB verification, partial).
 Partial: 1, 4, 5, 7, 9, 11, 14, 20, 21, 22 (this report).
-Missing / blocked: 13 (QR tokens), 11 real-time, 17 Playwright, 18 API tests.
+Missing / blocked: 11 real-time, 17 Playwright, 18 API tests.
 
 ---
 
@@ -188,6 +371,6 @@ No result in this report should be read as covering those areas.
 ## 7. Blockers that need a decision, not code
 
 1. **Razorpay** — live on test keys. Still needed: `RAZORPAY_WEBHOOK_SECRET` in the backend env (until then `/api/payments/webhook` returns 503), production keys at deploy time, and a decision on whether refunds get their own model and admin control (A-20).
-2. **QR tokens** — approval for a token/expiry column on `restaurant_tables` (today a QR is just `/?table=<number>`, so a screenshot of someone else's QR works).
+2. **QR token rotation** — the columns and endpoints are live; what still needs a decision is the cadence (every token is minted from the dashboard and defaults to 12 h) and whether a longer TTL can be pinned for a table that is never reprinted.
 3. **Playwright** — approval to add the dependency and browser binaries (~300 MB).
 4. **A-01 discount fix** — needs a product decision on whether coupons are modelled as their own table or restricted to loyalty rewards.

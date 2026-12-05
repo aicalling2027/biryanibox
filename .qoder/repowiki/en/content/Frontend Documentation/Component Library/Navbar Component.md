@@ -7,7 +7,16 @@
 - [AuthContext.jsx](file://biryanibox-frontend/src/context/AuthContext.jsx)
 - [CartContext.jsx](file://biryanibox-frontend/src/context/CartContext.jsx)
 - [App.jsx](file://biryanibox-frontend/src/App.jsx)
+- [Games.jsx](file://biryanibox-frontend/src/pages/Games.jsx)
 </cite>
+
+## Update Summary
+**Changes Made**
+- Updated navigation links to include new Games feature
+- Enhanced routing integration with improved table session handling
+- Added documentation for the new Games page integration
+- Updated scroll-based styling and smooth scrolling behavior
+- Enhanced mobile menu functionality with new navigation options
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -22,11 +31,11 @@
 10. [Appendices](#appendices)
 
 ## Introduction
-This document explains the Navbar component used in the Biryanibox frontend. It covers navigation behavior, responsive mobile menu, authentication integration, cart badge display, profile dropdown, order mode switching between dine-in and delivery, scroll-based styling changes, smooth scrolling, event handling, logout flow, and React Router integration. It also provides guidance on customizing links, handling different user roles, and extending the component with additional features.
+This document explains the Navbar component used in the Biryanibox frontend. It covers navigation behavior, responsive mobile menu, authentication integration, cart badge display, profile dropdown, order mode switching between dine-in and delivery, scroll-based styling changes, smooth scrolling, event handling, logout flow, and React Router integration. The component now includes enhanced routing integration with support for the new Games feature and improved table session handling. It also provides guidance on customizing links, handling different user roles, and extending the component with additional features.
 
 ## Project Structure
 The Navbar is a self-contained React component that integrates with:
-- React Router for navigation
+- React Router for navigation with enhanced routing capabilities
 - Auth context for user state and logout
 - Cart context for cart items and table session awareness
 - Local storage for persistent order mode and delivery type
@@ -41,41 +50,45 @@ C --> E["AuthContext.jsx"]
 D --> F["CartContext.jsx"]
 A --> G["localStorage<br/>bb_order_mode / bb_delivery_type"]
 A --> H["Framer Motion<br/>AnimatePresence + motion.div"]
+A --> I["Games Page<br/>(/games route)"]
 ```
 
 **Diagram sources**
-- [Navbar.jsx:1-272](file://biryanibox-frontend/src/components/Navbar.jsx#L1-L272)
+- [Navbar.jsx:1-273](file://biryanibox-frontend/src/components/Navbar.jsx#L1-L273)
 - [useContextHooks.js:1-8](file://biryanibox-frontend/src/context/useContextHooks.js#L1-L8)
 - [AuthContext.jsx:1-150](file://biryanibox-frontend/src/context/AuthContext.jsx#L1-L150)
 - [CartContext.jsx:1-156](file://biryanibox-frontend/src/context/CartContext.jsx#L1-L156)
+- [Games.jsx:1-685](file://biryanibox-frontend/src/pages/Games.jsx#L1-L685)
 
 **Section sources**
-- [Navbar.jsx:1-272](file://biryanibox-frontend/src/components/Navbar.jsx#L1-L272)
+- [Navbar.jsx:1-273](file://biryanibox-frontend/src/components/Navbar.jsx#L1-L273)
 - [useContextHooks.js:1-8](file://biryanibox-frontend/src/context/useContextHooks.js#L1-L8)
 - [AuthContext.jsx:1-150](file://biryanibox-frontend/src/context/AuthContext.jsx#L1-L150)
 - [CartContext.jsx:1-156](file://biryanibox-frontend/src/context/CartContext.jsx#L1-L156)
 
 ## Core Components
-- Navigation links: Home, Menu, Reservations, Gift Cards, Catering
+- Navigation links: Home, Menu, Reservations, Gift Cards, Catering, **Games** (new)
 - Order mode toggle: Dine-In vs Delivery (persisted to localStorage)
 - Cart badge: shows item count from CartContext
 - Profile dropdown: Profile Hub, Dashboard (role-dependent), Sign Out
 - Mobile hamburger menu: collapsible navigation with same actions
 - Scroll-aware header: adds blur/shadow when scrolled
 - Smooth scrolling: handles special cases for Home and Menu anchors
+- **Enhanced table session handling**: preserves table query parameters during navigation
 
 Key responsibilities:
 - Manage local UI state (scrolled, mobile menu open, profile dropdown open, order mode)
 - Handle navigation clicks with route and scroll logic
 - Integrate with auth and cart contexts
 - Persist order mode and delivery type across sessions
+- **Support for new Games feature routing**
 
 **Section sources**
 - [Navbar.jsx:27-118](file://biryanibox-frontend/src/components/Navbar.jsx#L27-L118)
 - [Navbar.jsx:119-265](file://biryanibox-frontend/src/components/Navbar.jsx#L119-L265)
 
 ## Architecture Overview
-The Navbar composes routing, user state, and cart state to provide a unified top navigation experience.
+The Navbar composes routing, user state, and cart state to provide a unified top navigation experience with enhanced routing capabilities.
 
 ```mermaid
 sequenceDiagram
@@ -85,6 +98,9 @@ participant R as "React Router"
 participant AC as "AuthContext.jsx"
 participant CC as "CartContext.jsx"
 participant LS as "localStorage"
+U->>N : Clicks "Games"
+N->>R : navigate('/games')
+Note over N : Preserves table query param if present
 U->>N : Clicks "Menu"
 N->>R : navigate('/') or section anchor
 N->>N : scrollIntoView({behavior : 'smooth'})
@@ -109,11 +125,12 @@ N->>R : navigate('/')
 ## Detailed Component Analysis
 
 ### Navigation Links and Routing
-- The component defines a static list of navigation links and renders them for both desktop and mobile views.
+- The component defines a static list of navigation links including the new **Games** link and renders them for both desktop and mobile views.
 - Special handling exists for:
   - Home: navigates to root and scrolls to top; preserves table query param when inside a QR table session.
   - Menu: clears category parameters by navigating to home, then dispatches a reset event and scrolls to the menu section.
   - Other hash links: scrolls into view after ensuring the correct page is active.
+  - **Games**: navigates to the new games page with enhanced routing support.
 - All other links use programmatic navigation via React Router.
 
 ```mermaid
@@ -122,11 +139,14 @@ Start(["handleNavClick(href)"]) --> CheckHome{"href === '/'?"}
 CheckHome --> |Yes| GoHome["navigate(homeHref)<br/>scrollTo(0, smooth)"]
 CheckHome --> |No| CheckMenu{"href === '/#menu'?"}
 CheckMenu --> |Yes| ResetMenu["navigate(homeHref)<br/>dispatch('bb_menu_reset')<br/>scrollIntoView('#menu')"]
-CheckMenu --> |No| CheckHash{"href startsWith('/#')?"}
+CheckMenu --> |No| CheckGames{"href === '/games'?"}
+CheckGames --> |Yes| NavigateGames["navigate('/games')<br/>preserve table params"]
+CheckGames --> |No| CheckHash{"href startsWith('/#')?"}
 CheckHash --> |Yes| ScrollSection["scrollIntoView(sectionId)"]
 CheckHash --> |No| Navigate["navigate(href)"]
 GoHome --> CloseMobile["close mobile menu"]
 ResetMenu --> CloseMobile
+NavigateGames --> CloseMobile
 ScrollSection --> CloseMobile
 Navigate --> CloseMobile
 ```
@@ -141,7 +161,7 @@ Navigate --> CloseMobile
 - Desktop navigation is shown at medium screens and above; mobile uses a hamburger icon to toggle an overlay menu.
 - The mobile menu includes:
   - Order mode toggle (Dine-In/Delivery)
-  - Navigation links
+  - Navigation links including the new **Games** option
   - Profile Hub and Sign Out for authenticated users, or Sign In for guests
 - Animations are provided by Framer Motion for opening/closing the mobile menu and the profile dropdown.
 
@@ -286,6 +306,7 @@ Broadcast --> Sync["Other components listen and update"]
   - Home: scrolls to top
   - Menu: resets category params and scrolls to the menu section
   - Other hash sections: scrolls into view after ensuring the correct page
+  - **Enhanced timing**: improved setTimeout delays for better UX
 
 ```mermaid
 flowchart TD
@@ -303,6 +324,25 @@ RouteLogic --> SmoothScroll["behavior: 'smooth'"]
 - [Navbar.jsx:42-46](file://biryanibox-frontend/src/components/Navbar.jsx#L42-L46)
 - [Navbar.jsx:71-111](file://biryanibox-frontend/src/components/Navbar.jsx#L71-L111)
 
+### Enhanced Table Session Handling
+- **New feature**: The navbar now intelligently handles table sessions by preserving table query parameters during navigation.
+- When inside a QR table session, navigation maintains the `?table=N` parameter to keep customers on their table-specific experience.
+- The `homeHref` variable dynamically constructs the appropriate home URL based on the current table session.
+
+```mermaid
+flowchart TD
+TableSession{"tableNumber exists?"} --> |Yes| ConstructHome["Construct homeHref with ?table=N"]
+TableSession --> |No| SimpleHome["Use simple '/' home href"]
+ConstructHome --> PreserveParams["Preserve table params during navigation"]
+SimpleHome --> DirectNav["Direct navigation without params"]
+```
+
+**Diagram sources**
+- [Navbar.jsx:36-40](file://biryanibox-frontend/src/components/Navbar.jsx#L36-L40)
+
+**Section sources**
+- [Navbar.jsx:36-40](file://biryanibox-frontend/src/components/Navbar.jsx#L36-L40)
+
 ### Props Usage and State Management Patterns
 - The Navbar does not accept props; it reads configuration from internal state and contexts.
 - State patterns include:
@@ -310,6 +350,7 @@ RouteLogic --> SmoothScroll["behavior: 'smooth'"]
   - Context-driven user and cart data
   - LocalStorage persistence for order mode and delivery type
   - Custom window events for cross-component synchronization
+  - **Enhanced table session state management**
 
 **Section sources**
 - [Navbar.jsx:27-35](file://biryanibox-frontend/src/components/Navbar.jsx#L27-L35)
@@ -318,6 +359,7 @@ RouteLogic --> SmoothScroll["behavior: 'smooth'"]
 ### Event Handling for Navigation Clicks and Logout
 - Navigation clicks handle special cases for Home and Menu, including parameter clearing and section scrolling.
 - Logout clears user state and redirects to the home page.
+- **Enhanced routing**: improved navigation logic for all routes including the new Games page.
 
 **Section sources**
 - [Navbar.jsx:71-117](file://biryanibox-frontend/src/components/Navbar.jsx#L71-L117)
@@ -325,6 +367,7 @@ RouteLogic --> SmoothScroll["behavior: 'smooth'"]
 ### Integration with React Router
 - Uses `useNavigate` for all programmatic navigation.
 - Routes are defined in App.jsx, including public routes and protected staff/rider routes.
+- **Enhanced routing**: better integration with new pages like Games and improved route handling.
 
 **Section sources**
 - [Navbar.jsx:9](file://biryanibox-frontend/src/components/Navbar.jsx#L9)
@@ -332,7 +375,7 @@ RouteLogic --> SmoothScroll["behavior: 'smooth'"]
 
 ## Dependency Analysis
 The Navbar depends on:
-- React Router for navigation
+- React Router for navigation with enhanced routing capabilities
 - Auth context for user state and logout
 - Cart context for cart items and table session awareness
 - LocalStorage for order mode and delivery type
@@ -347,12 +390,14 @@ Navbar --> LS["localStorage"]
 Navbar --> Motion["framer-motion"]
 AuthCtx --> API["services/api.js"]
 CartCtx --> API
+Navbar --> GamesPage["Games.jsx"]
 ```
 
 **Diagram sources**
 - [Navbar.jsx:1-10](file://biryanibox-frontend/src/components/Navbar.jsx#L1-L10)
 - [AuthContext.jsx:1-4](file://biryanibox-frontend/src/context/AuthContext.jsx#L1-L4)
 - [CartContext.jsx:1-4](file://biryanibox-frontend/src/context/CartContext.jsx#L1-L4)
+- [Games.jsx:1-10](file://biryanibox-frontend/src/pages/Games.jsx#L1-L10)
 
 **Section sources**
 - [Navbar.jsx:1-10](file://biryanibox-frontend/src/components/Navbar.jsx#L1-L10)
@@ -364,14 +409,15 @@ CartCtx --> API
 - Debounce or throttle scroll handlers if additional heavy computations are added.
 - Keep animation durations short to maintain responsiveness.
 - Avoid unnecessary re-renders by memoizing derived values if the component grows.
-
-[No sources needed since this section provides general guidance]
+- **Optimized table session handling**: efficient preservation of query parameters without performance impact.
 
 ## Troubleshooting Guide
 - If the cart badge does not update, ensure the cart context is providing the current cart array and that the Navbar is subscribed via `useCart`.
 - If order mode does not persist, verify localStorage keys `bb_order_mode` and `bb_delivery_type` are being set and that the custom events are dispatched.
 - If logout does not redirect, confirm the logout function clears tokens and the Navbar calls `navigate('/')` afterward.
 - If smooth scrolling fails for Menu, ensure the target element with id `menu` exists and that the reset event is dispatched before scrolling.
+- **If Games navigation doesn't work**, verify the `/games` route is properly configured in App.jsx and that the Games page imports the Navbar correctly.
+- **If table session navigation breaks**, check that the `tableNumber` is properly set in the cart context and that the `homeHref` construction logic is working.
 
 **Section sources**
 - [Navbar.jsx:42-46](file://biryanibox-frontend/src/components/Navbar.jsx#L42-L46)
@@ -379,9 +425,7 @@ CartCtx --> API
 - [AuthContext.jsx:122-129](file://biryanibox-frontend/src/context/AuthContext.jsx#L122-L129)
 
 ## Conclusion
-The Navbar provides a robust, responsive navigation experience with integrated authentication, cart badge, profile dropdown, and order mode switching. It leverages React Router for navigation, contexts for shared state, and localStorage for persistence. Its design supports customization through adding new links, role-based visibility, and extended interactions while maintaining smooth scrolling and performance.
-
-[No sources needed since this section summarizes without analyzing specific files]
+The Navbar provides a robust, responsive navigation experience with integrated authentication, cart badge, profile dropdown, and order mode switching. With the recent enhancements, it now includes better routing integration, support for the new Games feature, and improved table session handling. It leverages React Router for navigation, contexts for shared state, and localStorage for persistence. Its design supports customization through adding new links, role-based visibility, and extended interactions while maintaining smooth scrolling and performance.
 
 ## Appendices
 
@@ -389,11 +433,18 @@ The Navbar provides a robust, responsive navigation experience with integrated a
 - Add a new navigation link:
   - Extend the `navLinks` array with a new entry containing `name` and `href`.
   - Ensure any special routing or scroll behavior is handled in `handleNavClick`.
+  - **Example**: Adding a new feature page would follow the same pattern as the Games link.
 - Handle different user roles:
   - Use `user.role` to conditionally render links or actions in the profile dropdown.
   - For example, show a Dashboard link only for non-customer roles.
 - Extend with additional features:
   - Add a notification bell by consuming a notifications context or service.
   - Integrate analytics tracking on navigation clicks by calling a tracking utility within `handleNavClick`.
+  - **New**: Support for table sessions by checking `tableNumber` from cart context.
+
+### New Features Documentation
+- **Games Integration**: The Navbar now includes a link to the Games page, which offers three interactive games (Tic-Tac-Toe, Memory Match, and Biryani Quiz) that customers can play while waiting for their orders.
+- **Enhanced Table Sessions**: Improved handling of QR table sessions ensures customers stay on their table-specific experience throughout navigation.
+- **Better Routing**: Enhanced React Router integration provides smoother navigation experiences and better error handling.
 
 [No sources needed since this section provides general guidance]

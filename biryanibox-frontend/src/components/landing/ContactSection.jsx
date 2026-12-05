@@ -111,7 +111,10 @@ export default function ContactSection() {
                 <label>
                   <span>Name</span>
                   <input
+                    id="inquiry-name"
+                    name="name"
                     type="text"
+                    autoComplete="name"
                     required
                     placeholder="Your full name"
                     value={name}
@@ -121,7 +124,10 @@ export default function ContactSection() {
                 <label>
                   <span>Email</span>
                   <input
+                    id="inquiry-email"
+                    name="email"
                     type="email"
+                    autoComplete="email"
                     required
                     placeholder="you@domain.com"
                     value={email}
@@ -131,7 +137,12 @@ export default function ContactSection() {
                 <div className="bb-inquiry-row">
                   <label>
                     <span>Occasion</span>
-                    <select value={occasion} onChange={(e) => setOccasion(e.target.value)}>
+                    <select
+                      id="inquiry-occasion"
+                      name="occasion"
+                      value={occasion}
+                      onChange={(e) => setOccasion(e.target.value)}
+                    >
                       <option>Private Table (4–8 guests)</option>
                       <option>Royal Handi Tasting (10–24 guests)</option>
                       <option>Ceremonial Bespoke Catering (25+ guests)</option>
@@ -140,6 +151,8 @@ export default function ContactSection() {
                   <label>
                     <span>Preferred Date</span>
                     <input
+                      id="inquiry-date"
+                      name="date_requested"
                       type="date"
                       value={dateRequested}
                       onChange={(e) => setDateRequested(e.target.value)}
@@ -149,6 +162,8 @@ export default function ContactSection() {
                 <label>
                   <span>Notes (Optional)</span>
                   <textarea
+                    id="inquiry-notes"
+                    name="message"
                     rows={2}
                     placeholder="Dietary requests, seating preferences, or event details..."
                     value={message}

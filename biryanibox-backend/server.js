@@ -7,7 +7,7 @@ dotenv.config();
 
 // Postgres (Supabase) via Prisma is the only datastore since Phase 6.5 — the
 // MongoDB connection and every Mongoose model are gone.
-require('./config/prisma');
+const prisma = require('./config/prisma');
 
 const app = express();
 
@@ -81,11 +81,50 @@ app.use('/api/delivery-pricing', require('./routes/deliveryPricing'));
 app.use('/api/payments',        require('./routes/payments'));
 
 app.get('/', (req, res) => res.json({ message: 'Biryani Box API Running', status: 'ok' }));
+
+// Liveness that actually touches the database: a platform check must not report
+// "healthy" while Prisma is disconnected (audit A-11).
+app.get('/api/health', async (req, res) => {
+  const startedAt = Date.now();
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    res.json({
+      success: true,
+      status: 'ok',
+      database: 'up',
+      latency_ms: Date.now() - startedAt,
+      uptime_s: Math.round(process.uptime()),
+    });
+  } catch (err) {
+    console.error('[Health] Database check failed:', err.message);
+    res.status(503).json({
+      success: false,
+      status: 'degraded',
+      database: 'down',
+      message: 'Database unreachable',
+    });
+  }
+});
+
 app.use(errorHandler);
 
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
+
+  // Payment mode is read from the key prefix, so this line is the cheapest way
+  // to notice that a live deploy is still holding a test key (or has no
+  // webhook secret, which leaves payments unreconcilable if the browser dies).
+  const razorpay = require('./services/razorpayService');
+  const payMode = razorpay.mode();
+  console.log(`[Payments] Razorpay mode: ${payMode}${payMode === 'test' ? ' — test keys charge no money' : ''}`);
+  if (!razorpay.isWebhookConfigured()) {
+    console.warn('[Payments] RAZORPAY_WEBHOOK_SECRET is not set — /api/payments/webhook answers 503 and captures are only confirmed by the browser');
+  }
+  if (process.env.NODE_ENV === 'production' && payMode === 'test') {
+    console.warn('[Payments] NODE_ENV=production but the key is a TEST key — no customer will actually be charged');
+  }
+
   // Start reservation auto-reserve background job
   startReservationJob();
   // Start catering 24-hour reminder job

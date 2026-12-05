@@ -13,6 +13,7 @@ import {
 
 import { resolveMenuImage, getLocalMenuImage } from '../utils/menuImage';
 import OrderCountdown from '../components/OrderCountdown';
+import CancelWindow from '../components/CancelWindow';
 import { openRazorpayCheckout } from '../utils/razorpay';
 import '../styles/cart-light.css';
 
@@ -73,7 +74,7 @@ const STATUS_TO_STEP = DINEIN_STATUS_STEP;
 
 // ── Live Order Tracker ─────────────────────────────────────────────────────────
 // inline=true → compact banner inside cart page; inline=false → full-page view
-const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCoupon, onNewOrder, orderType, knockBell = true, inline = false, onGoToBooking, guest = false }) => {
+const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCoupon, onNewOrder, orderType, knockBell = true, inline = false, onGoToBooking, guest = false, onOrderChanged }) => {
   const navigate  = useNavigate();
   const { tableNumber } = useCart();
   // Keep a scanned table session alive so "Back to Menu" returns to /?table=N
@@ -126,6 +127,18 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
   };
   const displayTotal   = order?.total ?? grandTotal;
   const displayOrderNum = order?.order_number || orderNumber;
+
+  // Flip the tracker to its cancelled state immediately — the next poll would
+  // say the same thing, a minute later than the customer deserves.
+  const handleCancelDone = (mode, data) => {
+    if (mode === 'change') { onOrderChanged?.(mode, data); return; }
+    setOrder(prev => ({
+      ...(prev || {}),
+      status: 'cancelled',
+      can_cancel: false,
+      cancel_seconds_left: 0,
+    }));
+  };
 
   // ── INLINE mode: compact tracker banner shown inside the cart page ──────────
   if (inline) {
@@ -196,6 +209,9 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
 
                 {/* Live minute/second counter */}
                 <OrderCountdown order={order} />
+
+                {/* Two-minute cancel / change window */}
+                {order && <CancelWindow order={order} onDone={handleCancelDone} className="mt-2" />}
 
                 {/* Items summary */}
                 <div className="bg-white/5 rounded-2xl p-3 space-y-1.5">
@@ -327,6 +343,9 @@ const LiveOrderTracker = ({ orderId, orderNumber, placedItems, grandTotal, newCo
         {/* Live minute/second counter */}
         <OrderCountdown order={order} />
 
+        {/* Two-minute cancel / change window */}
+        {order && <CancelWindow order={order} onDone={handleCancelDone} className="mt-2" />}
+
         {/* Pickup status message (full page) */}
         {order && ot === 'pickup' && order.status && pickupStatusMsg[order.status] && (
           <div className="bg-primary/10 border border-primary/30 rounded-2xl p-4 text-sm text-primary font-black text-center">
@@ -424,7 +443,7 @@ const ORDER_TYPE_STYLES = {
   delivery: { label: '🚗 Delivery',  bg: 'bg-blue-500/20',   border: 'border-blue-500/40',   text: 'text-blue-300'   },
 };
 
-const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, order, onTrack, onNewOrder, payment, paying, onPay }) => {
+const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, order, onTrack, onNewOrder, payment, paying, onPay, onOrderChanged }) => {
   const typeStyle = ORDER_TYPE_STYLES[orderType] || ORDER_TYPE_STYLES.dinein;
   return (
   <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }}
@@ -456,6 +475,9 @@ const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, 
       </div>
     )}
 
+    {/* 2-minute cancel / change window */}
+    {order && <CancelWindow order={order} onDone={onOrderChanged} className="text-left" />}
+
     {/* Online payment — the order is already with the kitchen, so this panel
         stays useful whether the modal was completed or dismissed. */}
     {payment && (payment.status === 'paid' ? (
@@ -467,6 +489,9 @@ const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, 
       <div className="rounded-2xl border border-yellow-500/30 bg-yellow-500/10 p-4 text-left space-y-2.5">
         <p className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-yellow-400">
           <CreditCard size={14} /> Payment pending{payment.amount ? ` · ₹${Number(payment.amount).toFixed(2)}` : ''}
+          {payment.mode === 'test' && (
+            <span className="ml-auto shrink-0 whitespace-nowrap rounded-full border border-yellow-500/30 bg-yellow-500/10 px-2 py-0.5 text-[9px] tracking-widest">Test mode</span>
+          )}
         </p>
         <p className="text-[11px] font-medium text-white/60 leading-relaxed">
           {payment.message || 'Complete the payment to settle this order, or pay at the counter.'}
@@ -492,7 +517,7 @@ const OrderSuccessBanner = ({ orderNum, orderType = 'dinein', knockBell = true, 
 
 // ── Main Cart ─────────────────────────────────────────────────────────────────
 const Cart = () => {
-  const { cart, addToCart, removeFromCart, removeLines, clearCart, total, tableNumber } = useCart();
+  const { cart, addToCart, removeFromCart, removeLines, clearCart, total, tableNumber, tableToken } = useCart();
   const { user }  = useAuth();
   const navigate  = useNavigate();
   const userId    = user?._id || user?.id || user?.email || null;
@@ -580,6 +605,8 @@ const Cart = () => {
   // Online payment state for the just-placed order (card / UPI only)
   const [paying,           setPaying]           = useState(false);
   const [placedPayment,    setPlacedPayment]    = useState(null); // { status, method, amount, message }
+  // Set after "Change order" puts the cancelled order's lines back in the cart.
+  const [changeNotice,     setChangeNotice]     = useState('');
 
   useEffect(() => {
     if (userId) setHistory(getHistory(userId));
@@ -803,12 +830,14 @@ const Cart = () => {
     if (!orderId) return;
     const method = paymentMethod || 'card';
     let chargeAmount = null; // rupees — always the server's amount, never a client estimate
+    let payMode = null;      // 'test' | 'live' — surfaced so a test charge is never a surprise
     setPaying(true);
     setPlacedPayment({ status: 'pending', method, amount: null, message: '' });
     try {
       const { data: session } = await paymentsAPI.create(orderId);
       chargeAmount = (session.amount || 0) / 100;
-      setPlacedPayment({ status: 'pending', method, amount: chargeAmount, message: '' });
+      payMode = session.mode || null;
+      setPlacedPayment({ status: 'pending', method, amount: chargeAmount, message: '', mode: payMode });
       const gateway = await openRazorpayCheckout({
         session,
         customer: {
@@ -824,6 +853,7 @@ const Cart = () => {
           status: 'pending',
           method,
           amount: chargeAmount,
+          mode: payMode,
           message: 'Payment was not completed. You can pay now, or settle at the counter.',
         });
         return;
@@ -840,12 +870,14 @@ const Cart = () => {
         status: 'paid',
         method: verified?.method || method,
         amount: Number(verified?.amount ?? session.amount ?? 0) / 100,
+        mode: payMode,
       });
     } catch (err) {
       setPlacedPayment({
         status: 'failed',
         method,
         amount: chargeAmount,
+        mode: payMode,
         message: err?.message || 'Payment could not be completed. Please try again.',
       });
     } finally {
@@ -861,6 +893,8 @@ const Cart = () => {
         items: cart.map(i => ({ menu_item_id: i._id || i.id, quantity: i.quantity })),
         order_type:      orderMode === 'dinein' ? 'dine-in' : orderMode,
         table_number:    orderMode === 'dinein' ? selectedTable : undefined,
+        // Checked server-side against qr_token; a stale card is refused there.
+        table_token:     orderMode === 'dinein' ? (tableToken || undefined) : undefined,
         customer_id:     isGuest ? undefined : (user?._id || user?.id),
         // Contact details captured in the form before placing the order
         customer_name:   contact.name  || undefined,
@@ -957,6 +991,39 @@ const Cart = () => {
     setPlacedOrderType('dinein'); setPlacedKnockBell(true); setPickupExtraItems('');
     setPlacedCreatedAt(null); setPlacedEtaMinutes(null); setPlacedDistanceKm(null);
     setPlacedPayment(null); setPaying(false);
+    setChangeNotice('');
+  };
+
+  // "Change order" cancels inside the window and refills this table's cart, so
+  // the guest edits the same lines instead of retyping them. "Cancel order"
+  // falls through to the tracker, which renders the cancelled state.
+  const handleOrderChanged = async (mode, data) => {
+    if (mode !== 'change') {
+      setShowSuccess(false);
+      setShowTracker(true);
+      return;
+    }
+    const lines = Array.isArray(data?.restore_items) ? data.restore_items : [];
+    for (const line of lines) {
+      if (!line.menu_item_id || line.available === false) continue;
+      const entry = {
+        _id: line.menu_item_id,
+        id: line.menu_item_id,
+        name: line.name,
+        price: line.price,
+        image_url: line.image_url || '',
+        category: line.category || '',
+      };
+      for (let n = 0; n < (line.quantity || 1); n += 1) await addToCart(entry);
+    }
+    const dropped = lines.filter(l => l.available === false).length;
+    handleNewOrder();
+    setChangeNotice(
+      dropped
+        ? `${dropped} item${dropped === 1 ? ' is' : 's are'} no longer on the menu and could not be re-added — adjust the rest and place the order again.`
+        : 'Order cancelled — your items are back in the cart. Adjust them and place the order again.'
+    );
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleGoToBooking = () => {
@@ -971,7 +1038,8 @@ const Cart = () => {
       <LiveOrderTracker orderId={placedOrderId} orderNumber={placedOrderNum}
         placedItems={placedItemsSnap} grandTotal={placedTotal}
         newCoupon={newCoupon} onNewOrder={handleNewOrder}
-        orderType={placedOrderType} knockBell={placedKnockBell} guest={isGuest} />
+        orderType={placedOrderType} knockBell={placedKnockBell} guest={isGuest}
+        onOrderChanged={handleOrderChanged} />
     );
   }
 
@@ -992,9 +1060,11 @@ const Cart = () => {
               estimated_cooking_minutes: placedEtaMinutes,
               distance_km: placedDistanceKm,
               status: 'pending',
+              payment_status: placedPayment?.status === 'paid' ? 'paid' : 'cod',
             }}
             onTrack={() => { setShowSuccess(false); setShowTracker(true); }}
             onNewOrder={handleNewOrder}
+            onOrderChanged={handleOrderChanged}
             payment={placedPayment}
             paying={paying}
             onPay={() => runPayment(placedOrderId, { orderNumber: placedOrderNum })}
@@ -1022,6 +1092,12 @@ const Cart = () => {
           {/* ── Left: Cart items + tracker ── */}
           <div className="flex-1 space-y-8">
             <h1 className="text-4xl font-bold font-heading">Your Flavor Box</h1>
+
+            {changeNotice && (
+              <div className="flex items-start gap-2.5 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs font-bold text-emerald-300" role="status">
+                <CheckCircle size={15} className="mt-px shrink-0" /> {changeNotice}
+              </div>
+            )}
 
             {/* ── Active order strip: keeps the live timer one tap away while shopping ── */}
             {placedOrderId && !showTracker && cart.length > 0 && (
@@ -1054,6 +1130,7 @@ const Cart = () => {
                 onNewOrder={handleNewOrder}
                 onGoToBooking={handleGoToBooking}
                 guest={isGuest}
+                onOrderChanged={handleOrderChanged}
               />
             )}
 

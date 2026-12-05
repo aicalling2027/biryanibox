@@ -35,6 +35,9 @@ const getTableCarts = () => {
 
 export const CartProvider = ({ children }) => {
   const [tableNumber, setTableNumber] = useState(() => safeGet("biryani_box_table", ""));
+  // The token from the scanned QR (?qr=...). Sent with the guest order so the
+  // server can reject a stale or unknown card instead of trusting the number.
+  const [tableToken, setTableToken] = useState(() => safeGet("biryani_box_table_token", ""));
   const [carts, setCarts] = useState(getTableCarts);
   const [syncing, setSyncing] = useState(false);
   const dbLoadAttempted = useRef(false);
@@ -54,6 +57,7 @@ export const CartProvider = ({ children }) => {
   }, [tableKey]);
 
   useEffect(() => { safeSet("biryani_box_table", tableNumber); }, [tableNumber]);
+  useEffect(() => { safeSet("biryani_box_table_token", tableToken); }, [tableToken]);
 
   useEffect(() => {
     safeSet(TABLE_CARTS_KEY, JSON.stringify(carts));
@@ -149,7 +153,7 @@ export const CartProvider = ({ children }) => {
   const total = cart.reduce((sum, item) => sum + (item.price || 0) * item.quantity, 0);
 
   return (
-    <CartContext.Provider value={{ cart, addToCart, removeFromCart, removeLines, clearCart, total, tableNumber, setTableNumber, syncing }}>
+    <CartContext.Provider value={{ cart, addToCart, removeFromCart, removeLines, clearCart, total, tableNumber, setTableNumber, tableToken, setTableToken, syncing }}>
       {children}
     </CartContext.Provider>
   );
