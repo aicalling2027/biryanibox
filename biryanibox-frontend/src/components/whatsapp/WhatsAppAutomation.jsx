@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   LayoutDashboard, Inbox as InboxIcon, Megaphone, FileText, Bot, Sparkles, BarChart3,
-  MessageCircle, Users, Store, Phone, ShieldCheck, Copy, Check, RefreshCw, ArrowRight, Plug,
+  MessageCircle, Users, Store, Phone, ShieldCheck, Copy, Check, RefreshCw, ArrowRight, Plug, Eye, EyeOff,
 } from 'lucide-react';
 import { whatsappAutomationAPI } from '../../services/api';
 import {
@@ -40,6 +40,7 @@ const OverviewPane = ({ overview, connected, go, reload }) => {
 
   const steps = [
     { label: 'Connect your WhatsApp number', done: connected, target: 'whatsapp' },
+    { label: 'Store the Meta App Secret that signs deliveries', done: Boolean(overview?.app_secret_configured), target: 'whatsapp' },
     { label: 'Save at least one message template', done: (stats.templates || 0) > 0, target: 'templates' },
     { label: 'Write the business facts the assistant may use', done: Boolean(overview?.ai_facts), target: 'assistant' },
     { label: 'Invite the team that answers chats', done: (stats.team_members || 0) > 0, target: 'team' },
@@ -188,6 +189,41 @@ const webhookUrl = (fromServer) => {
   return `${String(base).replace(/\/+$/, '')}/whatsapp-automation/webhook`;
 };
 
+/** Password-style field with a reveal toggle. The value lives in React state
+ *  only until it is saved — never in localStorage, a URL, or a response. */
+const SecretInput = ({ value, onChange, placeholder }) => {
+  const [shown, setShown] = useState(false);
+
+  return (
+    <div style={{ position: 'relative' }}>
+      <input
+        className={INPUT}
+        type={shown ? 'text' : 'password'}
+        autoComplete="off"
+        spellCheck={false}
+        value={value}
+        onChange={onChange}
+        placeholder={placeholder}
+        style={{ paddingRight: 38 }}
+      />
+      <button
+        type="button"
+        onClick={() => setShown((current) => !current)}
+        aria-label={shown ? 'Hide value' : 'Show value'}
+        aria-pressed={shown}
+        style={{
+          position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          width: 26, height: 26, border: 0, borderRadius: 8, background: 'none',
+          color: 'var(--gl-ink-faint)', cursor: 'pointer',
+        }}
+      >
+        {shown ? <EyeOff size={14} /> : <Eye size={14} />}
+      </button>
+    </div>
+  );
+};
+
 const WhatsAppPane = ({ account, webhookUrl: configuredUrl, reload, go }) => {
   const { busy, flash, setFlash, run } = useAction();
   const [draft, setDraft] = useState(null);
@@ -199,6 +235,8 @@ const WhatsAppPane = ({ account, webhookUrl: configuredUrl, reload, go }) => {
       business_name: account.business_name || '',
       phone_number_id: account.phone_number_id || '',
       waba_id: account.waba_id || '',
+      meta_app_id: account.meta_app_id || '',
+      app_secret: '',
       access_token: '',
       verify_token: '',
     });
@@ -207,9 +245,16 @@ const WhatsAppPane = ({ account, webhookUrl: configuredUrl, reload, go }) => {
   const save = async () => {
     const result = await run(
       () => whatsappAutomationAPI.updateAccount(draft),
-      'Credentials saved — verify the number next',
+      draft.app_secret.trim()
+        ? 'Credentials saved — the App Secret is stored encrypted'
+        : 'Credentials saved — verify the number next',
     );
-    if (result) reload();
+    if (result) {
+      // Drop the typed secret from component state; the server now reports it
+      // only as "configured".
+      setDraft((current) => (current ? { ...current, app_secret: '' } : current));
+      reload();
+    }
   };
 
   const verify = async () => {
@@ -250,7 +295,12 @@ const WhatsAppPane = ({ account, webhookUrl: configuredUrl, reload, go }) => {
             <span className="gl-eyebrow">Connection</span>
             <h4 className="gl-h3" style={{ fontSize: 15 }}>Phone number & credentials</h4>
           </div>
-          <Status value={account?.status || 'disconnected'} />
+          <div className="gl-row" style={{ gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+            {account?.has_app_secret && (
+              <span className="gl-badge gl-badge--success"><ShieldCheck size={11} /> App Secret configured</span>
+            )}
+            <Status value={account?.status || 'disconnected'} />
+          </div>
         </div>
 
         <div className="gl-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
@@ -262,6 +312,30 @@ const WhatsAppPane = ({ account, webhookUrl: configuredUrl, reload, go }) => {
           </Field>
           <Field label="WhatsApp Business Account ID">
             <input className={INPUT} value={draft.waba_id} onChange={(e) => setDraft({ ...draft, waba_id: e.target.value })} placeholder="987654321098765" />
+          </Field>
+        </div>
+
+        <div className="gl-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
+          <Field label="Meta App ID" help="App Dashboard → Settings → Basic. The numeric id shown above the secret.">
+            <input
+              className={INPUT}
+              inputMode="numeric"
+              value={draft.meta_app_id}
+              onChange={(e) => setDraft({ ...draft, meta_app_id: e.target.value })}
+              placeholder="1207473174896357"
+            />
+          </Field>
+          <Field
+            label="Meta App Secret"
+            help={account?.has_app_secret
+              ? 'App Secret configured. Leave blank to keep the stored one.'
+              : 'Required: every inbound message is signature-checked against it, and deliveries are rejected until it is saved.'}
+          >
+            <SecretInput
+              value={draft.app_secret}
+              onChange={(e) => setDraft({ ...draft, app_secret: e.target.value })}
+              placeholder={account?.has_app_secret ? '•••••••• (unchanged)' : '32 hex characters'}
+            />
           </Field>
         </div>
 

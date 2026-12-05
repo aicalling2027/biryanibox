@@ -130,6 +130,14 @@ app.listen(PORT, () => {
     console.warn('[Payments] NODE_ENV=production but the key is a TEST key — no customer will actually be charged');
   }
 
+  // The Meta App Secret is stored per account, sealed with this key. Without it
+  // the WhatsApp screen cannot save one and the webhook rejects every delivery,
+  // so the gap is reported here rather than discovered from a 403.
+  const secretBox = require('./utils/secretBox');
+  if (!secretBox.isConfigured()) {
+    console.warn('[WhatsApp] WHATSAPP_ENCRYPTION_KEY is not set — the app secret cannot be stored and /api/whatsapp-automation/webhook rejects every delivery');
+  }
+
   // Start reservation auto-reserve background job
   startReservationJob();
   // Start catering 24-hour reminder job

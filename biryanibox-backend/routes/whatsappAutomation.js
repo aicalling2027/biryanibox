@@ -16,6 +16,7 @@ const prisma = require('../config/prisma');
 const { protect, authorize } = require('../middleware/auth');
 const { withId, withIds } = require('../utils/serialize');
 const wa = require('../services/whatsappService');
+const secretBox = require('../utils/secretBox');
 
 const admin = [protect, authorize('owner', 'manager')];
 const isNotFound = (err) => err && err.code === 'P2025';
@@ -24,11 +25,14 @@ const isDuplicate = (err) => err && err.code === 'P2002';
 /** Tokens never leave the server — the card only reports whether one exists. */
 const accountView = (row) => {
   if (!row) return null;
-  const { access_token, verify_token, ...rest } = row;
+  const { access_token, verify_token, app_secret_cipher, ...rest } = row;
   return withId({
     ...rest,
     has_access_token: Boolean(access_token),
     has_verify_token: Boolean(verify_token),
+    // Boolean only. The app secret signs every delivery, so unlike the access
+    // token not even its last four characters are reported back.
+    has_app_secret: Boolean(app_secret_cipher),
     token_hint: access_token ? `••••${String(access_token).slice(-4)}` : '',
   });
 };
@@ -220,28 +224,113 @@ const autoReply = async ({ contact, conversation, body, isNewContact }) => {
   return { text, status };
 };
 
-// POST /api/whatsapp-automation/webhook — inbound messages and receipts.
-// Always answers 200 for a delivery it understood: Meta retries a non-200 and a
-// retry of a payload we cannot verify would never succeed.
-router.post('/webhook', async (req, res) => {
-  try {
-    const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body || {}));
-
-    const secret = process.env.META_APP_SECRET;
-    if (secret) {
-      const header = req.get('x-hub-signature-256') || '';
-      const [scheme, digest] = header.split('=');
-      const expected = crypto.createHmac('sha256', secret).update(raw).digest('hex');
-      const valid = scheme === 'sha256' && digest
-        && digest.length === expected.length
-        && crypto.timingSafeEqual(Buffer.from(digest, 'hex'), Buffer.from(expected, 'hex'));
-      if (!valid) {
-        console.warn('[WhatsApp] Webhook delivery signature rejected');
-        return res.status(403).json({ success: false, message: 'Signature mismatch' });
-      }
+/** Meta names the account in every delivery: the WABA on the entry, the phone
+ *  number id inside each change. Both are collected because a receipt may carry
+ *  only one of them. */
+const identityFromPayload = (payload) => {
+  const phoneIds = new Set();
+  const wabaIds = new Set();
+  for (const entry of Array.isArray(payload?.entry) ? payload.entry : []) {
+    if (entry?.id) wabaIds.add(String(entry.id));
+    for (const change of entry?.changes || []) {
+      const id = change?.value?.metadata?.phone_number_id;
+      if (id) phoneIds.add(String(id));
     }
+  }
+  return { phoneIds: [...phoneIds], wabaIds: [...wabaIds] };
+};
 
-    const payload = JSON.parse(raw.toString('utf8') || '{}');
+/**
+ * The table holds one account per deployment, so a payload naming one is
+ * authoritative and a payload with no ids at all still belongs to that row. Two
+ * rows and no match is ambiguous, and a guess would decide which secret
+ * verifies the delivery — so it is refused instead.
+ */
+const resolveAccount = async ({ phoneIds, wabaIds }) => {
+  const or = [];
+  if (phoneIds.length) or.push({ phone_number_id: { in: phoneIds } });
+  if (wabaIds.length) or.push({ waba_id: { in: wabaIds } });
+  if (or.length) {
+    const matched = await prisma.whatsAppAccount.findFirst({ where: { OR: or } });
+    if (matched) return matched;
+  }
+  const rows = await prisma.whatsAppAccount.findMany({ take: 2 });
+  return rows.length === 1 ? rows[0] : null;
+};
+
+/** Hex digests are compared as bytes; a malformed header is a rejection rather
+ *  than an exception, because timingSafeEqual throws on a length mismatch. */
+const safeEqualHex = (a, b) => {
+  if (!/^[a-f0-9]+$/i.test(String(a)) || !/^[a-f0-9]+$/i.test(String(b))) return false;
+  const left = Buffer.from(String(a), 'hex');
+  const right = Buffer.from(String(b), 'hex');
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+};
+
+/** One line per account, not per delivery: a missing secret would otherwise
+ *  repeat this warning for every message Meta sends. */
+const warnedSecrets = new Set();
+const noteMissingSecret = (account) => {
+  const key = account?.id || 'account';
+  if (warnedSecrets.has(key)) return;
+  warnedSecrets.add(key);
+  console.warn('[WhatsApp] Inbound delivery rejected: no Meta App Secret is stored for this account — save it on the WhatsApp screen');
+};
+
+// POST /api/whatsapp-automation/webhook — inbound messages and receipts.
+//
+// The signature is checked against the secret stored for the account the
+// payload names, and before anything is written: an unauthenticated delivery
+// must not be able to create contacts, conversations or auto-replies.
+// Verification is never optional — an account without a usable secret is
+// rejected rather than waved through, and no platform-wide META_APP_SECRET is
+// consulted.
+router.post('/webhook', async (req, res) => {
+  const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body || {}));
+
+  let payload;
+  try {
+    payload = JSON.parse(raw.toString('utf8') || '{}');
+  } catch {
+    return res.status(400).json({ success: false, message: 'Invalid webhook payload' });
+  }
+
+  let account;
+  try {
+    account = await resolveAccount(identityFromPayload(payload));
+  } catch (err) {
+    // Nothing has been written yet, so a retry is both safe and what we want.
+    console.error('[WhatsApp] Webhook account lookup failed:', err.message);
+    return res.status(500).json({ success: false, message: 'Webhook could not be processed' });
+  }
+
+  if (!account) {
+    return res.status(403).json({ success: false, message: 'Unknown WhatsApp account', code: 'ACCOUNT_UNKNOWN' });
+  }
+
+  if (!account.app_secret_cipher) {
+    noteMissingSecret(account);
+    return res.status(403).json({ success: false, message: 'No Meta App Secret is stored for this account', code: 'APP_SECRET_MISSING' });
+  }
+
+  let appSecret;
+  try {
+    appSecret = secretBox.open(account.app_secret_cipher);
+  } catch (err) {
+    // Rotating WHATSAPP_ENCRYPTION_KEY lands here: the stored value is intact
+    // but no longer readable, and the fix is to save the secret again.
+    console.error('[WhatsApp] Stored app secret cannot be opened:', err.message);
+    return res.status(403).json({ success: false, message: 'The stored Meta App Secret cannot be decrypted', code: 'APP_SECRET_UNREADABLE' });
+  }
+
+  const [scheme, digest] = String(req.get('x-hub-signature-256') || '').split('=');
+  const expected = crypto.createHmac('sha256', appSecret).update(raw).digest('hex');
+  if (scheme !== 'sha256' || !digest || !safeEqualHex(digest, expected)) {
+    console.warn('[WhatsApp] Webhook delivery signature rejected');
+    return res.status(403).json({ success: false, message: 'Signature mismatch', code: 'SIGNATURE_INVALID' });
+  }
+
+  try {
     const entries = Array.isArray(payload.entry) ? payload.entry : [];
 
     for (const entry of entries) {
@@ -274,7 +363,9 @@ router.post('/webhook', async (req, res) => {
 
     return res.status(200).json({ success: true });
   } catch (err) {
-    console.error('[WhatsApp] Webhook delivery ignored:', err.message);
+    // The delivery was authentic, so a non-2xx would make Meta replay the whole
+    // batch and duplicate rows already written; the log carries the failure.
+    console.error('[WhatsApp] Webhook delivery could not be stored:', err.message);
     return res.status(200).json({ success: false, message: 'Ignored' });
   }
 });
@@ -312,6 +403,9 @@ router.get('/overview', ...admin, async (req, res, next) => {
         // anything real to answer from, without a second round trip.
         ai_facts: Boolean(String(settings.knowledge || '').trim()),
         ai_enabled: Boolean(settings.ai_enabled),
+        // Read from the raw row: the Overview checklist needs this before the
+        // account is shaped into accountView.
+        app_secret_configured: Boolean(account?.app_secret_cipher),
         webhook_url: publicWebhookUrl(),
         stats: {
           contacts,
@@ -344,15 +438,43 @@ router.get('/account', ...admin, async (req, res, next) => {
 router.put('/account', ...admin, async (req, res, next) => {
   try {
     const account = await wa.getAccount();
-    const { phone_number_id, waba_id, business_name, access_token, verify_token } = req.body;
+    const { phone_number_id, waba_id, business_name, meta_app_id, app_secret, access_token, verify_token } = req.body;
 
     const data = {};
     if (phone_number_id !== undefined) data.phone_number_id = String(phone_number_id).trim() || null;
     if (waba_id !== undefined) data.waba_id = String(waba_id).trim() || null;
     if (business_name !== undefined) data.business_name = String(business_name).trim();
+
+    if (meta_app_id !== undefined) {
+      const value = String(meta_app_id).trim();
+      if (value && !/^\d{6,32}$/.test(value)) {
+        return res.status(400).json({ success: false, message: 'The Meta App ID is the numeric id shown above the App Secret' });
+      }
+      data.meta_app_id = value || null;
+    }
+
     // A blank token field means "keep the stored one" — the UI never renders it.
     if (access_token !== undefined && String(access_token).trim()) data.access_token = String(access_token).trim();
     if (verify_token !== undefined && String(verify_token).trim()) data.verify_token = String(verify_token).trim();
+
+    // Same "blank keeps it" rule for the app secret, plus a format check: Meta
+    // issues exactly 32 hex characters, and a pasted-wrong value would reject
+    // every delivery later with no clue where the fault is.
+    if (app_secret !== undefined && String(app_secret).trim()) {
+      const plain = String(app_secret).trim();
+      if (!/^[a-f0-9]{32}$/i.test(plain)) {
+        return res.status(400).json({ success: false, message: 'A Meta App Secret is 32 hexadecimal characters' });
+      }
+      try {
+        data.app_secret_cipher = secretBox.seal(plain);
+      } catch (err) {
+        return res.status(503).json({
+          success: false,
+          message: 'WHATSAPP_ENCRYPTION_KEY is not set on this server, so the app secret cannot be stored',
+          code: 'ENCRYPTION_KEY_MISSING',
+        });
+      }
+    }
 
     const nextPhone = data.phone_number_id !== undefined ? data.phone_number_id : account.phone_number_id;
     const nextToken = data.access_token !== undefined ? data.access_token : account.access_token;
@@ -396,6 +518,8 @@ router.post('/account/disconnect', ...admin, async (req, res, next) => {
       data: {
         access_token: null,
         verify_token: null,
+        // The app secret belongs to the Meta app rather than this number, so it
+        // stays: reconnecting must not need it typed in again.
         status: 'disconnected',
         last_error: null,
         display_phone_number: null,

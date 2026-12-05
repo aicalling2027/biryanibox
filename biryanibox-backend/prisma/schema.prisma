@@ -1119,6 +1119,11 @@ model WhatsAppAccount {
   quality_rating       String?
   access_token    String?
   verify_token    String?
+  // Meta app identity (App Dashboard → Settings → Basic). The id is public;
+  // the secret signs every webhook delivery, so it is sealed with
+  // WHATSAPP_ENCRYPTION_KEY before it is stored and only the webhook opens it.
+  meta_app_id       String?
+  app_secret_cipher String?
   // disconnected | pending | connected | error
   status          String   @default("disconnected")
   last_error      String?
