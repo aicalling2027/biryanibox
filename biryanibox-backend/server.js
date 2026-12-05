@@ -87,6 +87,14 @@ app.use('/api/whatsapp-automation', require('./routes/whatsappAutomation'));
 
 app.get('/', (req, res) => res.json({ message: 'Biryani Box API Running', status: 'ok' }));
 
+// Render injects the revision it deployed. From outside, a stale instance and a
+// successful deploy look identical, so this is the one field that tells them
+// apart — on an endpoint that needs no credentials.
+const build = {
+  commit: (process.env.RENDER_GIT_COMMIT || '').slice(0, 7) || 'unknown',
+  branch: process.env.RENDER_GIT_BRANCH || 'unknown',
+};
+
 // Liveness that actually touches the database: a platform check must not report
 // "healthy" while Prisma is disconnected (audit A-11).
 app.get('/api/health', async (req, res) => {
@@ -99,6 +107,7 @@ app.get('/api/health', async (req, res) => {
       database: 'up',
       latency_ms: Date.now() - startedAt,
       uptime_s: Math.round(process.uptime()),
+      build,
     });
   } catch (err) {
     console.error('[Health] Database check failed:', err.message);
@@ -107,6 +116,7 @@ app.get('/api/health', async (req, res) => {
       status: 'degraded',
       database: 'down',
       message: 'Database unreachable',
+      build,
     });
   }
 });
