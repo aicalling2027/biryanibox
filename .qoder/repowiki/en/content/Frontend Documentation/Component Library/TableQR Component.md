@@ -14,12 +14,12 @@
 
 ## Update Summary
 **Changes Made**
-- Added comprehensive documentation for cryptographic token-based QR code security system
-- Updated architecture diagrams to show token validation flow
-- Enhanced security section with expiration handling and server-side validation
-- Added new sections for token management, validity status interface, and security considerations
-- Updated troubleshooting guide with token-related issues
-- Expanded customization options for token TTL and security policies
+- Updated to reflect the complete table token system implementation for secure dine-in ordering
+- Enhanced security architecture with cryptographic token generation, validation, and expiration handling
+- Added comprehensive documentation for token lifecycle management and server-side enforcement
+- Updated API endpoints documentation to include token minting, validation, and revocation
+- Expanded troubleshooting guide with token-specific issues and resolutions
+- Enhanced customization options for token TTL configuration and security policies
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -432,6 +432,8 @@ Common issues and resolutions:
 - **Invalid token**: The QR code may be from an old table or revoked; ask staff for a new QR code.
 - **Token validation failed**: Network connectivity issue or server problem; check API endpoints.
 - **Legacy QR still working**: Expected behavior - tables without minted tokens continue working via `?table=N`.
+- **Token mismatch error**: The QR code belongs to a different table; rescan the correct QR code.
+- **Permission denied**: Only owners/managers can mint or revoke tokens; verify user roles.
 
 **Section sources**
 - [TableQR.jsx:68-78](file://biryanibox-frontend/src/components/TableQR.jsx#L68-L78)

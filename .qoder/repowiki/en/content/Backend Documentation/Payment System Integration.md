@@ -16,11 +16,11 @@
 
 ## Update Summary
 **Changes Made**
-- Updated payment mode detection section to reflect enhanced test/live mode distinction
-- Added new section on table token integration throughout ordering flow
-- Enhanced user feedback sections with improved edge case handling
-- Updated architecture diagrams to include table token flow
-- Added troubleshooting guidance for payment mode configuration
+- Enhanced payment mode detection section to reflect automatic Razorpay environment detection (test/live/unconfigured)
+- Updated payment session API documentation to include mode information in responses
+- Added test mode badge functionality for improved user feedback
+- Enhanced error handling and troubleshooting guidance for payment configuration issues
+- Updated architecture diagrams to show mode propagation throughout the payment flow
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -39,7 +39,7 @@
 ## Introduction
 This document explains the payment system integration for Biryani Box, focusing on how online payments are created, verified, and reconciled with orders using Razorpay. It covers both backend and frontend responsibilities, database models, security checks, webhook handling, and error flows. The goal is to make the end-to-end flow understandable for developers and operators without requiring deep prior knowledge of the codebase.
 
-**Updated** Enhanced with improved payment mode detection that distinguishes between test and live environments, comprehensive table token integration for secure dine-in ordering, and enhanced user feedback for edge cases.
+**Updated** Enhanced with automatic payment mode detection that distinguishes between test and live environments, comprehensive table token integration for secure dine-in ordering, and improved user feedback for edge cases including test mode indicators.
 
 ## Project Structure
 The payment integration spans three main areas:
@@ -109,6 +109,7 @@ Key responsibilities:
 - Transactional integrity: Order creation, item insertion, stock deduction, and loyalty updates occur within a single transaction.
 - Environment detection: Automatic detection of test vs live payment modes based on Razorpay key prefixes.
 - Secure table access: QR tokens provide time-limited authentication for dine-in customers.
+- **Enhanced**: Mode propagation ensures clients receive accurate payment environment information.
 
 **Section sources**
 - [payments.js:1-347](file://biryanibox-backend/routes/payments.js#L1-L347)
@@ -184,7 +185,7 @@ Security and correctness highlights:
 - Provider reconciliation: Fetches the actual payment to confirm amount and capture state.
 - Safe transitions: Prevents downgrading a paid order on failures; uses transactions for consistency.
 - Webhook ordering: Mounted with raw body parsing before JSON middleware so HMAC is computed over exact bytes.
-- Mode propagation: Returns `mode` field alongside `key_id` to ensure client uses matching environment.
+- **Enhanced**: Mode propagation includes `mode` field alongside `key_id` to ensure client uses matching environment.
 
 Error handling:
 - 404 when order is missing.
@@ -238,7 +239,7 @@ Design notes:
 - Avoids SDK dependency by using native fetch and crypto.
 - Uses constant-time comparison for signatures.
 - Distinguishes network, provider, and configuration errors with explicit codes.
-- **Enhanced**: Mode detection reads from key prefix (`rzp_test_` / `rzp_live_`) instead of separate configuration.
+- **Enhanced**: Mode detection reads from key prefix (`rzp_test_` / `rzp_live_`) instead of separate configuration, returning `'unconfigured'` or `'unknown'` for missing keys.
 
 **Section sources**
 - [razorpayService.js:1-138](file://biryanibox-backend/services/razorpayService.js#L1-L138)
@@ -265,13 +266,13 @@ Responsibilities:
 - For non-cash methods, create a payment session and open the Razorpay modal.
 - Submit the signed payload to `/api/payments/verify`.
 - Display success, pending, or failed states and allow retry.
-- **Enhanced**: Shows "Test mode" badge when payment mode is detected as test.
+- **Enhanced**: Shows "Test mode" badge when payment mode is detected as test, providing clear visual feedback about the payment environment.
 
 User experience considerations:
 - Closing the modal leaves the order intact; the success screen offers a retry.
 - Delivery pricing is debounced and shown inline.
 - Coupon application is immediate; backend validation remains authoritative.
-- **Enhanced**: Improved error messaging and payment status indicators.
+- **Enhanced**: Improved error messaging and payment status indicators with test mode awareness.
 
 **Section sources**
 - [Checkout.jsx:1-560](file://biryanibox-frontend/src/pages/Checkout.jsx#L1-L560)
@@ -282,13 +283,13 @@ Responsibilities:
 - Manage payment session creation and Razorpay modal orchestration.
 - Track payment mode and display appropriate user feedback.
 - Provide enhanced error handling and retry mechanisms.
-- **Enhanced**: Improved payment mode detection and user feedback for edge cases.
+- **Enhanced**: Improved payment mode detection and user feedback for edge cases, including test mode indicators.
 
 Key features:
 - Guest checkout support via table QR codes.
 - Real-time payment status tracking.
 - Enhanced error handling for various payment scenarios.
-- **New**: Test mode detection and user notification.
+- **New**: Test mode detection and user notification through the `session.mode` field.
 
 **Section sources**
 - [Cart.jsx:1-1778](file://biryanibox-frontend/src/pages/Cart.jsx#L1-L1778)
@@ -358,7 +359,7 @@ ORDER ||--o| PAYMENT : "has one"
 ## Payment Mode Detection
 
 ### Enhanced Mode Detection System
-The payment system now automatically detects whether it's operating in test or live mode based on Razorpay key prefixes, eliminating manual configuration drift.
+The payment system now automatically detects whether it's operating in test or live mode based on Razorpay key prefixes, eliminating manual configuration drift and preventing accidental live charges during development.
 
 **How it works:**
 - The `razorpayService.mode()` function examines the Razorpay key ID prefix
@@ -369,22 +370,25 @@ The payment system now automatically detects whether it's operating in test or l
 **Server-side implementation:**
 - Boot logging shows current mode: `[Payments] Razorpay mode: test — test keys charge no money`
 - Production warnings when test keys are used in production environment
-- Configuration endpoint exposes mode without exposing secrets
+- Configuration endpoint exposes mode without exposing secrets via `/api/payments/config`
 
 **Client-side integration:**
 - `POST /api/payments/create` returns `mode` field alongside `key_id`
 - Frontend displays "Test mode" badge when mode is detected as test
 - Ensures browser never holds a key that disagrees with server configuration
+- Payment session responses include mode information for consistent user feedback
 
 **Security benefits:**
 - Prevents accidental live charges during development
 - Provides clear visual feedback about payment environment
 - Eliminates configuration drift between server and client
+- **Enhanced**: Comprehensive error handling for unconfigured payment systems
 
 **Section sources**
 - [razorpayService.js:15-24](file://biryanibox-backend/services/razorpayService.js#L15-L24)
 - [server.js:115-126](file://biryanibox-backend/server.js#L115-L126)
 - [payments.js:77-116](file://biryanibox-backend/routes/payments.js#L77-L116)
+- [payments.js:215-226](file://biryanibox-backend/routes/payments.js#L215-L226)
 - [Cart.jsx:833-840](file://biryanibox-frontend/src/pages/Cart.jsx#L833-L840)
 - [Checkout.jsx:516-518](file://biryanibox-frontend/src/pages/Checkout.jsx#L516-L518)
 
@@ -431,24 +435,27 @@ The table token system provides secure, time-limited authentication for dine-in 
 ## User Feedback Enhancements
 
 ### Improved Error Handling and Status Indicators
-The payment system now provides enhanced user feedback for various edge cases and error scenarios.
+The payment system now provides enhanced user feedback for various edge cases and error scenarios, with particular focus on payment mode visibility.
 
 **Payment Mode Feedback:**
 - "Test mode" badge displayed prominently when operating in test environment
 - Clear messaging about test charges not being real money
 - Visual distinction between test and live payment flows
+- Consistent mode indication across all payment-related UI components
 
 **Edge Case Handling:**
 - Insufficient funds detection with specific error messages
 - Network connectivity issues with retry suggestions
 - Invalid payment signatures with clear next steps
 - Expired payment sessions with automatic renewal prompts
+- **Enhanced**: Better error handling for unconfigured payment systems
 
 **Status Communication:**
 - Real-time payment status updates during modal interactions
 - Clear success/failure indicators with actionable next steps
 - Order tracking integration for post-payment visibility
 - Retry mechanisms for transient failures
+- **Enhanced**: Test mode awareness in all payment status displays
 
 **Accessibility Improvements:**
 - Screen reader friendly error messages
@@ -510,6 +517,7 @@ TablesRoute --> Prisma
 - Timeout protection: Provider calls use a timeout to avoid hanging requests under poor connectivity.
 - **Enhanced**: Token caching for QR codes reduces database queries for repeated table scans.
 - **Enhanced**: Payment mode detection is performed once at startup and cached for subsequent requests.
+- **Enhanced**: Mode information is included in payment session responses to avoid additional configuration calls.
 
 ## Troubleshooting Guide
 Common issues and resolutions:
@@ -523,6 +531,7 @@ Common issues and resolutions:
 - **"Test mode" unexpected charges**: Verify Razorpay key prefix and environment configuration.
 - **QR token expired**: Generate a new token from the staff dashboard; expired tokens are automatically rejected.
 - **Payment mode mismatch**: Ensure frontend receives the same mode as the server; check network responses.
+- **"Unconfigured" mode**: Check that RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are properly set in environment variables.
 
 Operational tips:
 - Inspect the Payment record's `status`, `error_code`, and `error_message` for diagnostics.
@@ -530,6 +539,8 @@ Operational tips:
 - Confirm webhook mounting order: raw body parsing must precede JSON parsing so HMAC is computed over exact bytes.
 - Monitor boot logs for payment mode detection and configuration warnings.
 - Use the public config endpoint to verify payment setup without exposing secrets.
+- **Enhanced**: Check for production warnings when test keys are deployed to production environments.
+- **Enhanced**: Verify that the `/api/payments/config` endpoint returns the expected mode value.
 
 **Section sources**
 - [payments.js:34-200](file://biryanibox-backend/routes/payments.js#L34-L200)
@@ -540,4 +551,4 @@ Operational tips:
 ## Conclusion
 The payment integration enforces strong security and consistency by keeping monetary authority on the server, verifying all provider responses cryptographically, and updating related records atomically. The frontend focuses on user experience and reliable modal handling, while the backend coordinates provider sessions, signature verification, and reconciliation through well-defined endpoints and a lean service layer. 
 
-**Enhanced capabilities** now include automatic payment mode detection that prevents accidental live charges, comprehensive table token integration for secure dine-in ordering, and improved user feedback for edge cases. With proper configuration and monitoring, this design supports robust online payments for dine-in, pickup, and delivery orders while providing clear operational visibility and security guarantees.
+**Enhanced capabilities** now include automatic payment mode detection that prevents accidental live charges, comprehensive table token integration for secure dine-in ordering, and improved user feedback for edge cases. With proper configuration and monitoring, this design supports robust online payments for dine-in, pickup, and delivery orders while providing clear operational visibility and security guarantees. The enhanced mode detection system ensures that test and live environments are clearly distinguished, preventing costly mistakes during development and deployment.

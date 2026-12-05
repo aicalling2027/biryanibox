@@ -181,12 +181,14 @@ const OverviewPane = ({ overview, connected, go, reload }) => {
 
 // ── WhatsApp connection ─────────────────────────────────────────────────────
 
-const webhookUrl = () => {
+/** The server's value wins: only the deployment knows its own public origin. */
+const webhookUrl = (fromServer) => {
+  if (fromServer) return fromServer;
   const base = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
   return `${String(base).replace(/\/+$/, '')}/whatsapp-automation/webhook`;
 };
 
-const WhatsAppPane = ({ account, reload, go }) => {
+const WhatsAppPane = ({ account, webhookUrl: configuredUrl, reload, go }) => {
   const { busy, flash, setFlash, run } = useAction();
   const [draft, setDraft] = useState(null);
   const [copied, setCopied] = useState('');
@@ -232,7 +234,7 @@ const WhatsAppPane = ({ account, reload, go }) => {
 
   if (!draft) return <Loading rows={4} />;
 
-  const url = webhookUrl();
+  const url = webhookUrl(configuredUrl);
 
   return (
     <Pane
@@ -563,7 +565,7 @@ export default function WhatsAppAutomation({ initialSub, onSubChange }) {
       case 'analytics':
         return <AnalyticsPane />;
       case 'whatsapp':
-        return <WhatsAppPane account={account} reload={() => context.reload(true)} go={go} />;
+        return <WhatsAppPane account={account} webhookUrl={overview?.webhook_url} reload={() => context.reload(true)} go={go} />;
       case 'team':
         return <TeamPane />;
       case 'profile':

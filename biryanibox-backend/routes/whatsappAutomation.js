@@ -56,6 +56,17 @@ const startOfToday = () => {
 
 // ── Meta webhook (public) ────────────────────────────────────────────────────
 
+/**
+ * The URL Meta must reach for the handshake. Only the deployment knows its own
+ * public origin, so the server reports it rather than letting the browser infer
+ * one from its build-time VITE_API_URL — which is where a stale or localhost
+ * value used to end up pasted into Meta's dashboard.
+ */
+const publicWebhookUrl = () => {
+  const configured = String(process.env.WHATSAPP_WEBHOOK_PUBLIC_URL || '').trim();
+  return configured ? configured.replace(/\/+$/, '') : null;
+};
+
 // GET /api/whatsapp-automation/webhook — Meta's one-time subscription check.
 router.get('/webhook', async (req, res) => {
   const mode = req.query['hub.mode'];
@@ -68,7 +79,15 @@ router.get('/webhook', async (req, res) => {
 
   try {
     const account = await prisma.whatsAppAccount.findFirst();
-    const expected = account?.verify_token || process.env.WHATSAPP_VERIFY_TOKEN || '';
+    // The row's own token wins, because it is the one the screen hands to the
+    // operator. Both deployment names are read: the variable shipped first as
+    // WHATSAPP_VERIFY_TOKEN, and a .env written from the other project uses the
+    // longer WHATSAPP_WEBHOOK_VERIFY_TOKEN. Reading one name only is why a
+    // correct token answered 403 here for both right and wrong values.
+    const expected = account?.verify_token
+      || process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN
+      || process.env.WHATSAPP_VERIFY_TOKEN
+      || '';
 
     if (!expected || !safeEqual(expected, token)) {
       console.warn('[WhatsApp] Webhook handshake rejected: verify token does not match');
@@ -293,6 +312,7 @@ router.get('/overview', ...admin, async (req, res, next) => {
         // anything real to answer from, without a second round trip.
         ai_facts: Boolean(String(settings.knowledge || '').trim()),
         ai_enabled: Boolean(settings.ai_enabled),
+        webhook_url: publicWebhookUrl(),
         stats: {
           contacts,
           open_conversations: openConversations,
@@ -317,7 +337,7 @@ router.get('/overview', ...admin, async (req, res, next) => {
 
 router.get('/account', ...admin, async (req, res, next) => {
   try {
-    res.json({ success: true, data: accountView(await wa.getAccount()) });
+    res.json({ success: true, data: accountView(await wa.getAccount()), webhook_url: publicWebhookUrl() });
   } catch (err) { next(err); }
 });
 
