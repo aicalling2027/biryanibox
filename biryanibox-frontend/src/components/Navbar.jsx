@@ -67,6 +67,7 @@ const Navbar = () => {
     { name: 'Gift Cards',   href: '/gift-cards'   },
     { name: 'Catering',     href: '/catering'     },
     { name: 'Games',        href: '/games'        },
+    { name: 'Party',        href: '/party'        },
   ];
 
   const handleNavClick = (href) => {
@@ -105,6 +106,10 @@ const Navbar = () => {
           document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
         }, 350);
       }
+    } else if (href === '/party') {
+      // The party games are their own app mounted on this origin. This has to be a
+      // full page navigation — react-router would otherwise own /party and 404.
+      window.location.assign(href);
     } else {
       navigate(href);
     }

@@ -1,0 +1,1 @@
+Single-process Express server that mounts per-domain route modules under /api/*, shares a Prisma-on-Supabase Postgres client, global auth/error middleware, and two cron-like background jobs.

@@ -1092,9 +1092,206 @@ model Payment {
   updated_at DateTime @updatedAt
 
   order Order @relation(fields: [order_id], references: [id], onDelete: Cascade)
-  user  User? @relation(fields: [user_id], references: [id], onDelete: SetNull)
+  user  User? @relation(fields: [user_id], references: [id], onDelete: SetNull) 
 
   @@index([status])
   @@index([user_id])
   @@map("payments")
+}
+
+// ─── WhatsApp Automation ──────────────────────────────────────────────────────
+// Native port of the standalone whatsappaotms product. The restaurant is a
+// single workspace, so the account, business profile and AI settings are
+// singletons. Everything else is ordinary CRUD the admin panel drives directly.
+// access_token / verify_token are server-side secrets: every response strips
+// them and only reports whether a token is stored.
+
+model WhatsAppAccount {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  phone_number_id String?
+  waba_id         String?
+  business_name   String?  @default("")
+  // Filled by POST /account/verify from Meta's own answer, so the card shows
+  // the number customers actually see instead of the id the operator pasted.
+  display_phone_number String?
+  verified_name        String?
+  quality_rating       String?
+  access_token    String?
+  verify_token    String?
+  // disconnected | pending | connected | error
+  status          String   @default("disconnected")
+  last_error      String?
+  verified_at     DateTime?
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@map("whatsapp_accounts")
+}
+
+model WhatsAppProfile {
+  // Singleton row: id is always 'profile'.
+  id String @id @default("profile")
+
+  display_name String @default("")
+  about        String @default("")
+  address      String @default("")
+  hours        String @default("")
+  website      String @default("")
+
+  updated_at DateTime @updatedAt
+
+  @@map("whatsapp_profiles")
+}
+
+model WhatsAppSettings {
+  // Singleton row: id is always 'settings'. Holds the AI assistant switches.
+  id String @id @default("settings")
+
+  ai_enabled         Boolean @default(false)
+  auto_reply         Boolean @default(false)
+  business_hours_only Boolean @default(false)
+  ai_tone            String  @default("friendly")
+  greeting           String  @default("")
+  knowledge          String  @default("")
+
+  updated_at DateTime @updatedAt
+
+  @@map("whatsapp_settings")
+}
+
+model WhatsAppContact {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  phone String  @unique
+  name  String  @default("")
+  email String?
+  tags  String[] @default([])
+  notes String  @default("")
+
+  created_at DateTime @default(now())
+
+  conversations WhatsAppConversation[]
+
+  @@map("whatsapp_contacts")
+}
+
+model WhatsAppConversation {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  contact_id String
+  // open | closed
+  status         String   @default("open")
+  unread         Int      @default(0)
+  last_message_at DateTime @default(now())
+
+  contact  WhatsAppContact   @relation(fields: [contact_id], references: [id], onDelete: Cascade)
+  messages WhatsAppMessage[]
+
+  @@index([last_message_at])
+  @@index([status])
+  @@map("whatsapp_conversations")
+}
+
+model WhatsAppMessage {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  conversation_id String
+  // in | out
+  direction String
+  body      String
+  // text | template | media | note | ai
+  message_type String @default("text")
+  // sent | delivered | read | failed | received
+  status String @default("sent")
+  // Meta's `wamid`, kept so delivery/read receipts in the webhook can be
+  // matched back to the row that sent them. Inbound rows carry none.
+  meta_id String?
+  error  String?
+
+  created_at DateTime @default(now())
+
+  conversation WhatsAppConversation @relation(fields: [conversation_id], references: [id], onDelete: Cascade)
+
+  @@index([conversation_id, created_at])
+  @@index([meta_id])
+  @@map("whatsapp_messages")
+}
+
+model WhatsAppTemplate {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  name     String
+  // MARKETING | UTILITY | AUTHENTICATION
+  category String @default("MARKETING")
+  language String @default("en")
+  header   String @default("")
+  body     String
+  footer   String @default("")
+  variables String[] @default([])
+  // draft | pending | approved | rejected
+  status   String @default("draft")
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  campaigns WhatsAppCampaign[]
+
+  @@unique([name, language])
+  @@map("whatsapp_templates")
+}
+
+model WhatsAppCampaign {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  name         String
+  template_id  String?
+  // Contact tag used to build the audience; empty string means everyone.
+  audience_tag String    @default("")
+  scheduled_at DateTime?
+  // draft | scheduled | sending | sent | failed
+  status       String    @default("draft")
+  recipients   Int       @default(0)
+  delivered    Int       @default(0)
+  failed       Int       @default(0)
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  template WhatsAppTemplate? @relation(fields: [template_id], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@map("whatsapp_campaigns")
+}
+
+model WhatsAppBot {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  name    String
+  keyword String @default("")
+  // keyword | any | new_contact
+  trigger_type String @default("keyword")
+  reply    String
+  enabled  Boolean @default(true)
+  hits     Int     @default(0)
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@map("whatsapp_bots")
+}
+
+model WhatsAppTeamMember {
+  id String @id @default(dbgenerated("substr(replace(gen_random_uuid()::text, '-', ''), 1, 24)"))
+
+  // Business User.id from the ERP — no FK so removing a staff row never
+  // strands an automation permission.
+  user_id String @unique
+  // admin | agent | viewer
+  role    String @default("agent")
+
+  created_at DateTime @default(now())
+
+  @@map("whatsapp_team_members")
 }

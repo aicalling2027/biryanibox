@@ -46,6 +46,10 @@ app.use(cors({
 // first and every other route still gets parsed JSON.
 app.use('/api/payments/webhook', express.raw({ type: 'application/json', limit: '1mb' }));
 
+// Meta signs the webhook delivery with HMAC over the exact bytes too, so this
+// route keeps its raw body for the same reason.
+app.use('/api/whatsapp-automation/webhook', express.raw({ type: 'application/json', limit: '5mb' }));
+
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 
@@ -79,6 +83,7 @@ app.use('/api/budget',        require('./routes/Budget'));
 app.use('/api/waste',         require('./routes/Waste'));
 app.use('/api/delivery-pricing', require('./routes/deliveryPricing'));
 app.use('/api/payments',        require('./routes/payments'));
+app.use('/api/whatsapp-automation', require('./routes/whatsappAutomation'));
 
 app.get('/', (req, res) => res.json({ message: 'Biryani Box API Running', status: 'ok' }));
 

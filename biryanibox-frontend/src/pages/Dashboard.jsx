@@ -13,6 +13,7 @@ import {
   Mail, User, Shield, AlertTriangle, Play, CheckSquare, Utensils,
   Timer, ToggleLeft, ToggleRight, Hash, Briefcase, CheckCircle, XCircle,
   Activity, BarChart2, TrendingUp as Trend, Truck, QrCode, Upload,
+  MessageCircle,
 } from 'lucide-react';
 import { useAuth, useOrders } from '../context/useContextHooks';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -22,6 +23,7 @@ import {
   menuAPI, cateringAPI, leavesAPI, deliveryAPI, budgetAPI, wasteAPI,
 } from '../services/api';
 import POS from '../components/POS';
+import WhatsAppAutomation from '../components/whatsapp/WhatsAppAutomation';
 import TableQRModal, { TableQRThumb } from '../components/TableQR';
 import { SpiceMeter, SpicePicker } from '../components/SpiceMeter';
 import { resolveMenuImage } from '../utils/menuImage';
@@ -97,12 +99,13 @@ const Sidebar = React.memo(({ activeTab, setActiveTab, user, unreadAnnouncements
     { id: 'customers',     label: 'Customers',        icon: Users,           section: 'Partners', roles: ['owner'] },
     { id: 'finance',       label: 'Finance Center',   icon: DollarSign,      section: 'Business', roles: ['owner', 'manager'] },
     { id: 'feedback',      label: 'Feedback Box',     icon: MessageSquare,   section: 'Business', roles: ['owner', 'manager'] },
+    { id: 'automation',    label: 'WhatsApp Automation', icon: MessageCircle, section: 'Automation', roles: ['owner', 'manager'] },
     { id: 'waiter_bonus',  label: 'My Bonus',         icon: Award,           section: 'Account',  roles: ['waiter'] },
     { id: 'staff',         label: 'My Profile',       icon: User,            section: 'Account',  roles: ['owner', 'manager', 'waiter', 'chef'] },
   ];
   
   // Render order of sections; a section with no visible item is dropped below
-  const SECTION_ORDER = ['Overview', 'Orders', 'Floor', 'Kitchen', 'Menu', 'Team', 'Partners', 'Business', 'Account'];
+  const SECTION_ORDER = ['Overview', 'Orders', 'Floor', 'Kitchen', 'Menu', 'Team', 'Partners', 'Business', 'Automation', 'Account'];
   
   // Hide Riders Hub from dine-in waiters (those with assigned tables)
   const items = allItems.filter(i => {
@@ -10401,6 +10404,7 @@ const navigate = useNavigate();
     announcements: 'Announcements', leaves: 'Leave Module', shifts: 'Shift Logs',
     staffmgmt: 'Staff Management', finance: 'Finance Center', riders: 'Riders Hub', waste_chef: 'Waste Log',
     customers: 'Customers',
+    automation: 'WhatsApp Automation',
     my_orders: 'My Orders', waiter_bonus: 'My Bonus', chef_orders: 'Order History', staff: 'My Profile',
   };
 
@@ -10664,6 +10668,16 @@ const navigate = useNavigate();
             {activeTab === 'finance' && isAdmin && (
               <MotionDiv key="finance" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
                 <FinanceCenter orders={orders} />
+              </MotionDiv>
+            )}
+
+            {/* WHATSAPP AUTOMATION — standalone module behind one tab */}
+            {activeTab === 'automation' && isAdmin && (
+              <MotionDiv key="automation" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                <WhatsAppAutomation
+                  initialSub={searchParams.get('sub') || 'overview'}
+                  onSubChange={(sub) => setSearchParams({ tab: 'automation', sub })}
+                />
               </MotionDiv>
             )}
 

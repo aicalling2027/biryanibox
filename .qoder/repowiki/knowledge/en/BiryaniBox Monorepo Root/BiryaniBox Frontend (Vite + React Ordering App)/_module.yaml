@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: biryani_box_frontend
-title: BiryaniBox Frontend (Vite + React SPA)
+title: BiryaniBox Frontend (Vite + React Ordering App)
 scope:
     - biryanibox-frontend/
 source_files: []

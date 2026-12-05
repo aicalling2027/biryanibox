@@ -16,6 +16,12 @@
 - [deliveryPricing.js](file://biryanibox-backend/routes/deliveryPricing.js)
 </cite>
 
+## Update Summary
+**Changes Made**
+- Updated the Error Handling Middleware section to reflect Prisma-specific error codes and improved HTTP status code mapping.
+- Enhanced the Troubleshooting Guide with specific Prisma error scenarios.
+- Updated diagram sources to reference the corrected errorHandler.js implementation.
+
 ## Table of Contents
 1. [Introduction](#introduction)
 2. [Project Structure](#project-structure)
@@ -56,10 +62,10 @@ Notify --> Prisma
 **Diagram sources**
 - [server.js:1-78](file://biryanibox-backend/server.js#L1-L78)
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
-- [errorHandler.js:1-23](file://biryanibox-backend/middleware/errorHandler.js#L1-L23)
+- [errorHandler.js:1-32](file://biryanibox-backend/middleware/errorHandler.js#L1-L32)
 - [userService.js:1-85](file://biryanibox-backend/services/userService.js#L1-L85)
 - [deliveryPricingService.js:1-231](file://biryanibox-backend/services/deliveryPricingService.js#L1-L231)
-- [dashboardReports.js:1-336](file://biryanibox-backend/services/reports/dashboardReports.js#L1-L336)
+- [dashboardReports.js:1-382](file://biryanibox-backend/services/reports/dashboardReports.js#L1-L382)
 - [notify.js:1-64](file://biryanibox-backend/utils/notify.js#L1-L64)
 - [serialize.js:1-77](file://biryanibox-backend/utils/serialize.js#L1-L77)
 
@@ -68,7 +74,7 @@ Notify --> Prisma
 
 ## Core Components
 - Authentication and authorization middleware: JWT verification, optional guest mode, role checks, and staff check-in enforcement.
-- Centralized error handler: normalized responses for common database and validation errors.
+- Centralized error handler: normalized responses for Prisma ORM errors including unique constraint violations, record not found, and foreign key violations.
 - User service: password hashing/comparison, name field resolution, OTP generation, and token signing.
 - Delivery pricing service: dynamic fee calculation using Google Distance Matrix or Haversine fallback, time-based surcharges, surge multipliers, small-order fees, and free-delivery thresholds.
 - Dashboard reports: raw SQL aggregation for revenue, order pipeline, top dishes, financials, staff performance, and inventory alerts.
@@ -76,10 +82,10 @@ Notify --> Prisma
 
 **Section sources**
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
-- [errorHandler.js:1-23](file://biryanibox-backend/middleware/errorHandler.js#L1-L23)
+- [errorHandler.js:1-32](file://biryanibox-backend/middleware/errorHandler.js#L1-L32)
 - [userService.js:1-85](file://biryanibox-backend/services/userService.js#L1-L85)
 - [deliveryPricingService.js:1-231](file://biryanibox-backend/services/deliveryPricingService.js#L1-L231)
-- [dashboardReports.js:1-336](file://biryanibox-backend/services/reports/dashboardReports.js#L1-L336)
+- [dashboardReports.js:1-382](file://biryanibox-backend/services/reports/dashboardReports.js#L1-L382)
 - [notify.js:1-64](file://biryanibox-backend/utils/notify.js#L1-L64)
 - [serialize.js:1-77](file://biryanibox-backend/utils/serialize.js#L1-L77)
 
@@ -146,36 +152,36 @@ Attach --> Next(["next()"])
 
 ### Error Handling Middleware
 Responsibilities:
-- Normalize errors into consistent JSON responses.
-- Map known error types to appropriate status codes.
+- Normalize Prisma ORM errors into consistent JSON responses.
+- Map specific Prisma error codes to appropriate HTTP status codes.
 
-Common mappings:
-- CastError → 404 Resource not found.
-- Duplicate key code → 400 with field message.
-- Validation error → 400 with joined messages.
+Updated Prisma error mappings:
+- P2002 Unique constraint violation → 409 Conflict with field-specific message.
+- P2025 Record not found → 404 Resource not found.
+- P2003 Foreign key violation → 400 Bad request with descriptive message.
 - Default → 500 Server Error.
 
 ```mermaid
 flowchart TD
-Err(["Unhandled Error"]) --> Classify["Classify Error Type"]
-Classify --> Cast{"CastError?"}
-Cast --> |Yes| E404["404 Resource not found"]
-Cast --> |No| Dup{"Duplicate Key?"}
-Dup --> |Yes| E400Dup["400 Field already exists"]
-Dup --> |No| Val{"ValidationError?"}
-Val --> |Yes| E400Val["400 Validation messages"]
-Val --> |No| E500["500 Server Error"]
-E404 --> Respond["JSON Response"]
-E400Dup --> Respond
-E400Val --> Respond
+Err(["Unhandled Error"]) --> Classify["Classify Prisma Error Code"]
+Classify --> P2002{"P2002 Unique Constraint?"}
+P2002 --> |Yes| E409["409 Conflict - Field already exists"]
+P2002 --> |No| P2025{"P2025 Record Not Found?"}
+P2025 --> |Yes| E404["404 Resource not found"]
+P2025 --> |No| P2003{"P2003 Foreign Key Violation?"}
+P2003 --> |Yes| E400FK["400 Bad Request - Referenced record missing"]
+P2003 --> |No| E500["500 Server Error"]
+E409 --> Respond["JSON Response"]
+E404 --> Respond
+E400FK --> Respond
 E500 --> Respond
 ```
 
 **Diagram sources**
-- [errorHandler.js:1-23](file://biryanibox-backend/middleware/errorHandler.js#L1-L23)
+- [errorHandler.js:1-32](file://biryanibox-backend/middleware/errorHandler.js#L1-L32)
 
 **Section sources**
-- [errorHandler.js:1-23](file://biryanibox-backend/middleware/errorHandler.js#L1-L23)
+- [errorHandler.js:1-32](file://biryanibox-backend/middleware/errorHandler.js#L1-L32)
 
 ### User Service
 Responsibilities:
@@ -280,11 +286,11 @@ Assemble --> Resp(["JSON Response"])
 
 **Diagram sources**
 - [dashboard.js:1-249](file://biryanibox-backend/routes/dashboard.js#L1-L249)
-- [dashboardReports.js:1-336](file://biryanibox-backend/services/reports/dashboardReports.js#L1-L336)
+- [dashboardReports.js:1-382](file://biryanibox-backend/services/reports/dashboardReports.js#L1-L382)
 
 **Section sources**
 - [dashboard.js:1-249](file://biryanibox-backend/routes/dashboard.js#L1-L249)
-- [dashboardReports.js:1-336](file://biryanibox-backend/services/reports/dashboardReports.js#L1-L336)
+- [dashboardReports.js:1-382](file://biryanibox-backend/services/reports/dashboardReports.js#L1-L382)
 
 ### Notification Utility
 Responsibilities:
@@ -342,7 +348,7 @@ Fold --> Output["Mongoose-compatible JSON"]
 #### Creating a New Protected Route
 Steps:
 - Import `protect` and optionally `authorize` from the auth middleware.
-- Register the route in the server’s route mount list.
+- Register the route in the server's route mount list.
 - Validate input, call service functions, and serialize output.
 
 Reference paths:
@@ -395,10 +401,10 @@ Notify --> Prisma
 **Diagram sources**
 - [server.js:1-78](file://biryanibox-backend/server.js#L1-L78)
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
-- [errorHandler.js:1-23](file://biryanibox-backend/middleware/errorHandler.js#L1-L23)
+- [errorHandler.js:1-32](file://biryanibox-backend/middleware/errorHandler.js#L1-L32)
 - [userService.js:1-85](file://biryanibox-backend/services/userService.js#L1-L85)
 - [deliveryPricingService.js:1-231](file://biryanibox-backend/services/deliveryPricingService.js#L1-L231)
-- [dashboardReports.js:1-336](file://biryanibox-backend/services/reports/dashboardReports.js#L1-L336)
+- [dashboardReports.js:1-382](file://biryanibox-backend/services/reports/dashboardReports.js#L1-L382)
 - [notify.js:1-64](file://biryanibox-backend/utils/notify.js#L1-L64)
 - [serialize.js:1-77](file://biryanibox-backend/utils/serialize.js#L1-L77)
 
@@ -419,8 +425,14 @@ Common issues and resolutions:
 - 401 Unauthorized: Missing or invalid JWT; ensure Authorization header includes a valid bearer token.
 - 403 Forbidden: Insufficient role or check-in requirement; confirm user role and shift status.
 - 404 Resource not found: Invalid ID or deleted resource; verify IDs and existence.
-- 400 Validation/Duplicate: Malformed input or duplicate key; sanitize inputs and check uniqueness constraints.
+- 409 Conflict: Unique constraint violation (P2002); check for duplicate records and validate input uniqueness.
+- 400 Bad Request: Foreign key violation (P2003); ensure referenced records exist before creating dependent records.
 - 500 Server Error: Unexpected exception; inspect logs and error handler mapping.
+
+Prisma-specific troubleshooting:
+- **P2002 Unique Constraint**: When receiving 409 responses, check the `meta.target` field to identify which column(s) caused the conflict. The error message now includes the specific field names.
+- **P2025 Record Not Found**: When receiving 404 responses, verify that the requested resource exists and hasn't been deleted.
+- **P2003 Foreign Key Violation**: When receiving 400 responses, ensure all referenced parent records exist before attempting to create child records.
 
 Operational tips:
 - For email OTP flows, verify provider configuration and fallback behavior.
@@ -428,13 +440,13 @@ Operational tips:
 - For dashboard reports, validate date ranges and bucket units.
 
 **Section sources**
-- [errorHandler.js:1-23](file://biryanibox-backend/middleware/errorHandler.js#L1-L23)
+- [errorHandler.js:1-32](file://biryanibox-backend/middleware/errorHandler.js#L1-L32)
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
 - [deliveryPricingService.js:1-231](file://biryanibox-backend/services/deliveryPricingService.js#L1-L231)
-- [dashboardReports.js:1-336](file://biryanibox-backend/services/reports/dashboardReports.js#L1-L336)
+- [dashboardReports.js:1-382](file://biryanibox-backend/services/reports/dashboardReports.js#L1-L382)
 
 ## Conclusion
-The Biryani Box backend separates concerns cleanly: middleware handles security and errors, routes orchestrate requests, services encapsulate business logic, and utilities provide shared functionality. The design supports extensibility, robust error handling, and clear data contracts for the frontend.
+The Biryani Box backend separates concerns cleanly: middleware handles security and errors, routes orchestrate requests, services encapsulate business logic, and utilities provide shared functionality. The design supports extensibility, robust error handling with Prisma-specific error codes, and clear data contracts for the frontend.
 
 [No sources needed since this section summarizes without analyzing specific files]
 
@@ -468,3 +480,14 @@ Reference paths:
 Reference paths:
 - Notification insertion: [notify.js:39-61](file://biryanibox-backend/utils/notify.js#L39-L61)
 - Serialization helpers: [serialize.js:11-28](file://biryanibox-backend/utils/serialize.js#L11-L28)
+
+### How to Handle Prisma Errors in Custom Middleware
+When implementing custom middleware that interacts with Prisma:
+- Catch Prisma client exceptions and map them to appropriate HTTP status codes.
+- Use the same error codes handled by the central error handler (P2002, P2025, P2003).
+- Return consistent JSON response format with `success: false` and descriptive `message`.
+- Log detailed error information for debugging while keeping user-facing messages generic.
+
+Reference paths:
+- Error code patterns: [errorHandler.js:8-20](file://biryanibox-backend/middleware/errorHandler.js#L8-L20)
+- Consistent response format: [errorHandler.js:25-28](file://biryanibox-backend/middleware/errorHandler.js#L25-L28)

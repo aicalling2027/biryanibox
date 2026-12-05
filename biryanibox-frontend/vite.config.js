@@ -4,6 +4,14 @@ import react from '@vitejs/plugin-react';
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
+  server: {
+    // The party games (party-games/, Next.js) are served on this origin at
+    // /party. Locally that means proxying to the Next dev server; in production
+    // the host rewrites /party/* to that deployment (see party-games/README).
+    proxy: {
+      '/party': { target: 'http://127.0.0.1:3000', changeOrigin: false, ws: true },
+    },
+  },
   build: {
     rollupOptions: {
       output: {

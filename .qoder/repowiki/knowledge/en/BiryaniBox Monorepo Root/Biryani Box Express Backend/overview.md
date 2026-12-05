@@ -1,1 +1,0 @@
-Express server that wires per-domain route modules, shared Prisma/Supabase Postgres client, auth and error middleware, and reservation/catering background jobs into a single /api/* REST surface.

@@ -485,3 +485,87 @@ export const deliveryPricingAPI = {
   updateConfig: (body) =>
     request('/delivery-pricing/config', { method: 'PUT', body: JSON.stringify(body) }),
 };
+
+// ── WHATSAPP AUTOMATION ───────────────────────────────────────────
+// Owner/manager only. The Meta webhook is server-side; nothing here calls Meta
+// directly — a send the server could not deliver comes back as `delivered:false`
+// with `error` set instead of throwing.
+const WA = '/whatsapp-automation';
+const waPost = (path, body) => request(`${WA}${path}`, { method: 'POST', body: JSON.stringify(body || {}) });
+const waPut  = (path, body) => request(`${WA}${path}`, { method: 'PUT',  body: JSON.stringify(body || {}) });
+const waPatch = (path, body) => request(`${WA}${path}`, { method: 'PATCH', body: JSON.stringify(body || {}) });
+const waDel  = (path) => request(`${WA}${path}`, { method: 'DELETE' });
+
+export const whatsappAutomationAPI = {
+  overview:        () => request(`${WA}/overview`),
+
+  // Connection
+  getAccount:      () => request(`${WA}/account`),
+  updateAccount:   (body) => waPut('/account', body),
+  verifyAccount:   () => waPost('/account/verify'),
+  disconnect:      () => waPost('/account/disconnect'),
+
+  // Business profile
+  getProfile:      () => request(`${WA}/profile`),
+  updateProfile:   (body) => waPut('/profile', body),
+
+  // Assistant settings
+  getSettings:     () => request(`${WA}/settings`),
+  updateSettings:  (body) => waPut('/settings', body),
+  getAi:           () => request(`${WA}/ai`),
+  testAi:          (question) => waPost('/ai/test', { question }),
+
+  // Templates
+  templates: {
+    list:   () => request(`${WA}/templates`),
+    create: (body) => waPost('/templates', body),
+    update: (id, body) => waPut(`/templates/${id}`, body),
+    remove: (id) => waDel(`/templates/${id}`),
+  },
+
+  // Campaigns
+  campaigns: {
+    list:   () => request(`${WA}/campaigns`),
+    create: (body) => waPost('/campaigns', body),
+    update: (id, body) => waPut(`/campaigns/${id}`, body),
+    remove: (id) => waDel(`/campaigns/${id}`),
+    send:   (id) => waPost(`/campaigns/${id}/send`),
+  },
+
+  // Chat bots
+  bots: {
+    list:   () => request(`${WA}/bots`),
+    create: (body) => waPost('/bots', body),
+    update: (id, body) => waPut(`/bots/${id}`, body),
+    remove: (id) => waDel(`/bots/${id}`),
+  },
+
+  // Contacts
+  contacts: {
+    list:   (search = '') => request(`${WA}/contacts${search ? `?search=${encodeURIComponent(search)}` : ''}`),
+    create: (body) => waPost('/contacts', body),
+    update: (id, body) => waPut(`/contacts/${id}`, body),
+    remove: (id) => waDel(`/contacts/${id}`),
+  },
+
+  // Inbox
+  inbox: {
+    list:     (status = '') => request(`${WA}/inbox${status ? `?status=${status}` : ''}`),
+    get:      (id) => request(`${WA}/inbox/${id}`),
+    reply:    (id, text) => waPost(`/inbox/${id}/reply`, { text }),
+    aiReply:  (id) => waPost(`/inbox/${id}/ai-reply`),
+    markRead: (id) => waPost(`/inbox/${id}/read`),
+    update:   (id, body) => waPatch(`/inbox/${id}`, body),
+  },
+
+  analytics: (days = 30) => request(`${WA}/analytics?days=${days}`),
+
+  // Team & permissions
+  team: {
+    list:       () => request(`${WA}/team`),
+    candidates: () => request(`${WA}/team/candidates`),
+    add:        (body) => waPost('/team', body),
+    updateRole: (id, role) => waPut(`/team/${id}`, { role }),
+    remove:     (id) => waDel(`/team/${id}`),
+  },
+};

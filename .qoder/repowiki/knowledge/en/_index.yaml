@@ -3,7 +3,7 @@ schema_version: 1
 locale: en-US
 branch: main
 nodes_managed: true
-exported_at: "2026-12-04T10:25:16Z"
+exported_at: "2026-12-05T05:41:48Z"
 modules:
     "":
         dir_name: BiryaniBox Monorepo Root
@@ -29,8 +29,8 @@ modules:
         depends_on: []
         related_to: []
     biryani_box_backend:
-        dir_name: Biryani Box Express Backend
-        title: Biryani Box Express Backend
+        dir_name: Biryani Box Express API Server
+        title: Biryani Box Express API Server
         scope:
             - biryanibox-backend/
         source_files: []
@@ -135,8 +135,8 @@ modules:
         related_to:
             - path: biryani_box_backend/orders_cart_checkout
     biryani_box_frontend:
-        dir_name: BiryaniBox Frontend (Vite + React SPA)
-        title: BiryaniBox Frontend (Vite + React SPA)
+        dir_name: BiryaniBox Frontend (Vite + React Ordering App)
+        title: BiryaniBox Frontend (Vite + React Ordering App)
         scope:
             - biryanibox-frontend/
         source_files: []
