@@ -3,7 +3,7 @@ schema_version: 1
 locale: en-US
 branch: main
 nodes_managed: true
-exported_at: "2026-12-05T08:09:40Z"
+exported_at: "2026-12-05T11:08:45Z"
 modules:
     "":
         dir_name: BiryaniBox Monorepo Root
@@ -29,8 +29,8 @@ modules:
         depends_on: []
         related_to: []
     biryani_box_backend:
-        dir_name: BiryaniBox Express Backend Orchestrator
-        title: BiryaniBox Express Backend Orchestrator
+        dir_name: Biryani Box Express Backend Orchestrator
+        title: Biryani Box Express Backend Orchestrator
         scope:
             - biryanibox-backend/
         source_files: []

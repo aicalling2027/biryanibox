@@ -6,9 +6,18 @@
 - [whatsappaotms/Backend/prisma/schema.prisma](file://whatsappaotms/Backend/prisma/schema.prisma)
 - [biryanibox-backend/routes/whatsappAutomation.js](file://biryanibox-backend/routes/whatsappAutomation.js)
 - [biryanibox-backend/services/whatsappService.js](file://biryanibox-backend/services/whatsappService.js)
+- [biryanibox-backend/utils/secretBox.js](file://biryanibox-backend/utils/secretBox.js)
 - [biryanibox-backend/prisma/migrations/20261205061355_whatsapp_automation_module/migration.sql](file://biryanibox-backend/prisma/migrations/20261205061355_whatsapp_automation_module/migration.sql)
 - [biryanibox-backend/prisma/migrations/20261205061657_whatsapp_account_facts_and_wamid/migration.sql](file://biryanibox-backend/prisma/migrations/20261205061657_whatsapp_account_facts_and_wamid/migration.sql)
+- [biryanibox-backend/prisma/migrations/20261205120000_whatsapp_app_secret/migration.sql](file://biryanibox-backend/prisma/migrations/20261205120000_whatsapp_app_secret/migration.sql)
 </cite>
+
+## Update Summary
+**Changes Made**
+- Added new section documenting the WhatsApp App Secret encryption system
+- Updated WhatsAppAccount model documentation to include new security fields
+- Enhanced security considerations section with encryption details
+- Updated troubleshooting guide with encryption-related issues
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -18,13 +27,14 @@
 5. [Detailed Component Analysis](#detailed-component-analysis)
 6. [Dependency Analysis](#dependency-analysis)
 7. [Performance Considerations](#performance-considerations)
-8. [Troubleshooting Guide](#troubleshooting-guide)
-9. [Conclusion](#conclusion)
+8. [Security Enhancements](#security-enhancements)
+9. [Troubleshooting Guide](#troubleshooting-guide)
+10. [Conclusion](#conclusion)
 
 ## Introduction
 This document explains the WhatsApp database models used by the project, focusing on two related implementations:
-- The restaurant backend’s Prisma schema and migrations that add a lightweight WhatsApp automation module.
-- The standalone whatsappaotms product’s Prisma schema for a multi-tenant WhatsApp Business platform with inbox, templates, campaigns, analytics, agents, and CRM features.
+- The restaurant backend's Prisma schema and migrations that add a lightweight WhatsApp automation module with enhanced security.
+- The standalone whatsappaotms product's Prisma schema for a multi-tenant WhatsApp Business platform with inbox, templates, campaigns, analytics, agents, and CRM features.
 
 The goal is to make the data model clear without requiring deep code knowledge, while still providing precise references to the schema files and migrations where the models are defined.
 
@@ -33,7 +43,7 @@ The WhatsApp-related data models live under two Prisma schemas:
 - Restaurant backend: biryanibox-backend/prisma/schema.prisma
 - Standalone product: whatsappaotms/Backend/prisma/schema.prisma
 
-The restaurant backend also includes Express routes and a service layer that interact with these models and Meta’s Cloud API. Migrations show how the WhatsApp tables were introduced and extended.
+The restaurant backend also includes Express routes and a service layer that interact with these models and Meta's Cloud API. Migrations show how the WhatsApp tables were introduced and extended, including recent security enhancements for credential protection.
 
 ```mermaid
 graph TB
@@ -41,6 +51,7 @@ subgraph "Restaurant Backend"
 RSchema["Prisma Schema<br/>whatsapp_* models"]
 RRoutes["WhatsApp Automation Routes"]
 RService["WhatsApp Service"]
+RSecretBox["Secret Box Encryption"]
 end
 subgraph "Standalone Product"
 SSchema["Prisma Schema<br/>Workspace, ChannelAccount,<br/>Contact, Conversation, Message,<br/>Template, Campaign, Agent, Analytics"]
@@ -48,6 +59,8 @@ end
 RSchema --> RRoutes
 RRoutes --> RService
 RService --> RSchema
+RService --> RSecretBox
+RSecretBox --> RSchema
 SSchema -. "Separate product schema" .- RSchema
 ```
 
@@ -56,6 +69,7 @@ SSchema -. "Separate product schema" .- RSchema
 - [whatsappaotms/Backend/prisma/schema.prisma](file://whatsappaotms/Backend/prisma/schema.prisma)
 - [biryanibox-backend/routes/whatsappAutomation.js](file://biryanibox-backend/routes/whatsappAutomation.js)
 - [biryanibox-backend/services/whatsappService.js](file://biryanibox-backend/services/whatsappService.js)
+- [biryanibox-backend/utils/secretBox.js](file://biryanibox-backend/utils/secretBox.js)
 
 **Section sources**
 - [biryanibox-backend/prisma/schema.prisma](file://biryanibox-backend/prisma/schema.prisma)
@@ -65,7 +79,7 @@ SSchema -. "Separate product schema" .- RSchema
 Two distinct sets of WhatsApp models exist:
 
 - Restaurant backend (single workspace):
-  - whatsapp_accounts
+  - whatsapp_accounts (with enhanced security fields)
   - whatsapp_profiles
   - whatsapp_settings
   - whatsapp_contacts
@@ -86,7 +100,7 @@ Two distinct sets of WhatsApp models exist:
   - FollowUpTask, LeadAlert, CrmSettings
   - ChannelJob, InstagramEvent, WebhookHandshake, WebhookAttempt
 
-These models support connection management, inbound/outbound messaging, templates, campaigns, analytics, AI agents, and CRM routing.
+These models support connection management, inbound/outbound messaging, templates, campaigns, analytics, AI agents, and CRM routing with enhanced security for sensitive credentials.
 
 **Section sources**
 - [biryanibox-backend/prisma/schema.prisma](file://biryanibox-backend/prisma/schema.prisma)
@@ -97,6 +111,7 @@ At a high level:
 - Meta Cloud API sends webhooks for inbound messages and delivery/read receipts.
 - The restaurant backend persists contacts, conversations, and messages, then optionally replies via bot rules or an AI assistant.
 - The standalone product extends this with workspaces, channel accounts, templates, campaigns, analytics, agents, and CRM.
+- Sensitive credentials like Meta App Secrets are now encrypted using AES-256-GCM envelope encryption before storage.
 
 ```mermaid
 sequenceDiagram
@@ -104,8 +119,11 @@ participant Meta as "Meta Cloud API"
 participant Route as "WhatsApp Automation Route"
 participant DB as "WhatsApp Tables"
 participant Service as "WhatsApp Service"
+participant SecretBox as "Secret Box"
 Meta->>Route : POST /webhook (inbound + receipts)
 Route->>DB : Upsert contact/conversation/message
+Route->>SecretBox : Decrypt app_secret_cipher
+SecretBox-->>Route : app_secret (for signature verification)
 Route->>Service : Auto-reply (bot/AI) if enabled
 Service-->>Route : Reply text or template
 Route->>DB : Persist outbound message
@@ -117,12 +135,15 @@ Route->>DB : Update status from receipt
 **Diagram sources**
 - [biryanibox-backend/routes/whatsappAutomation.js](file://biryanibox-backend/routes/whatsappAutomation.js)
 - [biryanibox-backend/services/whatsappService.js](file://biryanibox-backend/services/whatsappService.js)
+- [biryanibox-backend/utils/secretBox.js](file://biryanibox-backend/utils/secretBox.js)
 - [biryanibox-backend/prisma/schema.prisma](file://biryanibox-backend/prisma/schema.prisma)
 
 ## Detailed Component Analysis
 
 ### Restaurant Backend WhatsApp Models
-The restaurant backend adds a compact WhatsApp automation module. Key entities include account configuration, business profile, settings, contacts, conversations, messages, templates, campaigns, bots, and team members.
+The restaurant backend adds a compact WhatsApp automation module with enhanced security. Key entities include account configuration with encrypted secrets, business profile, settings, contacts, conversations, messages, templates, campaigns, bots, and team members.
+
+**Updated** Added new security fields for Meta App Identity and encrypted secrets
 
 ```mermaid
 erDiagram
@@ -133,6 +154,8 @@ string waba_id
 string business_name
 string access_token
 string verify_token
+string meta_app_id
+string app_secret_cipher
 string status
 string last_error
 datetime verified_at
@@ -237,18 +260,21 @@ WHATSAPP_TEMPLATES ||--o{ WHATSAPP_CAMPAIGNS : "referenced by"
 - [biryanibox-backend/prisma/schema.prisma](file://biryanibox-backend/prisma/schema.prisma)
 - [biryanibox-backend/prisma/migrations/20261205061355_whatsapp_automation_module/migration.sql](file://biryanibox-backend/prisma/migrations/20261205061355_whatsapp_automation_module/migration.sql)
 - [biryanibox-backend/prisma/migrations/20261205061657_whatsapp_account_facts_and_wamid/migration.sql](file://biryanibox-backend/prisma/migrations/20261205061657_whatsapp_account_facts_and_wamid/migration.sql)
+- [biryanibox-backend/prisma/migrations/20261205120000_whatsapp_app_secret/migration.sql](file://biryanibox-backend/prisma/migrations/20261205120000_whatsapp_app_secret/migration.sql)
 
 Key behaviors:
 - Account verification updates status and stores display facts.
 - Inbound webhooks upsert contacts, open or reopen conversations, persist messages, and bump counters.
 - Auto-reply supports deterministic keyword bots first, then AI assistant fallback.
 - Templates and campaigns enable broadcast sends; campaign counts reflect actual outcomes.
+- **Enhanced Security**: Meta App Secrets are now encrypted using AES-256-GCM envelope encryption before storage, with the public Meta App ID stored separately for identification purposes.
 
 **Section sources**
 - [biryanibox-backend/routes/whatsappAutomation.js](file://biryanibox-backend/routes/whatsappAutomation.js)
 - [biryanibox-backend/services/whatsappService.js](file://biryanibox-backend/services/whatsappService.js)
 - [biryanibox-backend/prisma/migrations/20261205061355_whatsapp_automation_module/migration.sql](file://biryanibox-backend/prisma/migrations/20261205061355_whatsapp_automation_module/migration.sql)
 - [biryanibox-backend/prisma/migrations/20261205061657_whatsapp_account_facts_and_wamid/migration.sql](file://biryanibox-backend/prisma/migrations/20261205061657_whatsapp_account_facts_and_wamid/migration.sql)
+- [biryanibox-backend/prisma/migrations/20261205120000_whatsapp_app_secret/migration.sql](file://biryanibox-backend/prisma/migrations/20261205120000_whatsapp_app_secret/migration.sql)
 
 ### Standalone Product WhatsApp Models
 The standalone product defines a richer, multi-tenant schema centered around Workspaces and Channels. It includes inbox, templates, campaigns, analytics, AI agents, and CRM.
@@ -624,7 +650,7 @@ Key relationships and design choices:
 - Channel identity: ChannelAccount unifies WhatsApp and Instagram identities; WhatsApp-specific details live in WhatsAppAccount.
 - Inbox: Contact and Conversation form the thread; Message records both directions and media metadata.
 - Templates and Campaigns: templates are cached copies of Meta-approved content; campaigns materialize audiences and track per-recipient status.
-- Analytics: daily snapshots mirror Meta’s numbers; sync state tracks progress and errors.
+- Analytics: daily snapshots mirror Meta's numbers; sync state tracks progress and errors.
 - Agents and Knowledge: agents hold prompts and knowledge sources; chunks store embeddings for retrieval.
 - CRM: follow-up tasks and lead alerts integrate with routing and notifications.
 
@@ -632,23 +658,27 @@ Key relationships and design choices:
 - [whatsappaotms/Backend/prisma/schema.prisma](file://whatsappaotms/Backend/prisma/schema.prisma)
 
 ## Dependency Analysis
-The restaurant backend’s WhatsApp routes depend on:
+The restaurant backend's WhatsApp routes depend on:
 - Prisma client for all table operations.
 - WhatsApp service for Meta Graph calls and AI assistant logic.
-- Environment variables for tokens and API keys.
+- Secret box utility for encrypting/decrypting sensitive credentials.
+- Environment variables for tokens, API keys, and encryption keys.
 
 ```mermaid
 graph LR
 Routes["WhatsApp Automation Routes"] --> Prisma["Prisma Client"]
 Routes --> Service["WhatsApp Service"]
+Routes --> SecretBox["Secret Box"]
 Service --> Meta["Meta Graph API"]
 Service --> Prisma
+SecretBox --> Crypto["Node Crypto"]
 Prisma --> DB["PostgreSQL"]
 ```
 
 **Diagram sources**
 - [biryanibox-backend/routes/whatsappAutomation.js](file://biryanibox-backend/routes/whatsappAutomation.js)
 - [biryanibox-backend/services/whatsappService.js](file://biryanibox-backend/services/whatsappService.js)
+- [biryanibox-backend/utils/secretBox.js](file://biryanibox-backend/utils/secretBox.js)
 
 **Section sources**
 - [biryanibox-backend/routes/whatsappAutomation.js](file://biryanibox-backend/routes/whatsappAutomation.js)
@@ -663,12 +693,70 @@ Prisma --> DB["PostgreSQL"]
   - Campaigns store sent/delivered/failed/skipped counts written only by the runner.
 - Retention and pruning:
   - Webhook attempts are pruned after seven days.
-  - Analytics snapshots respect Meta’s retention limits and re-sync gaps.
+  - Analytics snapshots respect Meta's retention limits and re-sync gaps.
 - Concurrency:
   - Campaign recipients use claimedAt to allow safe retries.
   - Knowledge sources use lease tokens to prevent duplicate indexing.
+- **Encryption overhead**: AES-256-GCM encryption/decryption is performed only when needed (webhook signature verification), minimizing performance impact on regular operations.
 
-[No sources needed since this section provides general guidance]
+## Security Enhancements
+
+### Meta App Secret Encryption System
+
+**Updated** Added comprehensive encryption system for sensitive credentials
+
+The WhatsApp automation module now implements robust encryption for Meta App Secrets using AES-256-GCM envelope encryption. This enhancement addresses critical security concerns around credential storage and transmission.
+
+#### Encryption Format
+App secrets are stored in the following format: `v1.<iv>.<tag>.<ciphertext>`
+- **Version**: `v1` - identifies the encryption scheme version
+- **IV**: Initialization vector (12 bytes, base64url encoded)
+- **Tag**: Authentication tag (base64url encoded) 
+- **Ciphertext**: Encrypted secret data (base64url encoded)
+
+#### Security Features
+- **Authenticated Encryption**: AES-256-GCM provides both confidentiality and integrity
+- **Tamper Detection**: Corrupted or modified ciphertexts fail decryption rather than producing garbage
+- **Key Rotation Support**: Changing the encryption key invalidates all stored secrets (intended failure mode)
+- **Environment-Based Keys**: Encryption key derived from `WHATSAPP_ENCRYPTION_KEY` environment variable
+- **Lazy Key Loading**: Encryption key is derived lazily and cached per value to avoid startup failures
+
+#### Implementation Details
+- **Storage**: Only encrypted ciphertext is stored in `app_secret_cipher` column
+- **Retrieval**: Secrets are decrypted on-demand during webhook signature verification
+- **Validation**: Input validation ensures Meta App IDs are numeric (6-32 digits) and secrets are 32 hex characters
+- **Error Handling**: Specific error codes distinguish between missing keys, malformed data, and decryption failures
+
+```mermaid
+flowchart TD
+A[Meta App Secret Input] --> B[Validate Format]
+B --> C{Valid?}
+C --> |No| D[Return Validation Error]
+C --> |Yes| E[Encrypt with AES-256-GCM]
+E --> F[Generate IV & Tag]
+F --> G[Create v1.iv.tag.ciphertext]
+G --> H[Store in Database]
+H --> I[Webhook Signature Verification]
+I --> J[Decrypt on Demand]
+J --> K[Verify Signature]
+K --> L[Process Webhook]
+```
+
+**Diagram sources**
+- [biryanibox-backend/utils/secretBox.js](file://biryanibox-backend/utils/secretBox.js)
+- [biryanibox-backend/routes/whatsappAutomation.js](file://biryanibox-backend/routes/whatsappAutomation.js)
+
+#### Migration Strategy
+The migration `20261205120000_whatsapp_app_secret` adds new columns as nullable, ensuring backward compatibility:
+- Existing accounts continue to work without modification
+- No existing credentials are touched or migrated automatically
+- New accounts can immediately benefit from encrypted storage
+- Gradual adoption allows operators to update secrets at their convenience
+
+**Section sources**
+- [biryanibox-backend/utils/secretBox.js](file://biryanibox-backend/utils/secretBox.js)
+- [biryanibox-backend/routes/whatsappAutomation.js](file://biryanibox-backend/routes/whatsappAutomation.js)
+- [biryanibox-backend/prisma/migrations/20261205120000_whatsapp_app_secret/migration.sql](file://biryanibox-backend/prisma/migrations/20261205120000_whatsapp_app_secret/migration.sql)
 
 ## Troubleshooting Guide
 Common issues and where to look:
@@ -677,22 +765,27 @@ Common issues and where to look:
   - Check account.verify_token and environment variable.
 - Signature validation:
   - Ensure META_APP_SECRET is set and x-hub-signature-256 matches raw bytes.
+  - **New**: Check that `app_secret_cipher` contains valid encrypted data and `WHATSAPP_ENCRYPTION_KEY` is properly configured.
 - Delivery/read receipts not updating:
   - Confirm meta_id is stored on outbound messages and webhook payloads include statuses.
 - AI assistant not responding:
   - Validate OPENAI_API_KEY or OPENROUTER_API_KEY; check provider detection and timeout behavior.
 - Campaign send errors:
   - Ensure template exists and parameters match placeholders; check account connectivity.
+- **Encryption Issues**:
+  - **KEY_MISSING**: `WHATSAPP_ENCRYPTION_KEY` is missing or shorter than 32 characters
+  - **MALFORMED**: Stored ciphertext has incorrect format (expected `v1.iv.tag.ciphertext`)
+  - **UNDECRYPTABLE**: Encryption key rotation required - saved secrets cannot be opened with current key
+  - **ENCRYPTION_KEY_MISSING**: Server lacks proper encryption configuration for storing new secrets
 
 **Section sources**
 - [biryanibox-backend/routes/whatsappAutomation.js](file://biryanibox-backend/routes/whatsappAutomation.js)
 - [biryanibox-backend/services/whatsappService.js](file://biryanibox-backend/services/whatsappService.js)
+- [biryanibox-backend/utils/secretBox.js](file://biryanibox-backend/utils/secretBox.js)
 
 ## Conclusion
-The project implements two complementary WhatsApp data models:
-- A simple, single-workspace automation module in the restaurant backend for quick setup and basic automation.
+The project implements two complementary WhatsApp data models with enhanced security:
+- A simple, single-workspace automation module in the restaurant backend for quick setup and basic automation, now featuring AES-256-GCM encrypted credential storage.
 - A comprehensive, multi-tenant platform in the standalone product supporting inbox, templates, campaigns, analytics, AI agents, and CRM.
 
-Both rely on Prisma schemas and migrations to define tables, constraints, and indexes. The restaurant backend integrates tightly with Meta’s Cloud API and optional AI assistants, while the standalone product scales tenancy, security, and observability across channels and modules.
-
-[No sources needed since this section summarizes without analyzing specific files]
+Both rely on Prisma schemas and migrations to define tables, constraints, and indexes. The restaurant backend integrates tightly with Meta's Cloud API and optional AI assistants, while the standalone product scales tenancy, security, and observability across channels and modules. The recent addition of encrypted Meta App Secret storage significantly enhances the security posture of the WhatsApp automation system, protecting sensitive credentials even in the event of a database breach.
