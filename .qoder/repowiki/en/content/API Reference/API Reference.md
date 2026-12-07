@@ -9,11 +9,19 @@
 - [users.js](file://biryanibox-backend/routes/users.js)
 - [deliveries.js](file://biryanibox-backend/routes/deliveries.js)
 - [dashboard.js](file://biryanibox-backend/routes/dashboard.js)
+- [server.js](file://biryanibox-backend/server.js)
 - [auth.js](file://biryanibox-backend/middleware/auth.js)
 - [userService.js](file://biryanibox-backend/services/userService.js)
 - [serialize.js](file://biryanibox-backend/utils/serialize.js)
 - [prisma.js](file://biryanibox-backend/config/prisma.js)
 </cite>
+
+## Update Summary
+**Changes Made**
+- Added Health Check Endpoints section documenting the new `/api/health` endpoint with deployment revision information
+- Updated Project Structure diagram to include health endpoint
+- Enhanced Core Components section to mention operational health monitoring
+- Added troubleshooting guidance for health endpoint responses
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -27,7 +35,7 @@
 9. [Conclusion](#conclusion)
 
 ## Introduction
-This document provides comprehensive REST API documentation for the Biryani Box backend. It covers authentication, menu browsing, cart management, order processing, user administration, delivery logistics, and business operations endpoints. Each endpoint specifies HTTP methods, URL patterns, request/response schemas, authentication requirements, error responses, and practical client guidance.
+This document provides comprehensive REST API documentation for the Biryani Box backend. It covers authentication, menu browsing, cart management, order processing, user administration, delivery logistics, business operations, and operational health monitoring endpoints. Each endpoint specifies HTTP methods, URL patterns, request/response schemas, authentication requirements, error responses, and practical client guidance.
 
 The backend uses Express routes, Prisma ORM, JWT-based authentication, role-based authorization, and a consistent JSON envelope with `success`, `data`, `message`, and optional fields such as `count` or `total`.
 
@@ -38,6 +46,7 @@ The relevant backend code is organized by feature:
 - Services encapsulate domain logic such as password hashing, OTP generation, token signing, and reporting.
 - Utilities normalize IDs and fold Prisma relations into legacy Mongoose-compatible shapes.
 - Configuration exports a shared Prisma client instance.
+- Server-level endpoints provide operational health checks with deployment metadata.
 
 ```mermaid
 graph TB
@@ -48,6 +57,7 @@ Client --> Orders["Order Routes<br/>/api/orders/*"]
 Client --> Users["User Routes<br/>/api/users/*"]
 Client --> Deliveries["Delivery Routes<br/>/api/deliveries/*"]
 Client --> Dashboard["Dashboard Routes<br/>/api/dashboard/*"]
+Client --> Health["Health Endpoint<br/>/api/health"]
 Auth --> Middleware["Auth Middleware<br/>protect / authorize / requireCheckIn"]
 Orders --> Middleware
 Menu --> Middleware
@@ -60,6 +70,7 @@ Auth --> UserService["UserService<br/>hashPassword / signToken / generateOtp"]
 Orders --> Notify["Notify Helpers"]
 Deliveries --> Notify
 Dashboard --> Reports["Dashboard Reports Service"]
+Health --> Prisma
 ```
 
 **Diagram sources**
@@ -70,6 +81,7 @@ Dashboard --> Reports["Dashboard Reports Service"]
 - [users.js:1-307](file://biryanibox-backend/routes/users.js#L1-L307)
 - [deliveries.js:1-403](file://biryanibox-backend/routes/deliveries.js#L1-L403)
 - [dashboard.js:1-249](file://biryanibox-backend/routes/dashboard.js#L1-L249)
+- [server.js:90-122](file://biryanibox-backend/server.js#L90-L122)
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
 - [userService.js:1-85](file://biryanibox-backend/services/userService.js#L1-L85)
 - [serialize.js:1-77](file://biryanibox-backend/utils/serialize.js#L1-L77)
@@ -83,6 +95,7 @@ Dashboard --> Reports["Dashboard Reports Service"]
 - [users.js:1-307](file://biryanibox-backend/routes/users.js#L1-L307)
 - [deliveries.js:1-403](file://biryanibox-backend/routes/deliveries.js#L1-L403)
 - [dashboard.js:1-249](file://biryanibox-backend/routes/dashboard.js#L1-L249)
+- [server.js:90-122](file://biryanibox-backend/server.js#L90-L122)
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
 - [userService.js:1-85](file://biryanibox-backend/services/userService.js#L1-L85)
 - [serialize.js:1-77](file://biryanibox-backend/utils/serialize.js#L1-L77)
@@ -96,6 +109,7 @@ Dashboard --> Reports["Dashboard Reports Service"]
 - Users: List users, read own profile, update profile/password, create/update/delete staff, manage roles and status, loyalty adjustments.
 - Deliveries: Geocode address, list available/completed/my-active deliveries, stats, live locations, accept/skip/dispatch/status updates, location tracking.
 - Dashboard: Command hub overview, revenue charts, pipeline, top dishes, inventory alerts, financials, staff performance.
+- Health: Operational health monitoring with database connectivity checks, latency metrics, uptime tracking, and deployment revision information including commit hash and branch details.
 
 Common response envelope:
 - Success: `{ success: true, data: ... }`
@@ -106,6 +120,7 @@ Authentication:
 - Most endpoints require a valid JWT in the `Authorization: Bearer <token>` header.
 - Role-based access control restricts actions to specific roles.
 - Staff endpoints may require an active shift check-in.
+- Health endpoint requires no authentication and provides public operational status.
 
 **Section sources**
 - [auth.js:1-599](file://biryanibox-backend/routes/auth.js#L1-L599)
@@ -115,6 +130,7 @@ Authentication:
 - [users.js:1-307](file://biryanibox-backend/routes/users.js#L1-L307)
 - [deliveries.js:1-403](file://biryanibox-backend/routes/deliveries.js#L1-L403)
 - [dashboard.js:1-249](file://biryanibox-backend/routes/dashboard.js#L1-L249)
+- [server.js:90-122](file://biryanibox-backend/server.js#L90-L122)
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
 
 ## Architecture Overview
@@ -123,6 +139,7 @@ The API follows a layered architecture:
 - Route handlers validate input, enforce authentication and authorization, and delegate to Prisma queries.
 - Shared middleware ensures tokens are verified, roles are checked, and staff check-in is enforced where required.
 - Serialization utilities adapt Prisma outputs to maintain compatibility with existing frontend expectations.
+- Server-level health endpoints provide operational visibility without authentication requirements.
 
 ```mermaid
 sequenceDiagram
@@ -130,6 +147,7 @@ participant C as "Client"
 participant R as "Express Router"
 participant M as "Auth Middleware"
 participant S as "Service/Utils"
+participant H as "Health Handler"
 participant DB as "Prisma/Database"
 C->>R : "HTTP Request"
 R->>M : "protect / authorize / requireCheckIn"
@@ -141,6 +159,10 @@ S-->>R : "Results"
 R->>DB : "Query/Update"
 DB-->>R : "Data"
 R-->>C : "JSON Response"
+C->>H : "GET /api/health"
+H->>DB : "SELECT 1"
+DB-->>H : "Connection status"
+H-->>C : "Health status + build info"
 ```
 
 **Diagram sources**
@@ -148,9 +170,48 @@ R-->>C : "JSON Response"
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
 - [userService.js:1-85](file://biryanibox-backend/services/userService.js#L1-L85)
 - [serialize.js:1-77](file://biryanibox-backend/utils/serialize.js#L1-L77)
+- [server.js:90-122](file://biryanibox-backend/server.js#L90-L122)
 - [prisma.js:1-13](file://biryanibox-backend/config/prisma.js#L1-L13)
 
 ## Detailed Component Analysis
+
+### Health Check Endpoints
+Endpoints:
+- GET /api/health
+
+Authentication:
+- No authentication required - this is a public operational endpoint.
+
+Request/Response highlights:
+- Performs a database connectivity test using `SELECT 1` query.
+- Returns comprehensive health status including database connectivity, latency metrics, and uptime information.
+- Includes deployment revision information with commit hash (first 7 characters) and branch name for operational visibility.
+- On success: returns `status: 'ok'`, `database: 'up'`, `latency_ms`, `uptime_s`, and `build` information.
+- On failure: returns `status: 'degraded'`, `database: 'down'`, `message: 'Database unreachable'`, and `build` information with 503 status code.
+
+Error responses:
+- 503 when database is unreachable with detailed error logging.
+- All other errors handled by global error handler.
+
+Operational use cases:
+- Load balancer health checks and service discovery.
+- Deployment verification and rollback detection.
+- Monitoring system integration for alerting on service degradation.
+- CI/CD pipeline validation after deployments.
+
+```mermaid
+flowchart TD
+Start(["Health Check"]) --> QueryDB["Execute SELECT 1"]
+QueryDB --> Success{"Database OK?"}
+Success --> |Yes| ReturnOK["Return 200 OK<br/>status: ok<br/>database: up<br/>latency_ms<br/>uptime_s<br/>build info"]
+Success --> |No| ReturnDegraded["Return 503 Degraded<br/>status: degraded<br/>database: down<br/>message<br/>build info"]
+```
+
+**Diagram sources**
+- [server.js:90-122](file://biryanibox-backend/server.js#L90-L122)
+
+**Section sources**
+- [server.js:90-122](file://biryanibox-backend/server.js#L90-L122)
 
 ### Authentication Endpoints
 Endpoints:
@@ -489,6 +550,7 @@ Key dependencies:
 - UserService provides cryptographic and token utilities.
 - Serialize utilities ensure backward-compatible JSON shapes.
 - Prisma client connects to the database for all data operations.
+- Server-level health endpoint provides operational monitoring without authentication.
 
 ```mermaid
 graph LR
@@ -498,6 +560,7 @@ Routes --> Serialize["Serialize Utils"]
 Routes --> Prisma["Prisma Client"]
 Middleware --> Prisma
 UserService --> Prisma
+Health["Health Endpoint"] --> Prisma
 ```
 
 **Diagram sources**
@@ -505,6 +568,7 @@ UserService --> Prisma
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
 - [userService.js:1-85](file://biryanibox-backend/services/userService.js#L1-L85)
 - [serialize.js:1-77](file://biryanibox-backend/utils/serialize.js#L1-L77)
+- [server.js:90-122](file://biryanibox-backend/server.js#L90-L122)
 - [prisma.js:1-13](file://biryanibox-backend/config/prisma.js#L1-L13)
 
 **Section sources**
@@ -512,15 +576,18 @@ UserService --> Prisma
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
 - [userService.js:1-85](file://biryanibox-backend/services/userService.js#L1-L85)
 - [serialize.js:1-77](file://biryanibox-backend/utils/serialize.js#L1-L77)
+- [server.js:90-122](file://biryanibox-backend/server.js#L90-L122)
 - [prisma.js:1-13](file://biryanibox-backend/config/prisma.js#L1-L13)
 
 ## Performance Considerations
 - Use query filters to limit result sets (e.g., menu filters, order period filters).
 - Batch-fetch related data where possible (e.g., order items and delivery records).
 - Avoid unnecessary population; select only needed fields.
-- Leverage Prisma’s efficient queries and indexes.
+- Leverage Prisma's efficient queries and indexes.
 - Cache frequently accessed static data at the client layer when safe.
 - Monitor email provider health; fallback behavior prevents blocking OTP flows.
+- Health endpoint performs lightweight database connectivity checks suitable for frequent polling.
+- Build information caching avoids environment variable lookups on every health check.
 
 [No sources needed since this section provides general guidance]
 
@@ -532,13 +599,17 @@ Common issues and resolutions:
 - Email delivery failures: Configure RESEND_API_KEY or SMTP settings; local development logs OTPs when skipped.
 - Duplicate keys: Creating multiple deliveries for the same order returns 409; check existing records.
 - Stale menu items: Checkout returns 404 with stale_item_ids; prompt the user to refresh their cart.
+- Health endpoint returning 503: Database connection issues detected; check database connectivity and configuration.
+- Deployment version mismatch: Compare build.commit and build.branch fields to verify correct deployment version.
+- High latency in health checks: Monitor latency_ms field for performance degradation indicators.
 
 **Section sources**
 - [auth.js:1-599](file://biryanibox-backend/routes/auth.js#L1-L599)
 - [orders.js:503-797](file://biryanibox-backend/routes/orders.js#L503-L797)
 - [deliveries.js:380-403](file://biryanibox-backend/routes/deliveries.js#L380-L403)
+- [server.js:90-122](file://biryanibox-backend/server.js#L90-L122)
 
 ## Conclusion
-The Biryani Box API provides a robust, role-aware interface for authentication, menu management, cart and order processing, user administration, delivery logistics, and business analytics. Consistent JSON envelopes, strict validation, and clear error responses enable reliable client integrations. Follow the documented endpoints, authentication requirements, and error handling patterns to build secure and performant clients.
+The Biryani Box API provides a robust, role-aware interface for authentication, menu management, cart and order processing, user administration, delivery logistics, business analytics, and operational health monitoring. Consistent JSON envelopes, strict validation, and clear error responses enable reliable client integrations. The new health endpoint provides essential operational visibility with deployment revision information, enabling effective monitoring and deployment verification. Follow the documented endpoints, authentication requirements, and error handling patterns to build secure and performant clients.
 
 [No sources needed since this section summarizes without analyzing specific files]
