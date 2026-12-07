@@ -11,10 +11,10 @@
 
 ## Update Summary
 **Changes Made**
-- Added documentation for raw body parsing middleware used by Meta webhook signature verification.
-- Updated JSON and URL-encoded parsing configuration to reflect the new middleware order.
-- Added development server proxy settings for WhatsApp automation endpoints.
-- Enhanced troubleshooting guidance for webhook-related issues.
+- Updated CORS allowed origins to include the new ERP system domain `https://erp.aotms.com`.
+- Enhanced documentation for dynamic origin validation with trailing slash normalization.
+- Added troubleshooting guidance for ERP integration CORS issues.
+- Updated section sources to reflect current implementation details.
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -28,14 +28,14 @@
 9. [Conclusion](#conclusion)
 
 ## Introduction
-This document explains how the Express server is initialized and configured, focusing on CORS policy with dynamic origin validation, JSON and URL-encoded body parsing limits, request routing, error handling middleware, and global error catching patterns. It also provides guidance for middleware composition order, security headers, performance settings, CORS enforcement, input validation strategies, and error sanitization. **Updated** to include raw body parsing for webhook signature verification and development server proxy configurations.
+This document explains how the Express server is initialized and configured, focusing on CORS policy with dynamic origin validation, JSON and URL-encoded body parsing limits, request routing, error handling middleware, and global error catching patterns. It also provides guidance for middleware composition order, security headers, performance settings, CORS enforcement, input validation strategies, and error sanitization. **Updated** to include raw body parsing for webhook signature verification, development server proxy configurations, and ERP system integration support.
 
 ## Project Structure
-The backend entry point initializes Express, loads environment configuration, configures CORS, sets up specialized raw body parsing for webhooks, parses standard request bodies, mounts API routes, registers a root health endpoint, and installs a global error handler before starting the HTTP server. Background jobs are started after the server begins listening.
+The backend entry point initializes Express, loads environment configuration, configures CORS with ERP system support, sets up specialized raw body parsing for webhooks, parses standard request bodies, mounts API routes, registers a root health endpoint, and installs a global error handler before starting the HTTP server. Background jobs are started after the server begins listening.
 
 ```mermaid
 graph TB
-A["server.js<br/>Express app bootstrap"] --> B["CORS middleware<br/>dynamic origin check"]
+A["server.js<br/>Express app bootstrap"] --> B["CORS middleware<br/>dynamic origin check + ERP support"]
 A --> C["Raw body parsers<br/>Webhook endpoints"]
 A --> D["Body parsers<br/>JSON + URL-encoded"]
 A --> E["Route modules<br/>/api/*"]
@@ -47,18 +47,18 @@ K["package.json<br/>dependencies"] --> A
 ```
 
 **Diagram sources**
-- [server.js:1-137](file://biryanibox-backend/server.js#L1-L137)
-- [errorHandler.js:1-22](file://biryanibox-backend/middleware/errorHandler.js#L1-L22)
+- [server.js:1-388](file://biryanibox-backend/server.js#L1-L388)
+- [errorHandler.js:1-32](file://biryanibox-backend/middleware/errorHandler.js#L1-L32)
 - [vite.config.js:7-14](file://biryanibox-frontend/vite.config.js#L7-L14)
 - [package.json:16-30](file://biryanibox-backend/package.json#L16-L30)
 
 **Section sources**
-- [server.js:1-137](file://biryanibox-backend/server.js#L1-L137)
+- [server.js:1-388](file://biryanibox-backend/server.js#L1-L388)
 - [vite.config.js:1-55](file://biryanibox-frontend/vite.config.js#L1-L55)
 - [package.json:1-35](file://biryanibox-backend/package.json#L1-L35)
 
 ## Core Components
-- CORS policy with dynamic origin validation and Vercel deployment detection.
+- CORS policy with dynamic origin validation, Vercel deployment detection, and ERP system integration support.
 - Raw body parsing for webhook endpoints requiring signature verification.
 - JSON body parser with a 10 MB limit.
 - URL-encoded body parser with extended mode enabled.
@@ -68,27 +68,28 @@ K["package.json<br/>dependencies"] --> A
 - Development server proxy for WhatsApp automation endpoints.
 
 Key implementation references:
-- CORS setup and allowed origins: [server.js:14-42](file://biryanibox-backend/server.js#L14-L42)
-- Raw body parsing for webhooks: [server.js:44-51](file://biryanibox-backend/server.js#L44-L51)
-- Body parsing configuration: [server.js:53-54](file://biryanibox-backend/server.js#L53-L54)
-- Route mounting: [server.js:57-86](file://biryanibox-backend/server.js#L57-L86)
-- Root health endpoint: [server.js:88](file://biryanibox-backend/server.js#L88)
-- Error handler integration: [server.js:114](file://biryanibox-backend/server.js#L114), [errorHandler.js:1-22](file://biryanibox-backend/middleware/errorHandler.js#L1-L22)
+- CORS setup and allowed origins including ERP domain: [server.js:14-43](file://biryanibox-backend/server.js#L14-L43)
+- Raw body parsing for webhooks: [server.js:45-52](file://biryanibox-backend/server.js#L45-L52)
+- Body parsing configuration: [server.js:54-55](file://biryanibox-backend/server.js#L54-L55)
+- Route mounting: [server.js:57-87](file://biryanibox-backend/server.js#L57-L87)
+- Root health endpoint: [server.js:89](file://biryanibox-backend/server.js#L89)
+- Error handler integration: [server.js:125](file://biryanibox-backend/server.js#L125), [errorHandler.js:1-32](file://biryanibox-backend/middleware/errorHandler.js#L1-L32)
 - Client URL usage in auth routes: [auth.js:467-468](file://biryanibox-backend/routes/auth.js#L467-L468)
 - Development proxy configuration: [vite.config.js:7-14](file://biryanibox-frontend/vite.config.js#L7-L14)
 
 **Section sources**
-- [server.js:14-137](file://biryanibox-backend/server.js#L14-L137)
-- [errorHandler.js:1-22](file://biryanibox-backend/middleware/errorHandler.js#L1-L22)
+- [server.js:14-388](file://biryanibox-backend/server.js#L14-L388)
+- [errorHandler.js:1-32](file://biryanibox-backend/middleware/errorHandler.js#L1-L32)
 - [auth.js:467-468](file://biryanibox-backend/routes/auth.js#L467-L468)
 - [vite.config.js:7-14](file://biryanibox-frontend/vite.config.js#L7-L14)
 
 ## Architecture Overview
-The request lifecycle passes through CORS, specialized raw body parsers for webhooks, standard body parsers, route handlers, and finally the global error handler. The CORS function performs strict origin checks while allowing non-browser requests and any Vercel deployment origin. Webhook endpoints receive raw body content for signature verification before other middleware processes the request.
+The request lifecycle passes through CORS with ERP system support, specialized raw body parsers for webhooks, standard body parsers, route handlers, and finally the global error handler. The CORS function performs strict origin checks while allowing non-browser requests, any Vercel deployment origin, and the newly added ERP system domain. Webhook endpoints receive raw body content for signature verification before other middleware processes the request.
 
 ```mermaid
 sequenceDiagram
 participant Browser as "Browser"
+participant ERP as "ERP System"
 participant DevProxy as "Vite dev proxy"
 participant Server as "Express server.js"
 participant CORS as "CORS middleware"
@@ -96,6 +97,7 @@ participant RawParser as "Raw body parser"
 participant Routes as "Route handlers"
 participant Err as "errorHandler.js"
 Browser->>Server : HTTP Request
+ERP->>Server : HTTP Request (ERP Integration)
 Server->>CORS : Check Origin
 alt Allowed or no Origin header
 CORS-->>Server : Allow
@@ -117,16 +119,18 @@ DevProxy->>Server : Proxy WhatsApp automation
 ```
 
 **Diagram sources**
-- [server.js:14-54](file://biryanibox-backend/server.js#L14-L54)
-- [server.js:57-114](file://biryanibox-backend/server.js#L57-L114)
-- [errorHandler.js:1-22](file://biryanibox-backend/middleware/errorHandler.js#L1-L22)
+- [server.js:14-55](file://biryanibox-backend/server.js#L14-L55)
+- [server.js:57-125](file://biryanibox-backend/server.js#L57-L125)
+- [errorHandler.js:1-32](file://biryanibox-backend/middleware/errorHandler.js#L1-L32)
 - [vite.config.js:7-14](file://biryanibox-frontend/vite.config.js#L7-L14)
 
 ## Detailed Component Analysis
 
 ### CORS Policy and Dynamic Origin Validation
-- Allowed origins include local development URLs, known production domains, and additional values from `CLIENT_URL` split by commas.
-- Origins are normalized by trimming whitespace and removing trailing slashes.
+**Updated** The CORS configuration now includes support for the ERP system integration domain `https://erp.aotms.com` alongside existing frontend origins and Vercel deployments.
+
+- Allowed origins include local development URLs, known production domains, the new ERP system domain, and additional values from `CLIENT_URL` split by commas.
+- Origins are normalized by trimming whitespace and removing trailing slashes using `.map(o => o.trim().replace(/\/+$/, '')).filter(Boolean)` transformation.
 - Requests without an `Origin` header are permitted to support server-to-server clients.
 - Any Vercel deployment URL matching the expected pattern is accepted.
 - Credentials are enabled; only specific methods and headers are allowed.
@@ -136,7 +140,7 @@ flowchart TD
 Start(["Request enters CORS"]) --> HasOrigin{"Has 'Origin' header?"}
 HasOrigin --> |No| Allow["Allow request"]
 HasOrigin --> |Yes| Normalize["Normalize origin<br/>trim + remove trailing slash"]
-Normalize --> InList{"In ALLOWED_ORIGINS?"}
+Normalize --> InList{"In ALLOWED_ORIGINS?<br/>(includes ERP domain)"}
 InList --> |Yes| Allow
 InList --> |No| IsVercel{"Matches Vercel pattern?"}
 IsVercel --> |Yes| Allow
@@ -144,13 +148,13 @@ IsVercel --> |No| Block["Block (no CORS headers)"]
 ```
 
 **Diagram sources**
-- [server.js:14-42](file://biryanibox-backend/server.js#L14-L42)
+- [server.js:14-43](file://biryanibox-backend/server.js#L14-L43)
 
 **Section sources**
-- [server.js:14-42](file://biryanibox-backend/server.js#L14-L42)
+- [server.js:14-43](file://biryanibox-backend/server.js#L14-L43)
 
 ### Raw Body Parsing for Webhook Signature Verification
-**New** Meta and payment webhooks require exact byte preservation for HMAC signature verification. The server now uses `express.raw()` middleware specifically for these endpoints before the general JSON parser runs.
+Meta and payment webhooks require exact byte preservation for HMAC signature verification. The server uses `express.raw()` middleware specifically for these endpoints before the general JSON parser runs.
 
 - Razorpay webhook endpoint (`/api/payments/webhook`) accepts raw JSON with a 1 MB limit.
 - Meta WhatsApp webhook endpoint (`/api/whatsapp-automation/webhook`) accepts raw JSON with a 5 MB limit.
@@ -169,10 +173,10 @@ JsonParser --> Handler
 ```
 
 **Diagram sources**
-- [server.js:44-54](file://biryanibox-backend/server.js#L44-L54)
+- [server.js:45-55](file://biryanibox-backend/server.js#L45-L55)
 
 **Section sources**
-- [server.js:44-54](file://biryanibox-backend/server.js#L44-L54)
+- [server.js:45-55](file://biryanibox-backend/server.js#L45-L55)
 
 ### JSON Parsing Limits and URL Encoding Configuration
 - JSON body size is limited to 10 MB via the JSON parser.
@@ -186,7 +190,7 @@ Practical implications:
 - Webhook signatures remain valid due to raw body preservation.
 
 **Section sources**
-- [server.js:44-54](file://biryanibox-backend/server.js#L44-L54)
+- [server.js:45-55](file://biryanibox-backend/server.js#L45-L55)
 
 ### Request Routing and Composition Order
 - All API routes are mounted under `/api/*`, keeping endpoints organized by feature.
@@ -194,7 +198,7 @@ Practical implications:
 - The global error handler is registered last, ensuring it catches unhandled errors from earlier middleware and routes.
 
 Recommended composition order:
-1. CORS
+1. CORS (with ERP system support)
 2. Webhook raw body parsers
 3. Standard body parsers (JSON + URL-encoded)
 4. Feature routes
@@ -202,33 +206,33 @@ Recommended composition order:
 6. Global error handler
 
 **Section sources**
-- [server.js:44-114](file://biryanibox-backend/server.js#L44-L114)
+- [server.js:45-125](file://biryanibox-backend/server.js#L45-L125)
 
 ### Error Handling Middleware Integration and Global Error Catching
 - The error handler normalizes common error types into user-friendly messages and appropriate status codes.
-- It handles cast errors, duplicate key conflicts, and validation errors.
+- It handles Prisma-specific errors including unique constraint violations (P2002), not found errors (P2025), and foreign key violations (P2003).
 - It always responds with a consistent JSON shape containing `success` and `message`.
 
 ```mermaid
 flowchart TD
-Enter(["Error thrown"]) --> Cast{"CastError?"}
-Cast --> |Yes| NotFound["404 Resource not found"]
-Cast --> |No| Dup{"Duplicate key code 11000?"}
-Dup --> |Yes| Conflict["400 Field already exists"]
-Dup --> |No| Valid{"ValidationError?"}
-Valid --> |Yes| BadReq["400 Validation errors joined"]
-Valid --> |No| Default["500 Server Error"]
-NotFound --> Respond["Send sanitized JSON"]
-Conflict --> Respond
+Enter(["Error thrown"]) --> P2002{"P2002 Unique constraint?"}
+P2002 --> |Yes| Conflict["409 Record already exists"]
+P2002 --> |No| P2025{"P2025 Not found?"}
+P2025 --> |Yes| NotFound["404 Resource not found"]
+P2025 --> |No| P2003{"P2003 Foreign key violation?"}
+P2003 --> |Yes| BadReq["400 Referenced record missing"]
+P2003 --> |No| Default["500 Server Error"]
+Conflict --> Respond["Send sanitized JSON"]
+NotFound --> Respond
 BadReq --> Respond
 Default --> Respond
 ```
 
 **Diagram sources**
-- [errorHandler.js:1-22](file://biryanibox-backend/middleware/errorHandler.js#L1-L22)
+- [errorHandler.js:1-32](file://biryanibox-backend/middleware/errorHandler.js#L1-L32)
 
 **Section sources**
-- [errorHandler.js:1-22](file://biryanibox-backend/middleware/errorHandler.js#L1-L22)
+- [errorHandler.js:1-32](file://biryanibox-backend/middleware/errorHandler.js#L1-L32)
 
 ### Security Headers Setup
 - No explicit security headers are set at the application level in the analyzed files.
@@ -242,6 +246,7 @@ Default --> Respond
 
 ### CORS Policy Enforcement and Request Validation Strategies
 - CORS enforces an allowlist plus Vercel wildcard acceptance and permits non-origin requests for server-to-server calls.
+- The ERP system domain `https://erp.aotms.com` is now included in the allowed origins list.
 - Input validation is performed within route handlers, including email normalization, password length checks, OTP verification, and role resolution.
 
 Examples of validation patterns:
@@ -251,7 +256,7 @@ Examples of validation patterns:
 - Role resolution and privilege checks.
 
 **Section sources**
-- [server.js:14-42](file://biryanibox-backend/server.js#L14-L42)
+- [server.js:14-43](file://biryanibox-backend/server.js#L14-L43)
 - [auth.js:31-53](file://biryanibox-backend/routes/auth.js#L31-L53)
 - [auth.js:183-249](file://biryanibox-backend/routes/auth.js#L183-L249)
 - [auth.js:253-315](file://biryanibox-backend/routes/auth.js#L253-L315)
@@ -264,11 +269,11 @@ Examples of validation patterns:
 - Sensitive fields like passwords and tokens are excluded from responses in route handlers.
 
 **Section sources**
-- [errorHandler.js:1-22](file://biryanibox-backend/middleware/errorHandler.js#L1-L22)
+- [errorHandler.js:1-32](file://biryanibox-backend/middleware/errorHandler.js#L1-L32)
 - [auth.js:430-438](file://biryanibox-backend/routes/auth.js#L430-L438)
 
 ### Development Server Proxy Settings
-**New** The Vite development server includes proxy configuration for WhatsApp automation endpoints during local development.
+The Vite development server includes proxy configuration for WhatsApp automation endpoints during local development.
 
 - The proxy configuration forwards requests to the Next.js development server running on port 3000.
 - WebSocket support is enabled for real-time communication.
@@ -317,6 +322,7 @@ Pkg --> Validator["express-validator"]
 - Avoid heavy work in global middleware; keep it focused on cross-cutting concerns.
 - Background jobs should start after the server is ready to avoid startup delays.
 - Configure development proxies to minimize CORS issues during local development.
+- Monitor ERP system integration traffic separately for performance optimization.
 
 ## Troubleshooting Guide
 Common issues and resolutions:
@@ -325,6 +331,13 @@ Common issues and resolutions:
   - Ensure the frontend origin is included in `ALLOWED_ORIGINS` or matches the Vercel pattern.
   - Verify `CLIENT_URL` contains the correct comma-separated list without trailing slashes.
   - Confirm credentials and allowed headers/methods match the client's requests.
+  - **Updated**: For ERP system integration, verify that `https://erp.aotms.com` is properly listed in the allowed origins and that the ERP system sends the correct `Origin` header.
+
+- ERP system integration issues:
+  - Ensure the ERP system domain `https://erp.aotms.com` is included in the CORS allowed origins list.
+  - Verify that the ERP system is sending proper CORS headers and credentials.
+  - Check that the ERP system is not appending trailing slashes to the origin URL.
+  - Monitor server logs for `[CORS] Blocked origin:` warnings related to the ERP domain.
 
 - Webhook signature verification failures:
   - Ensure webhook endpoints use raw body parsing to preserve exact request bytes.
@@ -352,11 +365,11 @@ Common issues and resolutions:
   - Verify WebSocket connections if real-time features are being tested.
 
 **Section sources**
-- [server.js:14-54](file://biryanibox-backend/server.js#L14-L54)
-- [server.js:57-114](file://biryanibox-backend/server.js#L57-L114)
-- [errorHandler.js:1-22](file://biryanibox-backend/middleware/errorHandler.js#L1-L22)
+- [server.js:14-55](file://biryanibox-backend/server.js#L14-L55)
+- [server.js:57-125](file://biryanibox-backend/server.js#L57-L125)
+- [errorHandler.js:1-32](file://biryanibox-backend/middleware/errorHandler.js#L1-L32)
 - [auth.js:467-468](file://biryanibox-backend/routes/auth.js#L467-L468)
 - [vite.config.js:7-14](file://biryanibox-frontend/vite.config.js#L7-L14)
 
 ## Conclusion
-The server configuration establishes a secure and predictable request pipeline: CORS with dynamic origin validation, specialized raw body parsing for webhook signature verification, bounded JSON parsing, structured route mounting, and robust global error handling. Input validation occurs within route handlers, and sensitive data is sanitized in responses. Development server proxy settings facilitate local testing of WhatsApp automation features. For production readiness, add security headers, refine per-route limits, monitor background job health, and ensure webhook signature verification remains intact.
+The server configuration establishes a secure and predictable request pipeline: CORS with dynamic origin validation including ERP system support, specialized raw body parsing for webhook signature verification, bounded JSON parsing, structured route mounting, and robust global error handling. Input validation occurs within route handlers, and sensitive data is sanitized in responses. Development server proxy settings facilitate local testing of WhatsApp automation features. The addition of the ERP system domain `https://erp.aotms.com` enables seamless integration while maintaining the existing security posture through strict origin validation and trailing slash normalization. For production readiness, add security headers, refine per-route limits, monitor background job health, ensure webhook signature verification remains intact, and monitor ERP integration traffic patterns.

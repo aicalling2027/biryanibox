@@ -1,8 +1,10 @@
-// The deployed VITE_API_URL is pasted both with and without a trailing slash.
-// Strip it here and always join with exactly one slash: a doubled prefix like
-// https://host//api/... matches no Express route, and the CORS preflight never
-// reaches the router that would answer it.
-const BASE = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/+$/, '');
+// VITE_API_URL is typed by hand in each hosting dashboard, and it arrives with a
+// trailing slash, without one, or with the /api segment missing entirely. Normalise
+// every shape to one canonical base, then join with exactly one slash: a doubled or
+// truncated prefix matches no Express route, so the request 404s and the login page
+// reports it as "invalid credentials".
+const configuredBase = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').trim().replace(/\/+$/, '');
+const BASE = /\/api(\/|$)/.test(configuredBase) ? configuredBase : `${configuredBase}/api`;
 const joinUrl = (path) => `${BASE}/${String(path || '').replace(/^\/+/, '')}`;
 
 // Safe localStorage helpers — never throw when browser tracking prevention blocks storage
