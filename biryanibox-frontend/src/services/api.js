@@ -1,4 +1,9 @@
-const BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+// The deployed VITE_API_URL is pasted both with and without a trailing slash.
+// Strip it here and always join with exactly one slash: a doubled prefix like
+// https://host//api/... matches no Express route, and the CORS preflight never
+// reaches the router that would answer it.
+const BASE = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/+$/, '');
+const joinUrl = (path) => `${BASE}/${String(path || '').replace(/^\/+/, '')}`;
 
 // Safe localStorage helpers — never throw when browser tracking prevention blocks storage
 const safeLS = {
@@ -27,7 +32,7 @@ const clearAuthOnUnauthorized = () => {
 const request = async (path, options = {}) => {
   let res;
   try {
-    res = await fetch(`${BASE}${path}`, {
+    res = await fetch(joinUrl(path), {
       ...options,
       headers: headers(options.headers, options.body instanceof FormData),
     });
@@ -115,7 +120,7 @@ export const ingredientsAPI = {
   updateStock:     (id, stock)   => request(`/ingredients/${id}/stock`,  { method: 'PATCH', body: JSON.stringify({ stock }) }),
   delete:          (id)          => request(`/ingredients/${id}`,        { method: 'DELETE' }),
   reorderForecast: ()            => request('/ingredients/reorder-forecast'),
-  exportCSV:       ()            => `${BASE}/ingredients/export`,
+  exportCSV:       ()            => joinUrl('/ingredients/export'),
 };
 
 // ── ORDERS ────────────────────────────────────────────────────────

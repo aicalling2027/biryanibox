@@ -22,6 +22,7 @@ const ALLOWED_ORIGINS = [
   'https://biryanibox-inky.vercel.app',
   'https://www.biriyani-box.com',
   'https://biriyani-box.com',
+  'https://erp.aotms.com',
   ...String(process.env.CLIENT_URL || '').split(','),
 ].map(o => o.trim().replace(/\/+$/, '')).filter(Boolean);
 
