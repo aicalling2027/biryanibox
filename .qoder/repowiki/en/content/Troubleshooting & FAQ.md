@@ -13,7 +13,16 @@
 - [api.js](file://biryanibox-frontend/src/services/api.js)
 - [AuthContext.jsx](file://biryanibox-frontend/src/context/AuthContext.jsx)
 - [vite.config.js](file://biryanibox-frontend/vite.config.js)
+- [siteConfig.js](file://biryanibox-frontend/src/config/siteConfig.js)
 </cite>
+
+## Update Summary
+**Changes Made**
+- Enhanced environment variable URL configuration troubleshooting section with new URL normalization behavior
+- Added guidance for ERP integration CORS setup and configuration
+- Updated API base URL configuration guidance for different hosting environments
+- Improved CORS troubleshooting with detailed origin validation steps
+- Added comprehensive examples for VITE_API_URL configuration across deployment scenarios
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -41,6 +50,7 @@ subgraph "Frontend"
 FE_API["API Client<br/>src/services/api.js"]
 FE_AUTH["Auth Context<br/>src/context/AuthContext.jsx"]
 FE_VITE["Vite Config<br/>vite.config.js"]
+FE_CONFIG["Site Config<br/>src/config/siteConfig.js"]
 end
 subgraph "Backend"
 BE_SERVER["Express Server<br/>server.js"]
@@ -62,18 +72,19 @@ BE_SMOKE --> BE_SERVER
 ```
 
 **Diagram sources**
-- [server.js:1-87](file://biryanibox-backend/server.js#L1-L87)
+- [server.js:1-388](file://biryanibox-backend/server.js#L1-L388)
 - [errorHandler.js:1-23](file://biryanibox-backend/middleware/errorHandler.js#L1-L23)
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
 - [prisma.js:1-13](file://biryanibox-backend/config/prisma.js#L1-L13)
 - [seed.js:1-647](file://biryanibox-backend/utils/seed.js#L1-L647)
 - [smoke.js:1-800](file://biryanibox-backend/scripts/smoke.js#L1-L800)
-- [api.js:1-457](file://biryanibox-frontend/src/services/api.js#L1-L457)
+- [api.js:1-578](file://biryanibox-frontend/src/services/api.js#L1-L578)
 - [AuthContext.jsx:1-150](file://biryanibox-frontend/src/context/AuthContext.jsx#L1-L150)
-- [vite.config.js:1-47](file://biryanibox-frontend/vite.config.js#L1-L47)
+- [vite.config.js:1-55](file://biryanibox-frontend/vite.config.js#L1-L55)
+- [siteConfig.js:47-73](file://biryanibox-frontend/src/config/siteConfig.js#L47-L73)
 
 **Section sources**
-- [server.js:1-87](file://biryanibox-backend/server.js#L1-L87)
+- [server.js:1-388](file://biryanibox-backend/server.js#L1-L388)
 - [README.md (backend):1-163](file://biryanibox-backend/README.md#L1-L163)
 
 ## Core Components
@@ -83,20 +94,20 @@ BE_SMOKE --> BE_SERVER
 - Prisma client singleton: ensures one connection pool per process and avoids leaks during development restarts.
 - Seeder: safely wipes and repopulates demo data with explicit opt-in.
 - Smoke test: validates health, auth, menu, cart, checkout, dashboard, and other domains against Postgres.
-- Frontend API client: centralizes base URL, headers, token injection, 401 handling, and response normalization.
+- Frontend API client: centralizes base URL, headers, token injection, 401 handling, and response normalization with enhanced URL normalization.
 - Auth context: manages login state, token persistence, and unauthorized cleanup.
 - Vite config: controls chunking and build behavior.
 
 **Section sources**
-- [server.js:1-87](file://biryanibox-backend/server.js#L1-L87)
+- [server.js:1-388](file://biryanibox-backend/server.js#L1-L388)
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
 - [errorHandler.js:1-23](file://biryanibox-backend/middleware/errorHandler.js#L1-L23)
 - [prisma.js:1-13](file://biryanibox-backend/config/prisma.js#L1-L13)
 - [seed.js:1-647](file://biryanibox-backend/utils/seed.js#L1-L647)
 - [smoke.js:1-800](file://biryanibox-backend/scripts/smoke.js#L1-L800)
-- [api.js:1-457](file://biryanibox-frontend/src/services/api.js#L1-L457)
+- [api.js:1-578](file://biryanibox-frontend/src/services/api.js#L1-L578)
 - [AuthContext.jsx:1-150](file://biryanibox-frontend/src/context/AuthContext.jsx#L1-L150)
-- [vite.config.js:1-47](file://biryanibox-frontend/vite.config.js#L1-L47)
+- [vite.config.js:1-55](file://biryanibox-frontend/vite.config.js#L1-L55)
 
 ## Architecture Overview
 The backend exposes REST endpoints under `/api/*`. The frontend calls these endpoints through a single API client that injects the bearer token and handles 401 by clearing local storage. Authentication is enforced via middleware that reads the JWT secret from environment variables and looks up users in Postgres using Prisma. Background jobs run hourly or every five minutes for catering reminders and reservation table reservations.
@@ -122,9 +133,9 @@ Note over FE,BE : On 401, FE clears tokens and notifies app
 ```
 
 **Diagram sources**
-- [api.js:1-69](file://biryanibox-frontend/src/services/api.js#L1-L69)
+- [api.js:1-578](file://biryanibox-frontend/src/services/api.js#L1-L578)
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
-- [server.js:1-87](file://biryanibox-backend/server.js#L1-L87)
+- [server.js:1-388](file://biryanibox-backend/server.js#L1-L388)
 - [prisma.js:1-13](file://biryanibox-backend/config/prisma.js#L1-L13)
 
 ## Detailed Component Analysis
@@ -154,11 +165,11 @@ Allowed --> Proceed["Proceed to Handler"]
 
 **Diagram sources**
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
-- [api.js:18-69](file://biryanibox-frontend/src/services/api.js#L18-L69)
+- [api.js:1-578](file://biryanibox-frontend/src/services/api.js#L1-L578)
 
 **Section sources**
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
-- [api.js:1-69](file://biryanibox-frontend/src/services/api.js#L1-L69)
+- [api.js:1-578](file://biryanibox-frontend/src/services/api.js#L1-L578)
 - [AuthContext.jsx:1-150](file://biryanibox-frontend/src/context/AuthContext.jsx#L1-L150)
 
 ### CORS and Cross-Origin Issues
@@ -166,9 +177,10 @@ Allowed --> Proceed["Proceed to Handler"]
 - Requests without an Origin header (e.g., curl, Postman) are allowed.
 - Vercel preview URLs are accepted automatically.
 - If a browser blocks requests due to CORS, verify the origin matches one of the allowed entries and ensure credentials are handled consistently.
+- **Updated**: Enhanced origin validation now includes automatic trailing slash removal and supports ERP integration domains like `https://erp.aotms.com`.
 
 **Section sources**
-- [server.js:14-42](file://biryanibox-backend/server.js#L14-L42)
+- [server.js:14-43](file://biryanibox-backend/server.js#L14-L43)
 
 ### Error Handling Strategy
 - Global error handler normalizes common errors such as cast errors, validation errors, and duplicate key conflicts into structured JSON responses.
@@ -207,7 +219,7 @@ Allowed --> Proceed["Proceed to Handler"]
 - Large chunks trigger warnings; adjust thresholds if needed.
 
 **Section sources**
-- [vite.config.js:1-47](file://biryanibox-frontend/vite.config.js#L1-L47)
+- [vite.config.js:1-55](file://biryanibox-frontend/vite.config.js#L1-L55)
 
 ## Dependency Analysis
 Key dependencies include Express, Prisma, JWT, bcryptjs, cors, dotenv, and frontend packages like React, Vite, Tailwind, and Framer Motion. The backend scripts define commands for development, seeding, migration, and Prisma generation.
@@ -240,8 +252,6 @@ PKG_FE --> MOTION["framer-motion"]
 - Browser rendering: Keep chunk sizes reasonable; split heavy libraries and route-specific code. Monitor chunk size warnings in Vite builds.
 - Background jobs: Catering reminders run hourly; reservation auto-reserve runs every five minutes. Ensure database connectivity is stable to avoid job failures.
 
-[No sources needed since this section provides general guidance]
-
 ## Troubleshooting Guide
 
 ### Setup and Installation
@@ -264,7 +274,7 @@ Resolution steps:
 
 **Section sources**
 - [README.md (backend):11-44](file://biryanibox-backend/README.md#L11-L44)
-- [server.js:14-42](file://biryanibox-backend/server.js#L14-L42)
+- [server.js:14-43](file://biryanibox-backend/server.js#L14-L43)
 - [prisma.js:1-13](file://biryanibox-backend/config/prisma.js#L1-L13)
 
 ### Database Connection Issues
@@ -319,14 +329,117 @@ Resolutions:
 - Set `JWT_SECRET` consistently across deployments.
 - Set `VITE_API_URL` in the frontend environment to point to the backend API base path.
 
+**Updated** Enhanced URL normalization now handles various `VITE_API_URL` formats automatically:
+- Trailing slashes are removed automatically
+- Missing `/api` prefix is added automatically  
+- Multiple origins in `CLIENT_URL` are supported via comma separation
+- ERP integration domains like `https://erp.aotms.com` are pre-configured
+
 **Section sources**
-- [server.js:14-42](file://biryanibox-backend/server.js#L14-L42)
-- [api.js:1-16](file://biryanibox-frontend/src/services/api.js#L1-L16)
+- [server.js:14-43](file://biryanibox-backend/server.js#L14-L43)
+- [api.js:1-8](file://biryanibox-frontend/src/services/api.js#L1-L8)
 - [README.md (backend):11-44](file://biryanibox-backend/README.md#L11-L44)
+
+### API Base URL Configuration for Different Hosting Environments
+**New Section** The frontend API client now includes robust URL normalization to handle various deployment scenarios:
+
+#### Development Environment
+```bash
+# .env.development
+VITE_API_URL=http://localhost:5000/api
+# or without /api suffix (automatically added)
+VITE_API_URL=http://localhost:5000
+```
+
+#### Production Deployment
+```bash
+# .env.production
+VITE_API_URL=https://your-domain.com/api
+# or subpath deployment
+VITE_API_URL=https://your-domain.com/biryanibox/api
+```
+
+#### Vercel Deployment
+```bash
+# Vercel environment variables
+VITE_API_URL=https://your-app.vercel.app/api
+```
+
+#### Docker/Container Deployment
+```bash
+# docker-compose.yml or container env
+VITE_API_URL=http://backend:5000/api
+```
+
+The API client automatically:
+- Removes trailing slashes from the configured base URL
+- Adds `/api` prefix if missing
+- Normalizes URL format to match Express routes exactly
+- Handles both absolute URLs and relative paths
+
+**Section sources**
+- [api.js:1-8](file://biryanibox-frontend/src/services/api.js#L1-L8)
+
+### CORS and ERP Integration Setup
+**Updated** Enhanced CORS configuration now supports ERP integrations and improved origin validation:
+
+#### Backend CORS Configuration
+The server now includes automatic origin normalization and supports ERP integration domains:
+
+```javascript
+// Pre-configured origins include:
+const ALLOWED_ORIGINS = [
+  'http://localhost:5173',      // Vite dev server
+  'http://localhost:3000',      // Alternative dev port
+  'https://biryani-box.vercel.app', // Vercel deployments
+  'https://erp.aotms.com',     // ERP integration domain
+  ...String(process.env.CLIENT_URL || '').split(','), // Dynamic origins
+].map(o => o.trim().replace(/\/+$/, '')).filter(Boolean);
+```
+
+#### Adding Custom Origins
+To add additional origins for your deployment:
+
+```bash
+# .env file
+CLIENT_URL=https://your-custom-domain.com,https://another-domain.com
+```
+
+#### ERP Integration CORS Setup
+For ERP systems integrating with Biryani Box:
+
+1. **Add ERP domain to backend**:
+   ```bash
+   # Add to server.js ALLOWED_ORIGINS array or use CLIENT_URL
+   CLIENT_URL=https://erp.yourcompany.com
+   ```
+
+2. **Configure ERP to send proper CORS headers**:
+   - Ensure ERP sends `Origin` header with requests
+   - Support `OPTIONS` preflight requests
+   - Include `Authorization` in allowed headers
+
+3. **Test CORS configuration**:
+   ```bash
+   # Test from ERP domain
+   curl -H "Origin: https://erp.yourcompany.com" \
+        -H "Access-Control-Request-Method: GET" \
+        -I https://your-api-domain.com/api/health
+   ```
+
+#### Troubleshooting CORS Issues
+- **Check browser console** for CORS error messages
+- **Verify origin matches** exactly (including protocol and port)
+- **Ensure no trailing slashes** in origin URLs
+- **Test with curl** to isolate browser vs server issues
+- **Check server logs** for `[CORS] Blocked origin:` warnings
+
+**Section sources**
+- [server.js:14-43](file://biryanibox-backend/server.js#L14-L43)
 
 ### API Errors and Debugging
 Symptoms:
-- Generic “Server Error” responses.
+- Generic "Server Error" responses.
 - Validation errors or duplicate key conflicts.
 
 Causes:
@@ -360,7 +473,7 @@ Resolutions:
 
 **Section sources**
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
-- [api.js:18-69](file://biryanibox-frontend/src/services/api.js#L18-L69)
+- [api.js:1-578](file://biryanibox-frontend/src/services/api.js#L1-L578)
 - [AuthContext.jsx:1-150](file://biryanibox-frontend/src/context/AuthContext.jsx#L1-L150)
 
 ### Frontend Build Issues
@@ -378,7 +491,7 @@ Resolutions:
 - Adjust chunk size warning limits if necessary.
 
 **Section sources**
-- [vite.config.js:1-47](file://biryanibox-frontend/vite.config.js#L1-L47)
+- [vite.config.js:1-55](file://biryanibox-frontend/vite.config.js#L1-L55)
 
 ### Monitoring and Logging Strategies
 - Enable Prisma logging at warn/error levels in production.
@@ -387,8 +500,8 @@ Resolutions:
 
 **Section sources**
 - [prisma.js:1-13](file://biryanibox-backend/config/prisma.js#L1-L13)
-- [server.js:80-87](file://biryanibox-backend/server.js#L80-L87)
-- [api.js:18-69](file://biryanibox-frontend/src/services/api.js#L18-L69)
+- [server.js:127-156](file://biryanibox-backend/server.js#L127-L156)
+- [api.js:27-32](file://biryanibox-frontend/src/services/api.js#L27-L32)
 
 ### Diagnostic Tools and Smoke Tests
 - Use the smoke test to validate critical paths after deployment or migration.
@@ -399,18 +512,20 @@ Resolutions:
 - [smoke.js:1-800](file://biryanibox-backend/scripts/smoke.js#L1-L800)
 
 ### Common Error Messages, Causes, and Resolutions
-- “Not authorized”: Missing or invalid token. Ensure `Authorization` header is present and valid.
-- “User not found”: Token decoded but no matching user. Verify user existence and active status.
-- “Role 'X' is not authorized”: Insufficient role. Update user role or adjust route authorization.
-- “Please check in to start your shift”: Staff role without active check-in. Complete check-in flow.
-- “Resource not found”: ID does not exist. Validate IDs and handle 404 gracefully.
-- “Duplicate key conflict”: Unique constraint violated. Prevent duplicates at the client or handle 409.
-- “Invalid response from server”: Non-JSON payload. Check backend error handler and content type.
+- "Not authorized": Missing or invalid token. Ensure `Authorization` header is present and valid.
+- "User not found": Token decoded but no matching user. Verify user existence and active status.
+- "Role 'X' is not authorized": Insufficient role. Update user role or adjust route authorization.
+- "Please check in to start your shift": Staff role without active check-in. Complete check-in flow.
+- "Resource not found": ID does not exist. Validate IDs and handle 404 gracefully.
+- "Duplicate key conflict": Unique constraint violated. Prevent duplicates at the client or handle 409.
+- "Invalid response from server": Non-JSON payload. Check backend error handler and content type.
 
 **Section sources**
 - [auth.js:1-97](file://biryanibox-backend/middleware/auth.js#L1-L97)
 - [errorHandler.js:1-23](file://biryanibox-backend/middleware/errorHandler.js#L1-L23)
-- [api.js:18-69](file://biryanibox-frontend/src/services/api.js#L18-L69)
+- [api.js:1-578](file://biryanibox-frontend/src/services/api.js#L1-L578)
 
 ## Conclusion
-This guide consolidates the most common issues and resolutions for the Biryani Box system. By validating environment configuration, ensuring proper CORS and authentication setup, leveraging the global error handler, using Prisma’s connection pooling wisely, and running the smoke test suite, teams can quickly identify and resolve problems in both development and production. The included diagrams and references provide traceability to the actual implementation files.
+This guide consolidates the most common issues and resolutions for the Biryani Box system. By validating environment configuration, ensuring proper CORS and authentication setup, leveraging the global error handler, using Prisma's connection pooling wisely, and running the smoke test suite, teams can quickly identify and resolve problems in both development and production. The included diagrams and references provide traceability to the actual implementation files.
+
+**Updated** Recent enhancements include improved URL normalization for flexible API base URL configuration, enhanced CORS support for ERP integrations, and better debugging capabilities for cross-origin issues across different hosting environments.

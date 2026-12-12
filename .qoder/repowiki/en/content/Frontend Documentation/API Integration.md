@@ -17,10 +17,10 @@
 
 ## Update Summary
 **Changes Made**
-- Updated URL handling section to document the new `joinUrl` helper function
-- Enhanced base URL resolution and normalization documentation
-- Added troubleshooting guidance for environment variable configuration issues
-- Updated architecture diagram to show URL processing flow
+- Enhanced URL handling section to document the new `joinUrl` helper function and sophisticated base URL normalization
+- Updated architecture diagram to show URL processing flow with the joinUrl helper
+- Added detailed troubleshooting guidance for environment variable configuration issues
+- Expanded error handling documentation to include URL-related failures
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -36,7 +36,7 @@
 ## Introduction
 This document explains the API service layer that powers HTTP communication between the frontend and backend. It covers centralized client configuration, request/response handling, authentication token management, error strategies, and the service methods for authentication, menu operations, order processing, and user management. It also provides guidance on making API calls from components, handling loading and error states, and implementing optimistic updates.
 
-**Updated** Enhanced URL handling with robust base URL normalization and path joining to prevent deployment configuration issues.
+**Updated** Enhanced URL handling with robust base URL normalization using the `joinUrl` helper function to prevent deployment configuration issues and ensure consistent routing across different environments.
 
 ## Project Structure
 The integration spans a thin, centralized frontend client and a modular Express backend:
@@ -213,12 +213,17 @@ Ok --> |Yes| ReturnData["Return data"]
 ### Enhanced URL Handling Implementation
 The `joinUrl` helper function provides robust URL construction that prevents common deployment issues:
 
-- **Base URL normalization**: Strips trailing slashes from `VITE_API_URL` environment variable
+- **Base URL normalization**: Strips trailing slashes from `VITE_API_URL` environment variable and trims whitespace
 - **Path validation**: Ensures exactly one slash separator between base URL and path components
 - **Fallback handling**: Defaults to `http://localhost:5000/api` if no environment variable is set
-- **API segment detection**: Automatically adds `/api` segment if missing from base URL
+- **API segment detection**: Automatically adds `/api` segment if missing from base URL using regex pattern matching
 
-This enhancement prevents doubled path prefixes like `https://host//api/...` and improves reliability across different deployment environments where `VITE_API_URL` environment variables may be configured inconsistently.
+This enhancement prevents doubled path prefixes like `https://host//api/...` and improves reliability across different deployment environments where `VITE_API_URL` environment variables may be configured inconsistently. The implementation includes:
+
+1. **Whitespace trimming**: Removes leading/trailing spaces from environment variables
+2. **Trailing slash removal**: Eliminates multiple trailing slashes from base URLs  
+3. **API segment enforcement**: Ensures the `/api` prefix is present in the final URL
+4. **Single slash joining**: Guarantees proper URL construction with exactly one separator
 
 **Section sources**
 - [api.js:1-8](file://biryanibox-frontend/src/services/api.js#L1-L8)
@@ -343,14 +348,14 @@ K["vite.config.js"] --> A
 - No automatic retry or caching in the client; consider adding retries for idempotent GETs and a simple in-memory or localStorage cache for read-only endpoints like menu.
 - Batch operations are used on the backend (e.g., batch item lookup during order creation), reducing round-trips.
 - Avoid unnecessary re-fetches by leveraging context state and local UI state before committing mutations.
-- **Enhanced URL processing**: The `joinUrl` helper performs string manipulation once per request, minimizing overhead while ensuring reliable URL construction.
+- **Enhanced URL processing**: The `joinUrl` helper performs string manipulation once per request, minimizing overhead while ensuring reliable URL construction. The normalization process includes efficient regex operations and string trimming that have negligible performance impact.
 
 ## Troubleshooting Guide
 Common issues and resolutions:
 - **URL Configuration Issues**:
   - Symptom: Requests fail with 404 errors despite correct backend setup.
-  - Cause: Inconsistent `VITE_API_URL` configuration with trailing slashes or missing `/api` segment.
-  - Action: The enhanced `joinUrl` helper automatically normalizes URLs, but ensure your environment variable is set correctly. Common formats: `https://api.example.com`, `https://api.example.com/`, `https://api.example.com/api`.
+  - Cause: Inconsistent `VITE_API_URL` configuration with trailing slashes, whitespace, or missing `/api` segment.
+  - Action: The enhanced `joinUrl` helper automatically normalizes URLs, but ensure your environment variable is set correctly. Common formats: `https://api.example.com`, `https://api.example.com/`, `https://api.example.com/api`. The system will handle variations like ` https://api.example.com/ ` (with spaces) and convert them to proper URLs.
 - Network errors:
   - Symptom: "Network error — is the server running?"
   - Action: Ensure backend is reachable and CORS allows the origin.
@@ -385,4 +390,4 @@ Recovery patterns:
 ## Conclusion
 The API service layer provides a clean, centralized client with robust error handling, token management, and enhanced URL processing capabilities. The backend enforces security through JWT, role checks, and check-in requirements, while returning consistent error shapes. Components should handle loading and error states, and implement optimistic updates with rollback on failure. For production, consider adding retries and caching where appropriate to improve resilience and performance.
 
-**Updated** The enhanced URL handling with the `joinUrl` helper function ensures reliable API communication across different deployment environments, preventing common configuration issues that could cause authentication failures and routing problems.
+**Updated** The enhanced URL handling with the `joinUrl` helper function ensures reliable API communication across different deployment environments, preventing common configuration issues that could cause authentication failures and routing problems. The sophisticated normalization process handles whitespace trimming, trailing slash removal, and API segment detection to provide consistent behavior regardless of how environment variables are configured.

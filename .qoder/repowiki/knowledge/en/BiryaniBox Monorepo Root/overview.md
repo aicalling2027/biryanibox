@@ -1,1 +1,1 @@
-Flat npm workspace grouping the AOTMS marketing site, BiryaniBox React frontend, and Express/Prisma backend as sibling projects sharing only the @supabase/server dependency.
+Flat npm workspace grouping the AOTMS marketing site, BiryaniBox React frontend, and Express backend as sibling projects sharing only the @supabase/server dependency.

@@ -74,13 +74,13 @@ Key implementation references:
 - Route mounting: [server.js:57-87](file://biryanibox-backend/server.js#L57-L87)
 - Root health endpoint: [server.js:89](file://biryanibox-backend/server.js#L89)
 - Error handler integration: [server.js:125](file://biryanibox-backend/server.js#L125), [errorHandler.js:1-32](file://biryanibox-backend/middleware/errorHandler.js#L1-L32)
-- Client URL usage in auth routes: [auth.js:467-468](file://biryanibox-backend/routes/auth.js#L467-L468)
+- Client URL usage in auth routes: [auth.js:546-547](file://biryanibox-backend/routes/auth.js#L546-L547)
 - Development proxy configuration: [vite.config.js:7-14](file://biryanibox-frontend/vite.config.js#L7-L14)
 
 **Section sources**
 - [server.js:14-388](file://biryanibox-backend/server.js#L14-L388)
 - [errorHandler.js:1-32](file://biryanibox-backend/middleware/errorHandler.js#L1-L32)
-- [auth.js:467-468](file://biryanibox-backend/routes/auth.js#L467-L468)
+- [auth.js:546-547](file://biryanibox-backend/routes/auth.js#L546-L547)
 - [vite.config.js:7-14](file://biryanibox-frontend/vite.config.js#L7-L14)
 
 ## Architecture Overview
@@ -270,15 +270,15 @@ Examples of validation patterns:
 
 **Section sources**
 - [errorHandler.js:1-32](file://biryanibox-backend/middleware/errorHandler.js#L1-L32)
-- [auth.js:430-438](file://biryanibox-backend/routes/auth.js#L430-L438)
+- [auth.js:513-515](file://biryanibox-backend/routes/auth.js#L513-L515)
 
 ### Development Server Proxy Settings
-The Vite development server includes proxy configuration for WhatsApp automation endpoints during local development.
+The Vite development server includes proxy configuration for party games endpoints during local development.
 
 - The proxy configuration forwards requests to the Next.js development server running on port 3000.
 - WebSocket support is enabled for real-time communication.
 - The `changeOrigin` setting is disabled to maintain the original host header.
-- This setup facilitates testing WhatsApp automation features locally without CORS issues.
+- This setup facilitates testing party games features locally without CORS issues.
 
 ```mermaid
 flowchart TD
@@ -368,8 +368,8 @@ Common issues and resolutions:
 - [server.js:14-55](file://biryanibox-backend/server.js#L14-L55)
 - [server.js:57-125](file://biryanibox-backend/server.js#L57-L125)
 - [errorHandler.js:1-32](file://biryanibox-backend/middleware/errorHandler.js#L1-L32)
-- [auth.js:467-468](file://biryanibox-backend/routes/auth.js#L467-L468)
+- [auth.js:546-547](file://biryanibox-backend/routes/auth.js#L546-L547)
 - [vite.config.js:7-14](file://biryanibox-frontend/vite.config.js#L7-L14)
 
 ## Conclusion
-The server configuration establishes a secure and predictable request pipeline: CORS with dynamic origin validation including ERP system support, specialized raw body parsing for webhook signature verification, bounded JSON parsing, structured route mounting, and robust global error handling. Input validation occurs within route handlers, and sensitive data is sanitized in responses. Development server proxy settings facilitate local testing of WhatsApp automation features. The addition of the ERP system domain `https://erp.aotms.com` enables seamless integration while maintaining the existing security posture through strict origin validation and trailing slash normalization. For production readiness, add security headers, refine per-route limits, monitor background job health, ensure webhook signature verification remains intact, and monitor ERP integration traffic patterns.
+The server configuration establishes a secure and predictable request pipeline: CORS with dynamic origin validation including ERP system support, specialized raw body parsing for webhook signature verification, bounded JSON parsing, structured route mounting, and robust global error handling. Input validation occurs within route handlers, and sensitive data is sanitized in responses. Development server proxy settings facilitate local testing of party games features. The addition of the ERP system domain `https://erp.aotms.com` enables seamless integration while maintaining the existing security posture through strict origin validation and trailing slash normalization. For production readiness, add security headers, refine per-route limits, monitor background job health, ensure webhook signature verification remains intact, and monitor ERP integration traffic patterns.
